@@ -42,7 +42,8 @@ void RS_WorldRemoteClient::connect(
 
     std::string host;
     std::string port;
-    _readUrl(url, host, port);
+    bool is_tls_enabled = false;
+    _readUrl(url, host, port, is_tls_enabled);
     _server_timeout_seconds = server_timeout_seconds;
 
     try {
@@ -120,9 +121,13 @@ void RS_WorldRemoteClient::connect(
             _host_provider
         );
     } catch (const RS_BaseException &) {
+        _tls_stream.reset();
+        _tls_context.reset();
         _closeSocket();
         throw;
     } catch (const std::exception &error) {
+        _tls_stream.reset();
+        _tls_context.reset();
         _closeSocket();
         RS_THROW(
             RS_CommunicationException("Handshake with server [{}] failed: {}", url, error.what())
@@ -512,13 +517,33 @@ void RS_WorldRemoteClient::_queueWriteMessage(
 void RS_WorldRemoteClient::_readUrl(
     const std::string &url,
     std::string &address,
-    std::string &port
+    std::string &port,
+    bool &is_tls_enabled
 ) {
-    const std::string scheme = "rise_origin://";
-    RBigIndex separator = url.rfind(':');
-    if (url.compare(0, scheme.size(), scheme) != 0 || separator < scheme.size()) {
+    const std::string plain_scheme = "rise_origin://";
+    const std::string tls_scheme = "rise_origin_tls://";
+
+    std::string scheme;
+    if (url.compare(0, tls_scheme.size(), tls_scheme) == 0) {
+        scheme = tls_scheme;
+        is_tls_enabled = true;
+    } else if (url.compare(0, plain_scheme.size(), plain_scheme) == 0) {
+        scheme = plain_scheme;
+        is_tls_enabled = false;
+    } else {
         RS_THROW(RS_InvalidArgumentException(
-            "Url [{}] is not of the form rise_origin://address:port", url
+            "Url [{}] is not of the form rise_origin://address:port or "
+            "rise_origin_tls://address:port",
+            url
+        ));
+    }
+
+    RBigIndex separator = url.rfind(':');
+    if (separator < scheme.size()) {
+        RS_THROW(RS_InvalidArgumentException(
+            "Url [{}] is not of the form rise_origin://address:port or "
+            "rise_origin_tls://address:port",
+            url
         ));
     }
 
@@ -527,7 +552,9 @@ void RS_WorldRemoteClient::_readUrl(
     if (address.empty() || port.empty() ||
         port.find_first_not_of("0123456789") != std::string::npos) {
         RS_THROW(RS_InvalidArgumentException(
-            "Url [{}] is not of the form rise_origin://address:port", url
+            "Url [{}] is not of the form rise_origin://address:port or "
+            "rise_origin_tls://address:port",
+            url
         ));
     }
 }

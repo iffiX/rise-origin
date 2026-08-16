@@ -14,6 +14,8 @@ The tests walk what a connection is, in order:
 8. Transactions, which land all at once and are dropped when they are left open.
 9. Ending badly, where a world that goes away answers rather than hangs.
 10. Two clients at once, where each is stepped and neither reaches the other.
+11. Encoding cameras, where every camera of a step is packed at once.
+12. Securing the connection, where the endpoint signs its own certificate.
 
 Server and client run in the same process over the loopback address, so a test
 costs a socket rather than a second interpreter. Every world is paced to the wall
@@ -30,9 +32,17 @@ import rise_origin as rs
 from rise_origin import rsc
 
 URL = "rise_origin://127.0.0.1:{}"
+TLS_URL = "rise_origin_tls://127.0.0.1:{}"
 
 
-def _make_world(name, port, accounts, client_timeout_seconds=5.0):
+def _make_world(
+    name,
+    port,
+    accounts,
+    client_timeout_seconds=5.0,
+    is_encoding_enabled=False,
+    is_tls_enabled=False,
+):
     """Build a two-voxel world served on a port, admitting the given accounts."""
     return rsc.World(
         name,
@@ -62,6 +72,10 @@ def _make_world(name, port, accounts, client_timeout_seconds=5.0):
                 bind_address="127.0.0.1",
                 port=port,
                 client_timeout_seconds=client_timeout_seconds,
+                codec=rsc.simulation.RemoteCodec(
+                    is_encoding_enabled=is_encoding_enabled
+                ),
+                security=rsc.simulation.RemoteSecurity(is_tls_enabled=is_tls_enabled),
             ),
             runtime=rsc.simulation.Runtime(max_time=300.0, log_level="warn"),
         ),
@@ -268,7 +282,10 @@ def test_administrator_holds_only_what_it_made():
             keeper_handle, _ = keeper.connect(URL.format(port), "keeper", "root")
             try:
                 # An administrator may write anything but holds only what it made itself.
-                assert list(keeper_handle.get_owned_characterization_names().entities) == []
+                assert (
+                    list(keeper_handle.get_owned_characterization_names().entities)
+                    == []
+                )
                 assert "watchers" in list(
                     keeper_handle.get_modifiable_characterization_names().entities
                 )
@@ -412,7 +429,9 @@ def test_a_returning_account_can_remove_what_it_left():
 def test_what_the_account_removed_is_not_given_back():
     port = 5962
     server = rs.RiseOrigin("cpu")
-    server.hello(_make_world("removed_stays_gone", port, [_account("watcher", "secret")]))
+    server.hello(
+        _make_world("removed_stays_gone", port, [_account("watcher", "secret")])
+    )
     try:
         first = rs.RiseOrigin("cpu")
         handle, _ = first.connect(URL.format(port), "watcher", "secret")
@@ -424,7 +443,9 @@ def test_what_the_account_removed_is_not_given_back():
         handle, _ = second.connect(URL.format(port), "watcher", "secret")
         try:
             assert list(handle.get_owned_characterization_names().entities) == []
-            assert "left" not in list(handle.get_world_characterization_names().entities)
+            assert "left" not in list(
+                handle.get_world_characterization_names().entities
+            )
         finally:
             second.stop()
     finally:
@@ -479,7 +500,9 @@ def test_a_returning_administrator_keeps_the_full_scope():
         handle, _ = second.connect(URL.format(port), "keeper", "root")
         try:
             assert list(handle.get_owned_characterization_names().entities) == ["left"]
-            assert "cube" in list(handle.get_modifiable_characterization_names().entities)
+            assert "cube" in list(
+                handle.get_modifiable_characterization_names().entities
+            )
         finally:
             second.stop()
     finally:
@@ -521,7 +544,9 @@ def test_name_held_by_another_account_is_refused():
                         "taken",
                         origin_position=(0.2, 0.0, 0.2),
                         material_references=["m"],
-                        bodies=[rsc.entity.StructureVoxelBody.box(1, 1, 1, voxel_size=0.01)],
+                        bodies=[
+                            rsc.entity.StructureVoxelBody.box(1, 1, 1, voxel_size=0.01)
+                        ],
                     )
                 )
                 task.wait()
@@ -590,7 +615,9 @@ def test_engine_serves_after_a_failed_connection():
     with pytest.raises(Exception):
         engine.connect(URL.format(port), "watcher", "secret")
     try:
-        handle, _ = engine.hello(_make_world("after", port, [_account("watcher", "secret")]))
+        handle, _ = engine.hello(
+            _make_world("after", port, [_account("watcher", "secret")])
+        )
         assert handle.name() == "after"
     finally:
         engine.stop()
@@ -679,7 +706,10 @@ def test_a_transaction_lands_all_at_once():
         handle, _ = client.connect(URL.format(port), "watcher", "secret")
         try:
             handle.begin_modification_transaction()
-            tasks = [handle.add_entity(_make_voxel(f"held_{i}", 0.1 * (i + 1))) for i in range(3)]
+            tasks = [
+                handle.add_entity(_make_voxel(f"held_{i}", 0.1 * (i + 1)))
+                for i in range(3)
+            ]
             handle.end_modification_transaction()
             for task in tasks:
                 task.wait()
@@ -800,7 +830,9 @@ def test_a_port_already_taken_ends_the_world():
     first.hello(_make_world("holder", port, [_account("watcher", "secret")]))
     try:
         second = rs.RiseOrigin("cpu")
-        handle, _ = second.hello(_make_world("taken", port, [_account("watcher", "secret")]))
+        handle, _ = second.hello(
+            _make_world("taken", port, [_account("watcher", "secret")])
+        )
         try:
             assert handle.is_end() is True
         finally:
@@ -938,5 +970,94 @@ def test_one_client_leaving_leaves_the_other_stepping():
             assert list(second_handle.get_owned_characterization_names().entities) == []
         finally:
             second.stop()
+    finally:
+        server.stop()
+
+
+# ---------------------------------------------------------------------------
+# 11. Encoding cameras
+# ---------------------------------------------------------------------------
+
+
+def test_two_cameras_of_one_client_are_encoded_in_one_step():
+    port = 5968
+    server = rs.RiseOrigin("cpu")
+    server.hello(
+        _make_world(
+            "cameras", port, [_account("watcher", "secret")], is_encoding_enabled=True
+        )
+    )
+    try:
+        client = rs.RiseOrigin("cpu")
+        handle, callback = client.connect(URL.format(port), "watcher", "secret")
+        try:
+            handle.add_controller(rsc.controller.ControllerRemote("eyes")).wait()
+            # Both cameras ride one controller, so one step encodes two streams at once.
+            for name in ("left_eye", "right_eye"):
+                handle.add_entity(
+                    rsc.entity.CameraPerspectiveFree(
+                        name,
+                        image_width=160,
+                        image_height=120,
+                        samples_per_pixel=1,
+                        record=rsc.entity.CameraPerspectiveRecord(
+                            target_controller_reference="eyes", has_rgb=True
+                        ),
+                    )
+                ).wait()
+
+            seen = []
+            callback.set_callback(
+                lambda time, controllers: seen.append(
+                    sum(len(controller.records()) for controller in controllers)
+                )
+            )
+            assert _waitFor(lambda: any(count >= 2 for count in seen), 20.0)
+        finally:
+            client.stop()
+    finally:
+        server.stop()
+
+
+# ---------------------------------------------------------------------------
+# 12. Securing the connection
+# ---------------------------------------------------------------------------
+
+
+def test_a_secured_endpoint_admits_a_secured_client():
+    port = 5969
+    server = rs.RiseOrigin("cpu")
+    server.hello(
+        _make_world(
+            "secured", port, [_account("watcher", "secret")], is_tls_enabled=True
+        )
+    )
+    try:
+        client = rs.RiseOrigin("cpu")
+        handle, _ = client.connect(TLS_URL.format(port), "watcher", "secret")
+        try:
+            assert handle.name() == "secured"
+            assert "cube" in handle.get_world_characterization_names().entities
+        finally:
+            client.stop()
+    finally:
+        server.stop()
+
+
+def test_a_secured_endpoint_refuses_a_plain_client():
+    port = 5970
+    server = rs.RiseOrigin("cpu")
+    server.hello(
+        _make_world(
+            "secured_only", port, [_account("watcher", "secret")], is_tls_enabled=True
+        )
+    )
+    try:
+        client = rs.RiseOrigin("cpu")
+        # The client speaks plain bytes at a server expecting a secured handshake, so neither
+        # side gets past it.
+        with pytest.raises(rs.RS_CommunicationException):
+            client.connect(URL.format(port), "watcher", "secret", 2.0)
+        client.stop()
     finally:
         server.stop()

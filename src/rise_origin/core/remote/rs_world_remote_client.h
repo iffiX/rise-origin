@@ -279,9 +279,12 @@ class RS_WorldRemoteClient {
     _queueWriteMessage(RSE_WorldRemoteMessageType type, RBigIndex request_id, RS_Bytes payload);
 
     /**
-     * @brief Reads the address and the port out of a "rise_origin://address:port" url.
+     * @brief Reads the address, the port and whether to secure the connection out of a url.
+     * @details A "rise_origin://address:port" url is a plain connection, and a
+     * "rise_origin_tls://address:port" one is secured.
      */
-    static void _readUrl(const std::string &url, std::string &address, std::string &port);
+    static void
+    _readUrl(const std::string &url, std::string &address, std::string &port, bool &is_tls_enabled);
 
     /**
      * @brief Reads one message of the world's log as the handle returns it.

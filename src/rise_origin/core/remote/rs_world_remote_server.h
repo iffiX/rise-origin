@@ -166,6 +166,13 @@ class RS_WorldRemoteServer {
      * @brief Stops and frees one session.
      */
     void _stopAndFreeSession(RBigIndex session_id);
+
+    /**
+     * @brief Generate an in memory self-signed certificate when no certificate is supplied.
+     * @note It only encrypts the connection, it does not protect against a man in the middle.
+     * @throws RS_ExecutionException when the key or the certificate cannot be made.
+     */
+    void _makeSelfSignedCertificate();
 };
 
 }  // namespace rise

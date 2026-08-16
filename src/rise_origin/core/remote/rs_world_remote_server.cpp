@@ -3,9 +3,14 @@
 
 #include "rs_world_remote_server.h"
 
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
+
 #include <boost/asio/ip/address.hpp>
 #include <chrono>
 #include <future>
+#include <memory>
 #include <utility>
 
 #include "../handle/rs_world_raw_handle.h"
@@ -28,7 +33,9 @@ void RS_WorldRemoteServer::init() {
     if (_config.security.is_tls_enabled) {
         _tls_context =
             std::make_unique<boost::asio::ssl::context>(boost::asio::ssl::context::tlsv13_server);
-        if (!_config.security.is_self_signed) {
+        if (_config.security.is_self_signed) {
+            _makeSelfSignedCertificate();
+        } else {
             boost::system::error_code error;
             _tls_context->use_certificate_chain_file(_config.security.cert_path, error);
             if (error) {
@@ -325,6 +332,63 @@ void RS_WorldRemoteServer::_stopAndFreeSession(RBigIndex session_id) {
         }
         _closing_ready.notify_all();
     });
+}
+
+void RS_WorldRemoteServer::_makeSelfSignedCertificate() {
+    std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(EVP_RSA_gen(2048), EVP_PKEY_free);
+    if (!key) RS_THROW(RS_ExecutionException("Cannot make the key of the endpoint's certificate"));
+
+    std::unique_ptr<X509, decltype(&X509_free)> certificate(X509_new(), X509_free);
+    if (!certificate) RS_THROW(RS_ExecutionException("Cannot make the endpoint's certificate"));
+
+    X509_set_version(certificate.get(), 2);
+    ASN1_INTEGER_set(X509_get_serialNumber(certificate.get()), 1);
+    X509_gmtime_adj(X509_getm_notBefore(certificate.get()), 0);
+    X509_gmtime_adj(X509_getm_notAfter(certificate.get()), 60 * 60 * 24 * 365);
+    X509_set_pubkey(certificate.get(), key.get());
+
+    // The certificate names itself, since it is its own issuer.
+    X509_NAME *name = X509_get_subject_name(certificate.get());
+    X509_NAME_add_entry_by_txt(
+        name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>("rise-origin"), -1, -1, 0
+    );
+    X509_set_issuer_name(certificate.get(), name);
+
+    if (X509_sign(certificate.get(), key.get(), EVP_sha256()) == 0) {
+        RS_THROW(RS_ExecutionException("Cannot sign the endpoint's certificate"));
+    }
+
+    std::unique_ptr<BIO, decltype(&BIO_free)> certificate_bytes(BIO_new(BIO_s_mem()), BIO_free);
+    std::unique_ptr<BIO, decltype(&BIO_free)> key_bytes(BIO_new(BIO_s_mem()), BIO_free);
+    if (PEM_write_bio_X509(certificate_bytes.get(), certificate.get()) == 0 ||
+        PEM_write_bio_PrivateKey(
+            key_bytes.get(), key.get(), nullptr, nullptr, 0, nullptr, nullptr
+        ) == 0) {
+        RS_THROW(RS_ExecutionException("Cannot read out the endpoint's certificate"));
+    }
+
+    char *certificate_text = nullptr;
+    char *key_text = nullptr;
+    long certificate_size = BIO_get_mem_data(certificate_bytes.get(), &certificate_text);
+    long key_size = BIO_get_mem_data(key_bytes.get(), &key_text);
+
+    boost::system::error_code error;
+    _tls_context->use_certificate(
+        boost::asio::const_buffer(certificate_text, size_t(certificate_size)),
+        boost::asio::ssl::context::pem,
+        error
+    );
+    if (error) {
+        RS_THROW(
+            RS_ExecutionException("Cannot take the endpoint's certificate: {}", error.message())
+        );
+    }
+    _tls_context->use_private_key(
+        boost::asio::const_buffer(key_text, size_t(key_size)), boost::asio::ssl::context::pem, error
+    );
+    if (error) {
+        RS_THROW(RS_ExecutionException("Cannot take the endpoint's key: {}", error.message()));
+    }
 }
 
 }  // namespace rise

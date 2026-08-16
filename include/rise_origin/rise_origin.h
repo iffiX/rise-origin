@@ -61,12 +61,13 @@ class RiseOrigin {
      * @brief Connect to a world running on an already-launched remote instance.
      *
      * @param url Address of the remote instance hosting the world, as
-     *            "rise_origin://address:port".
+     *            "rise_origin://address:port", or "rise_origin_tls://address:port" when the
+     *            instance secures its endpoint.
      * @param username Client username.
      * @param password Client password.
      * @param server_timeout_seconds Server timeout in seconds.
      * @return The world handle and the rebindable world callback the engine drives each step.
-     * @throws RS_InvalidArgumentException when the url is not rise_origin://address:port.
+     * @throws RS_InvalidArgumentException when the url is neither form.
      * @throws RS_CommunicationException when the world cannot be reached, when it will not admit
      *         this account, and when it runs a version this engine cannot talk to.
      * @note The engine is left free to say hello or connect again on any of exceptions.
