@@ -303,6 +303,7 @@ bool RS_WorldRemoteClient::exchange(RBigFloat &time, std::vector<RS_WorldControl
         if (_is_connected) _setError("The server did not send a step in time");
         return false;
     }
+    // The read thread rebinds _recv_pack under the lock, make a stable reference first.
     _has_recv_pack = false;
     RS_NdMemory<RByte> step_pack = _recv_pack;
     lock.unlock();

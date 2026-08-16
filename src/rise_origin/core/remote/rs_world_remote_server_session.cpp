@@ -268,16 +268,20 @@ bool RS_WorldRemoteServerSession::waitControl(RFloat timeout_seconds) {
 }
 
 bool RS_WorldRemoteServerSession::recvControl(std::vector<RS_WorldController> &controllers) {
-    std::unique_lock lock(_recv_mutex);
-    if (!_has_recv_pack) return false;
-    _has_recv_pack = false;
-    lock.unlock();
+    // The read thread rebinds _recv_pack under the lock, make a stable reference first.
+    RS_NdMemory<RByte> pack;
+    {
+        std::lock_guard lock(_recv_mutex);
+        if (!_has_recv_pack) return false;
+        _has_recv_pack = false;
+        pack = _recv_pack;
+    }
 
     _getOwnedControllers(controllers);
     if (_owned_controller.empty()) return true;
 
     try {
-        _codec.decodeServer(_recv_pack, _owned_controller);
+        _codec.decodeServer(pack, _owned_controller);
     } catch (const std::exception &error) {
         _setError(format("Cannot read the control: {}", error.what()));
         return false;
