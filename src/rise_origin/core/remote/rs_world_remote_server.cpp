@@ -103,7 +103,7 @@ void RS_WorldRemoteServer::stop() {
     }
 
     std::lock_guard lock(_session_mutex);
-    for (auto &s : _session) s->stop();
+    for (auto &s : _sessions) s->stop();
 }
 
 void RS_WorldRemoteServer::free() {
@@ -114,16 +114,16 @@ void RS_WorldRemoteServer::free() {
     boost::system::error_code error;
     _acceptor.close(error);
 
-    std::vector<std::unique_ptr<RS_WorldRemoteServerSession>> session;
+    std::vector<std::shared_ptr<RS_WorldRemoteServerSession>> sessions;
     {
         std::lock_guard lock(_session_mutex);
-        session.swap(_session);
+        sessions.swap(_sessions);
     }
-    for (auto &s : session) {
+    for (auto &s : sessions) {
         s->stop();
         s->free();
     }
-    session.clear();
+    sessions.clear();
 
     // Whatever the step handed over is finished here, and the lock is not held while it is, since a
     // client being freed still reaches into the world.
@@ -135,25 +135,24 @@ void RS_WorldRemoteServer::free() {
 }
 
 void RS_WorldRemoteServer::exchange(RBigFloat time, std::vector<RS_WorldController> &controllers) {
-    std::vector<RS_WorldRemoteServerSession *> session;
+    std::vector<std::shared_ptr<RS_WorldRemoteServerSession>> sessions;
     {
         std::lock_guard lock(_session_mutex);
-        for (auto &s : _session) {
-            if (s->isConnected()) session.push_back(s.get());
+        for (auto &s : _sessions) {
+            if (s->isConnected()) sessions.push_back(s);
         }
     }
-    if (session.empty()) return;
+    if (sessions.empty()) return;
 
     // Every client packs its own step at once, and the step waits for all of them after, so it
     // costs the slowest encode rather than the sum of them.
     std::vector<std::future<bool>> packed;
-    packed.reserve(session.size());
-    for (RS_WorldRemoteServerSession *s : session)
-        packed.push_back(s->sendControl(time, controllers));
+    packed.reserve(sessions.size());
+    for (auto &s : sessions) packed.push_back(s->sendControl(time, controllers));
 
-    std::vector<RS_WorldRemoteServerSession *> sent;
-    for (RSize i = 0; i < session.size(); i++) {
-        if (packed[i].get()) sent.push_back(session[i]);
+    std::vector<std::shared_ptr<RS_WorldRemoteServerSession>> sent_sessions;
+    for (RSize i = 0; i < sessions.size(); i++) {
+        if (packed[i].get()) sent_sessions.push_back(sessions[i]);
     }
 
     if (_config.is_synchronous) {
@@ -161,7 +160,7 @@ void RS_WorldRemoteServer::exchange(RBigFloat time, std::vector<RS_WorldControll
         // waiting on the slowest.
         auto deadline = std::chrono::steady_clock::now() +
                         std::chrono::duration<RFloat>(_config.client_timeout_seconds);
-        for (RS_WorldRemoteServerSession *s : sent) {
+        for (auto &s : sent_sessions) {
             std::chrono::duration<RFloat> remaining = deadline - std::chrono::steady_clock::now();
             if (s->waitControl(RS_MAX(remaining.count(), RFloat(0)))) continue;
 
@@ -172,14 +171,14 @@ void RS_WorldRemoteServer::exchange(RBigFloat time, std::vector<RS_WorldControll
         }
     }
 
-    for (RS_WorldRemoteServerSession *s : sent) {
+    for (auto &s : sent_sessions) {
         if (s->isConnected()) s->recvControl(controllers);
     }
 }
 
 RSize RS_WorldRemoteServer::getClientNum() const {
     std::lock_guard lock(_session_mutex);
-    return RSize(_session.size());
+    return RSize(_sessions.size());
 }
 
 void RS_WorldRemoteServer::_acceptThreadFunc() {
@@ -204,7 +203,7 @@ void RS_WorldRemoteServer::_statusThreadFunc() {
         RS_LOG(_logger, info, "World reached status {}.", enumToString(status));
         {
             std::lock_guard lock(_session_mutex);
-            for (auto &s : _session) {
+            for (auto &s : _sessions) {
                 if (s->isConnected()) s->sendStatus(status);
             }
         }
@@ -233,7 +232,7 @@ void RS_WorldRemoteServer::_messageThreadFunc() {
         next_index = messages.back().index + 1;
         {
             std::lock_guard lock(_session_mutex);
-            for (auto &s : _session) {
+            for (auto &s : _sessions) {
                 if (s->isConnected()) s->sendMessages(messages);
             }
         }
@@ -252,7 +251,7 @@ void RS_WorldRemoteServer::_acceptOneClient() {
 void RS_WorldRemoteServer::_admitClient(boost::asio::ip::tcp::socket socket) {
     RBigIndex id = _next_session_id++;
     RS_WorldUserDatabase &database = *_world->user_database;
-    auto session = std::make_unique<RS_WorldRemoteServerSession>(
+    auto session = std::make_shared<RS_WorldRemoteServerSession>(
         id, std::move(socket), _tls_context.get(), _config, _host_provider, &database
     );
     // A client whose connection, version or account does not check out is simply not admitted.
@@ -269,8 +268,8 @@ void RS_WorldRemoteServer::_admitClient(boost::asio::ip::tcp::socket socket) {
         bool is_gone = false;
         {
             std::lock_guard lock(_session_mutex);
-            _session.push_back(std::move(session));
-            is_gone = !_session.back()->isConnected();
+            _sessions.push_back(std::move(session));
+            is_gone = !_sessions.back()->isConnected();
         }
         RS_LOG(_logger, info, "Client {} was admitted as '{}'.", id, hello.username);
 
@@ -279,8 +278,11 @@ void RS_WorldRemoteServer::_admitClient(boost::asio::ip::tcp::socket socket) {
         if (is_gone) _stopAndFreeSession(id);
     } catch (const std::exception &error) {
         RS_LOG(_logger, warn, "Client {} was refused: {}.", id, error.what());
-        session->stop();
-        session->free();
+        // Cleanup if an exception occured and session was not stopped.
+        if (session) {
+            session->stop();
+            session->free();
+        }
     }
 }
 
@@ -290,7 +292,7 @@ void RS_WorldRemoteServer::_waitForAccount(const std::string &user_name) {
         // A client that has gone but is not reaped yet is waited for rather than refused, since the
         // step drops it and its cleanup then says the account is free.
         bool is_leaving = false;
-        for (auto &s : _session) {
+        for (auto &s : _sessions) {
             if (s->getUserName() != user_name) continue;
             if (s->isConnected()) {
                 RS_THROW(
@@ -299,7 +301,7 @@ void RS_WorldRemoteServer::_waitForAccount(const std::string &user_name) {
             }
             is_leaving = true;
         }
-        if (!is_leaving && _closing_user.count(user_name) == 0) return;
+        if (!is_leaving && _closing_users.count(user_name) == 0) return;
         _closing_ready.wait(lock);
     }
 }
@@ -309,10 +311,10 @@ void RS_WorldRemoteServer::_stopAndFreeSession(RBigIndex session_id) {
     std::string user_name;
     {
         std::lock_guard lock(_session_mutex);
-        for (auto it = _session.begin(); it != _session.end(); ++it) {
+        for (auto it = _sessions.begin(); it != _sessions.end(); ++it) {
             if ((*it)->getId() != session_id) continue;
             dropped = std::move(*it);
-            _session.erase(it);
+            _sessions.erase(it);
             break;
         }
         if (!dropped) return;
@@ -320,7 +322,7 @@ void RS_WorldRemoteServer::_stopAndFreeSession(RBigIndex session_id) {
         // The account stays taken until its client is freed, so a client connecting under it waits
         // rather than racing the freeze the free runs.
         user_name = dropped->getUserName();
-        _closing_user.insert(user_name);
+        _closing_users.insert(user_name);
     }
 
     dropped->stop();
@@ -328,7 +330,7 @@ void RS_WorldRemoteServer::_stopAndFreeSession(RBigIndex session_id) {
         dropped->free();
         {
             std::lock_guard lock(_session_mutex);
-            _closing_user.erase(user_name);
+            _closing_users.erase(user_name);
         }
         _closing_ready.notify_all();
     });

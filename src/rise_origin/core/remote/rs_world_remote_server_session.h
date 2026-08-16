@@ -150,6 +150,11 @@ class RS_WorldRemoteServerSession {
     bool recvControl(std::vector<RS_WorldController> &controllers);
 
    private:
+    /**
+     * @brief What one of the outgoing packs is doing.
+     */
+    enum class PackState { FREE, FILLING, WAITING, SENDING };
+
     /// Logger, only made when a root logger exists.
     std::shared_ptr<logging::logger> _logger;
 
@@ -249,11 +254,8 @@ class RS_WorldRemoteServerSession {
     /// Outgoing packs, the writer holds one while the codec fills the other.
     RS_NdMemory<RByte> _send_pack[2];
 
-    /// Pack the writer holds, or RS_NULL_INDEX when it holds neither.
-    RIndex _send_pack_busy_index = RS_NULL_INDEX;
-
-    /// Pack the codec filled and the writer has not taken yet, or RS_NULL_INDEX when there is none.
-    RIndex _send_pack_ready_index = RS_NULL_INDEX;
+    /// What each outgoing pack is doing.
+    PackState _send_pack_state[2] = {PackState::FREE, PackState::FREE};
 
     /// Guards the outgoing packs.
     std::mutex _send_mutex;

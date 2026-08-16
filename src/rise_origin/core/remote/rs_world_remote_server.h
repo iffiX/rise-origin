@@ -115,13 +115,13 @@ class RS_WorldRemoteServer {
     std::unique_ptr<RS_ThreadQueue> _cleanup_queue;
 
     /// Connected clients.
-    std::vector<std::unique_ptr<RS_WorldRemoteServerSession>> _session;
+    std::vector<std::shared_ptr<RS_WorldRemoteServerSession>> _sessions;
 
     /// Guards the connected clients and the accounts still being given up.
     mutable std::mutex _session_mutex;
 
     /// Accounts whose client has gone but is not freed yet, so the next one waits for it.
-    std::unordered_set<std::string> _closing_user;
+    std::unordered_set<std::string> _closing_users;
 
     /// Wakes a waiting client once the account it connects under is free.
     std::condition_variable _closing_ready;

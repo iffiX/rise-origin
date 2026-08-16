@@ -233,22 +233,37 @@ std::future<bool> RS_WorldRemoteServerSession::sendControl(
         _dropStaleTransaction();
         _getOwnedControllers(controllers);
 
+        // Find a not used pack slot, or replace a waiting one that is still not sent.
         RIndex fill_index = RS_NULL_INDEX;
         {
             std::lock_guard lock(_send_mutex);
-            fill_index = _send_pack_busy_index == 0 ? 1 : 0;
+            for (RIndex i = 0; i < 2; i++) {
+                if (_send_pack_state[i] == PackState::FREE) fill_index = i;
+            }
+            if (fill_index == RS_NULL_INDEX) {
+                for (RIndex i = 0; i < 2; i++) {
+                    if (_send_pack_state[i] == PackState::WAITING) fill_index = i;
+                }
+            }
+            if (fill_index == RS_NULL_INDEX) {
+                _setError("Every outgoing pack is busy");
+                return false;
+            }
+            _send_pack_state[fill_index] = PackState::FILLING;
         }
 
         try {
             _codec.encodeServer(time, _owned_controller, _send_pack[fill_index]);
         } catch (const std::exception &error) {
+            std::lock_guard lock(_send_mutex);
+            _send_pack_state[fill_index] = PackState::FREE;
             _setError(format("Cannot pack the step: {}", error.what()));
             return false;
         }
 
         {
             std::lock_guard lock(_send_mutex);
-            _send_pack_ready_index = fill_index;
+            _send_pack_state[fill_index] = PackState::WAITING;
         }
         _queueWritePack();
         return true;
@@ -416,12 +431,12 @@ void RS_WorldRemoteServerSession::_queueWritePack() {
         RIndex index = RS_NULL_INDEX;
         {
             std::lock_guard lock(_send_mutex);
-            index = _send_pack_ready_index;
-            // A newer pack took its place and will be sent instead, since only the latest step is
-            // worth a client's while.
+            for (RIndex i = 0; i < 2; i++) {
+                if (_send_pack_state[i] == PackState::WAITING) index = i;
+            }
+            // Both slots are either empty or being filled, so there is nothing to send.
             if (index == RS_NULL_INDEX) return;
-            _send_pack_ready_index = RS_NULL_INDEX;
-            _send_pack_busy_index = index;
+            _send_pack_state[index] = PackState::SENDING;
         }
 
         RS_Bytes payload(_send_pack[index].toMemoryPtr().as<RByte>(), _send_pack[index].size());
@@ -429,7 +444,7 @@ void RS_WorldRemoteServerSession::_queueWritePack() {
 
         {
             std::lock_guard lock(_send_mutex);
-            _send_pack_busy_index = RS_NULL_INDEX;
+            _send_pack_state[index] = PackState::FREE;
         }
         if (is_written) return;
         _setError("The connection ended while sending the step");
