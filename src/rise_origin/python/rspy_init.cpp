@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -46,6 +47,7 @@ class RSPY_RiseOrigin {
     explicit RSPY_RiseOrigin(const RSPY_DeviceLocation &device = {RSE_DEVICE_TYPE_CPU, 0})
         : _rise_origin(device.loc) {
         _cleanup_thread = std::make_unique<std::thread>(&RSPY_RiseOrigin::_cleanupThreadFunc, this);
+        _registerInstance();
     }
 
     explicit RSPY_RiseOrigin(const std::string &device_str = "") {
@@ -57,14 +59,16 @@ class RSPY_RiseOrigin {
         }
 
         _cleanup_thread = std::make_unique<std::thread>(&RSPY_RiseOrigin::_cleanupThreadFunc, this);
+        _registerInstance();
     }
 
     ~RSPY_RiseOrigin() {
-        // release the gil to make sure the clean-up thread can work properly
-        nb::gil_scoped_release release;
-
-        // Tearing down joins the clean-up thread, which waits for every world to end. A world still
-        // running here usually means the instance was used as a temporary, so warn before blocking.
+        {
+            std::lock_guard lock(_getInstancesMutex());
+            _getInstances().erase(this);
+        }
+        // Being destroyed with a world still running usually means the instance was used as a
+        // temporary, so warn before stopping it, which explicit stopping never has to.
         {
             std::lock_guard sim_lock(_simulation_mutex);
             for (auto &[_, handle] : _job_handles) {
@@ -78,19 +82,17 @@ class RSPY_RiseOrigin {
                 std::fflush(stdout);
             }
         }
-
-        // Stop the engine explicitly to make sure held data being completely cleaned, such as RSC
-        // objects which are stored by reference, and some RSC objects are inherited from python
-        // side, cleaning up requires GIL access, so we must make sure they are completely cleaned
-        // up before GIL is destroyed.
-        _rise_origin.stop();
+        stop();
 
         {
             std::lock_guard lock(_cleanup_mutex);
-            _is_shutting_down = true;
+            _is_stopping = true;
         }
         _cleanup_cv.notify_one();
 
+        // The clean-up thread reaches into this instance, so it is joined before the instance goes,
+        // and the gil is released so it can take it while this waits.
+        nb::gil_scoped_release release;
         if (_cleanup_thread && _cleanup_thread->joinable()) {
             _cleanup_thread->join();
         }
@@ -124,7 +126,27 @@ class RSPY_RiseOrigin {
         return {RSPY_WorldHandle(handle), RSPY_WorldCallback(callback)};
     }
 
-    void stop() { _rise_origin.stop(); }
+    void stop() {
+        // release the gil to make sure the engine's own threads can work properly
+        nb::gil_scoped_release release;
+        _rise_origin.stop();
+    }
+
+    /**
+     * @brief Stop every live engine, registered with atexit once when the module is made.
+     * @details Python kills a thread that takes the GIL once it starts finishing, and the engine's
+     * own threads take it to release the RSC objects Python owns. atexit runs while the interpreter
+     * is still whole, so every engine is stopped here rather than in a destructor the interpreter
+     * runs on its way out.
+     */
+    static void stopAll() {
+        std::unordered_set<RSPY_RiseOrigin *> instances;
+        {
+            std::lock_guard lock(_getInstancesMutex());
+            instances = _getInstances();
+        }
+        for (RSPY_RiseOrigin *instance : instances) instance->stop();
+    }
 
    private:
     RiseOrigin _rise_origin;
@@ -135,7 +157,25 @@ class RSPY_RiseOrigin {
     std::mutex _cleanup_mutex;
     std::condition_variable _cleanup_cv;
     std::queue<size_t> _cleanup_queue;
-    bool _is_shutting_down = false;
+    bool _is_stopping = false;
+
+    /// Every live engine, stopped from here on the interpreter's way out.
+    static std::unordered_set<RSPY_RiseOrigin *> &_getInstances() {
+        static std::unordered_set<RSPY_RiseOrigin *> instances;
+        return instances;
+    }
+
+    /// Guards the live engines.
+    static std::mutex &_getInstancesMutex() {
+        static std::mutex mutex;
+        return mutex;
+    }
+
+    /// Take a place among the live engines.
+    void _registerInstance() {
+        std::lock_guard lock(_getInstancesMutex());
+        _getInstances().insert(this);
+    }
 
     void _cleanupThreadFunc() {
         while (true) {
@@ -143,7 +183,7 @@ class RSPY_RiseOrigin {
             {
                 std::unique_lock lock(_cleanup_mutex);
 
-                if (_is_shutting_down && _cleanup_queue.empty()) {
+                if (_is_stopping && _cleanup_queue.empty()) {
                     std::lock_guard sim_lock(_simulation_mutex);
                     if (_job_handles.empty()) {
                         break;
@@ -152,7 +192,7 @@ class RSPY_RiseOrigin {
 
                 if (_cleanup_queue.empty()) {
                     _cleanup_cv.wait_for(lock, std::chrono::milliseconds(100), [this]() {
-                        return _is_shutting_down || !_cleanup_queue.empty();
+                        return _is_stopping || !_cleanup_queue.empty();
                     });
                     continue;
                 }
@@ -169,9 +209,11 @@ class RSPY_RiseOrigin {
 
             handle->waitForEnd();
 
+            // The gil is taken before the mutex, since every call coming from Python already holds
+            // the gil when it asks for the mutex, and taking them the other way round will deadlock.
             {
-                std::lock_guard sim_lock(_simulation_mutex);
                 nb::gil_scoped_acquire gil;
+                std::lock_guard sim_lock(_simulation_mutex);
                 _job_handles.erase(job_idx);
             }
         }
@@ -182,6 +224,7 @@ NB_MODULE(_core, m) {
     // A Python function held by the engine outlives the collector, so the interpreter is asked to
     // drop every one of them on its way out.
     nb::module_::import_("atexit").attr("register")(nb::cpp_function([]() {
+        RSPY_RiseOrigin::stopAll();
         RSPY_PythonFunctionHolder::dropAll();
     }));
 
@@ -284,7 +327,8 @@ NB_MODULE(_core, m) {
 
             Args:
                 url: Address of the remote instance hosting the world, as
-                     "rise_origin://address:port".
+                     "rise_origin://address:port", or "rise_origin_tls://address:port" when the
+                     instance secures its endpoint.
                 username: Client username.
                 password: Client password.
                 server_timeout_seconds: Server timeout in seconds.
@@ -293,7 +337,7 @@ NB_MODULE(_core, m) {
                 A tuple of the world handle and the rebindable world callback.
 
             Raises:
-                RS_InvalidArgumentException: When the url is not rise_origin://address:port.
+                RS_InvalidArgumentException: When the url is neither form.
                 RS_CommunicationException: When the world cannot be reached, when it will not admit
                     this account, and when it runs a version this engine cannot talk to.
 
@@ -304,7 +348,6 @@ NB_MODULE(_core, m) {
         .def(
             "stop",
             &RSPY_RiseOrigin::stop,
-            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             End this engine's session and wait for it to finish. A local world is ended and
             everything it held is freed; a connection is closed, leaving the world it served

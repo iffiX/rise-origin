@@ -63,4 +63,23 @@ namespace nb = nanobind;
 using namespace rise;
 using namespace rise::rsc;
 
+/**
+ * @brief Whether Python is up.
+ */
+inline bool rspyIsPythonInitialized() { return Py_IsInitialized() != 0; }
+
+/**
+ * @brief Whether Python has begun finishing, which it only names publicly from 3.13 on.
+ * @details Python kills any thread that takes the GIL once it starts finishing, and it does so by
+ * unwinding that thread through whatever C++ frame asked, which ends the process. An engine thread
+ * reads this before it asks for the GIL, and leaves the work undone when it reads true.
+ */
+inline bool rspyIsPythonFinishing() {
+#if PY_VERSION_HEX >= 0x030D0000
+    return Py_IsFinalizing() != 0;
+#else
+    return _Py_IsFinalizing() != 0;
+#endif
+}
+
 #endif  // RSPY_NANOBIND_H

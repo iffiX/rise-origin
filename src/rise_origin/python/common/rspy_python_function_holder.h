@@ -32,7 +32,7 @@ class RSPY_PythonFunctionHolder {
     ~RSPY_PythonFunctionHolder() {
         // A holder can outlive the interpreter, and releasing a function once Python is going or
         // gone reaches into state that is being torn down, so the reference is given up instead.
-        if (!Py_IsInitialized() || _isPythonFinishing()) {
+        if (!rspyIsPythonInitialized() || rspyIsPythonFinishing()) {
             _function.release();
             return;
         }
@@ -58,7 +58,7 @@ class RSPY_PythonFunctionHolder {
      * thread must read this before it takes the GIL, and leave the step undone when it reads false.
      */
     [[nodiscard]] bool isCallable() const {
-        if (_isPythonFinishing()) return false;
+        if (rspyIsPythonFinishing()) return false;
         std::lock_guard lock(_mutex);
         return _function.is_valid();
     }
@@ -85,7 +85,7 @@ class RSPY_PythonFunctionHolder {
      * @brief Release the function under the GIL, leaving the holder empty.
      */
     void drop() {
-        if (!Py_IsInitialized() || _isPythonFinishing()) return;
+        if (!rspyIsPythonInitialized() || rspyIsPythonFinishing()) return;
         // 1. The GIL is taken before the lock, since a call takes them in that order and taking
         //    them the other way round here would let the two wait on each other.
         // 2. The function is swapped out and left to die at the end of this call, since releasing
@@ -135,15 +135,6 @@ class RSPY_PythonFunctionHolder {
     static std::mutex &_getHoldersMutex() {
         static std::mutex mutex;
         return mutex;
-    }
-
-    /// Whether Python has begun finishing, which it only names publicly from 3.13 on.
-    static bool _isPythonFinishing() {
-#if PY_VERSION_HEX >= 0x030D0000
-        return Py_IsFinalizing() != 0;
-#else
-        return _Py_IsFinalizing() != 0;
-#endif
     }
 };
 
