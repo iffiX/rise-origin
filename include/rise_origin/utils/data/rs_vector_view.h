@@ -100,7 +100,7 @@ class RS_VectorView {
      * @brief Access element at specified position with bounds checking
      * @param index The position of the element to access
      * @return Reference to the element at the specified position
-     * @throw RS_OutOfBoundsException if index >= size()
+     * @throws RS_OutOfBoundsException if index >= size()
      */
     constexpr const T& at(RIndex index) const {
         if (index >= elem_num) {
@@ -119,7 +119,7 @@ class RS_VectorView {
     /**
      * @brief Access the first element
      * @return Reference to the first element
-     * @throw RS_OutOfBoundsException if the view is empty
+     * @throws RS_OutOfBoundsException if the view is empty
      */
     constexpr const T& front() const {
         if (elem_num == 0) {
@@ -131,7 +131,7 @@ class RS_VectorView {
     /**
      * @brief Access the last element
      * @return Reference to the last element
-     * @throw RS_OutOfBoundsException if the view is empty
+     * @throws RS_OutOfBoundsException if the view is empty
      */
     constexpr const T& back() const {
         if (elem_num == 0) {
@@ -228,7 +228,7 @@ class RS_VectorView {
      * @param begin Starting index
      * @param end Ending index (RS_NULL_INDEX means to the end)
      * @return A RS_VectorView of the sliced portion
-     * @throw RS_OutOfBoundsException if begin > size()
+     * @throws RS_OutOfBoundsException if begin > size()
      */
     [[nodiscard]] constexpr RS_VectorView
     sliceToView(RIndex begin, RIndex end = RS_NULL_INDEX) const {

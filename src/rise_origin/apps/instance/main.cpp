@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Muhan Li (iffi/iffiX)
 
-#include <fmt/format.h>
-
 #include <boost/algorithm/string/case_conv.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/program_options.hpp>
 #include <iostream>
 
 #include "rise_origin/rise_origin.h"
+#include "rise_origin/utils/string/rs_format.h"
 #include "rise_origin/utils/time/rs_timer.h"
 
 namespace fs = boost::filesystem;
@@ -36,6 +35,17 @@ int main(int argc, char **argv) {
             ("log_level,l", po::value<string>()->default_value("info"),
              "Log level: err, warn, info, debug, trace");
 
+    // Serving the world to remote clients.
+    po::options_description remote("Remote options");
+    remote.add_options()  //
+        ("remote", "serve the world to remote clients")(
+            "remote_address", po::value<string>()->default_value("0.0.0.0"), "Address to listen on"
+        )("remote_port", po::value<int>()->default_value(5800), "Port to listen on")(
+            "remote_password", po::value<string>()->default_value(""), "Token a client must present"
+        )("remote_is_asynchronous", "never wait for a client's control, send the latest and go on")(
+            "remote_is_encoding", "compress the fields and video encode the camera color"
+        );
+
     // Advanced solver-tuning knobs.
     po::options_description tuning("Solver tuning options (advanced)");
     tuning.add_options()  //
@@ -48,7 +58,7 @@ int main(int argc, char **argv) {
         );
 
     po::options_description desc(APP_DESCRIPTION);
-    desc.add(general).add(tuning);
+    desc.add(general).add(remote).add(tuning);
 
     po::variables_map vm;
     po::store(po::parse_command_line(argc, argv, desc), vm);
@@ -112,6 +122,17 @@ int main(int argc, char **argv) {
     runtime.memory_accuracy = vm["memory_accuracy"].as<string>() == "float64" ? RSE_FLOAT_64
                                                                               : RSE_FLOAT_32;
     runtime.log_level = vm["log_level"].as<string>();
+
+    if (vm.count("remote")) {
+        auto &endpoint = world.simulation->remote;
+        endpoint.is_enabled = true;
+        endpoint.bind_address = vm["remote_address"].as<string>();
+        endpoint.port = vm["remote_port"].as<int>();
+        endpoint.security.password = vm["remote_password"].as<string>();
+        endpoint.is_synchronous = vm.count("remote_asynchronous") == 0;
+        endpoint.codec.is_encoding_enabled = vm.count("remote_encoding") > 0;
+        cout << "Serving on " << endpoint.bind_address << ":" << endpoint.port << "\n";
+    }
 
     // Start the world
     auto [handle, callback] = rise.hello(world);

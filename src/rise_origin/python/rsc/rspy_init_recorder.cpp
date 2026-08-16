@@ -3,11 +3,11 @@
 
 #include "rsc/rspy_init_recorder.h"
 
-void initRSPYRecorder(py::module &m) {
+void initRSPYRecorder(nb::module_ &m) {
     /***************************************************************
      * Recorder
      ***************************************************************/
     rspyRSC<RSC_RecorderHDF5, RSC_RecorderBase>(m, "RSC_RecorderHDF5")
-        .def(py::init<>())
-        .def_readwrite("path", &RSC_RecorderHDF5::path);
+        .def(nb::init<>())
+        .def_rw("path", &RSC_RecorderHDF5::path);
 }

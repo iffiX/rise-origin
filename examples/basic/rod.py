@@ -197,7 +197,7 @@ def control(time, controllers):
         return
     for signal in controller.signals():
         if isinstance(signal, RS_WorldStructureVoxelSignal):
-            hinge = signal.hinge_signals().hinge()
+            hinge = signal.hinge_signals().hinge().numpy()
             if len(hinge) > 0:
                 hinge[0] = TWIST * math.sin(2.0 * math.pi * TWIST_HZ * time)
 

@@ -90,6 +90,20 @@
 /*****************************************************************
  * World
  *****************************************************************/
+// Alignment of every sub-object inside a record or a signal memory chunk.
+#ifndef RS_WORLD_RECORD_ALIGN_SIZE
+#define RS_WORLD_RECORD_ALIGN_SIZE RS_DEVICE_MEMORY_ALIGN_SIZE
+#endif
+#ifndef RS_WORLD_SIGNAL_ALIGN_SIZE
+#define RS_WORLD_SIGNAL_ALIGN_SIZE RS_DEVICE_MEMORY_ALIGN_SIZE
+#endif
+
+// Account the host acts as in its own world. It holds objects but cannot be connected as, so no
+// written account may take the name.
+#ifndef RS_WORLD_LOCAL_ACCOUNT
+#define RS_WORLD_LOCAL_ACCOUNT "local"
+#endif
+
 // Number of entries the world message log retains before evicting the oldest.
 #ifndef RS_WORLD_MESSAGE_BUFFER_DEFAULT_SIZE
 #define RS_WORLD_MESSAGE_BUFFER_DEFAULT_SIZE 4096

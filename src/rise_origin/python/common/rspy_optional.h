@@ -4,15 +4,15 @@
 #ifndef RSPY_OPTIONAL_H
 #define RSPY_OPTIONAL_H
 
-#include "common/rspy_pybind.h"
+#include "common/rspy_nanobind.h"
 
 /**
  * @brief Read an RS_Optional field as its value, or None when empty.
  * @param o The optional field.
  */
 template <typename T>
-py::object rspyOptionalGet(const RS_Optional<T> &o) {
-    return o.empty() ? py::none() : py::cast(o.get());
+nb::object rspyOptionalGet(const RS_Optional<T> &o) {
+    return o.empty() ? nb::none() : nb::cast(o.get());
 }
 
 /**
@@ -21,11 +21,11 @@ py::object rspyOptionalGet(const RS_Optional<T> &o) {
  * @param arg The Python value to assign, or None.
  */
 template <typename T>
-void rspyOptionalSet(RS_Optional<T> &o, py::object arg) {
+void rspyOptionalSet(RS_Optional<T> &o, nb::object arg) {
     if (arg.is_none()) {
         o.reset();
     } else {
-        o = arg.cast<T>();
+        o = nb::cast<T>(arg);
     }
 }
 

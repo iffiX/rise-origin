@@ -94,7 +94,7 @@ def control(time, controllers):
 
     for signal in controller.signals():
         if isinstance(signal, RS_WorldForceSignal):
-            force = signal.force_signals().force()  # shape (1, 3): one rigid-body force
+            force = signal.force_signals().force().numpy()  # shape (1, 3): one rigid-body force
             if force.shape[0] >= 1:
                 force[0] = (float(_push[0]), float(_push[1]), 0.0)
 
@@ -104,11 +104,11 @@ def control(time, controllers):
     for record in controller.records():
         if not isinstance(record, RS_WorldIntersectRegionRecord):
             continue
-        gids = record.memberships.structure_gid()
+        gids = record.memberships.structure_gid().numpy()
         rows = np.where(gids == ball_gid)[0]
         if ball_gid != RS_NULL_INDEX and rows.size > 0:
             inside = True
-            offset = record.memberships.closest_relative_position()[rows[0]]
+            offset = record.memberships.closest_relative_position().numpy()[rows[0]]
             distance = float(np.linalg.norm(offset))
     _state["inside"] = inside
     _state["distance"] = distance

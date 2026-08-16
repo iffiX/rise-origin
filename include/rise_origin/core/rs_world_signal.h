@@ -7,6 +7,7 @@
 #include "rise_origin/utils/math/rs_quat.h"
 #include "rise_origin/utils/math/rs_vec.h"
 #include "rise_origin/utils/memory/rs_device.h"
+#include "rise_origin/utils/memory/rs_memory.h"
 #include "rise_origin/utils/rs_conf.h"
 #include "rise_origin/utils/rs_def.h"
 
@@ -23,17 +24,16 @@ namespace rise {
 
 namespace world_signal_helper {
 
-static constexpr RBigSize SIM_SIGNAL_ALIGN_SIZE = RS_DEVICE_MEMORY_ALIGN_SIZE;
-
 template <typename SizeType>
 HOST_DEVICE_INLINE_QUALIFIER RBigSize align(SizeType needed_size) {
-    return RS_ALIGN(needed_size, SIM_SIGNAL_ALIGN_SIZE);
+    return RS_ALIGN(needed_size, RS_WORLD_SIGNAL_ALIGN_SIZE);
 }
 
 template <typename T1, typename T2, typename SizeType>
 HOST_DEVICE_INLINE_QUALIFIER void setPtr(T1*& current, T2* previous_start, SizeType previous_size) {
     current = reinterpret_cast<T1*>(
-        reinterpret_cast<RByte*>(previous_start) + RS_ALIGN(previous_size, SIM_SIGNAL_ALIGN_SIZE)
+        reinterpret_cast<RByte*>(previous_start) +
+        RS_ALIGN(previous_size, RS_WORLD_SIGNAL_ALIGN_SIZE)
     );
 }
 
@@ -41,7 +41,7 @@ HOST_DEVICE_INLINE_QUALIFIER void setPtr(T1*& current, T2* previous_start, SizeT
 
 class RS_WorldObjectSignal {
    public:
-    void* root = nullptr;
+    RS_MemoryPtr root = {};
 
     RBigSize object_num = 0;
 
@@ -53,32 +53,39 @@ class RS_WorldObjectSignal {
         return 0;
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+    HOST_DEVICE_INLINE_QUALIFIER void
+    initFromMemory(const RS_MemoryPtr& memory, RBigSize object_num) {
         this->object_num = object_num;
         this->root = memory;
-        return memory;
     }
 };
 
+/**
+ * @brief Root of a signal, a view over the memory its columns are written to.
+ * @details A signal never owns memory, the engine does, and root is the memory this signal's own
+ * head sits in while each sub-signal's root is the memory that sub-signal sits in. initFromMemory
+ * lays a whole signal over one section, so it marks the signal both valid and contiguous. A signal
+ * assembled from separate sections instead is valid but not contiguous, and a reader must then copy
+ * it sub-signal by sub-signal.
+ */
 class RS_WorldRootSignal {
    public:
-    void* root = nullptr;
+    RS_MemoryPtr root = {};
 
-    /// Device location of the root signal
-    RS_DeviceLocation device = {};
-
-    /// Whether the root signal is valid
+    /// Whether this signal holds a value for this step.
     bool is_valid = false;
+
+    /// Whether this signal and every sub-signal were laid over one section of memory.
+    bool is_contiguous = false;
 
     RS_WorldRootSignal() = default;
 
-    [[nodiscard]] HOST_DEVICE_INLINE_QUALIFIER bool isValid() const { return is_valid; }
-
     [[nodiscard]] static HOST_DEVICE_INLINE_QUALIFIER RBigSize getRequiredMemorySize() { return 0; }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory) {
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr initFromMemory(const RS_MemoryPtr& memory) {
         root = memory;
         is_valid = true;
+        is_contiguous = true;
         return memory;
     }
 };
@@ -91,7 +98,7 @@ class RS_WorldStructureSignalBase : public RS_WorldRootSignal {
      * own per-voxel expansion_signal_sid.
      */
     struct Expansion : public RS_WorldObjectSignal {
-        /// Scalar expansion signal per signal entry
+        /// Scalar expansion signal per signal entry.
         RFloat* expansion = nullptr;
 
         Expansion() = default;
@@ -103,16 +110,17 @@ class RS_WorldStructureSignalBase : public RS_WorldRootSignal {
             return align(object_num * sizeof(RFloat));  // expansion
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_signal_helper;
 
-            RS_WorldObjectSignal::initFromMemory(memory, object_num);
+            RS_WorldObjectSignal::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            setPtr(expansion, memory, 0);
+            setPtr(expansion, memory.ptr(), 0);
 
-            void* end;
-            setPtr(end, expansion, object_num * sizeof(RFloat));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
@@ -122,7 +130,7 @@ class RS_WorldStructureSignalBase : public RS_WorldRootSignal {
      * their own per-joint hinge_signal_sid.
      */
     struct Hinge : public RS_WorldObjectSignal {
-        /// Scalar hinge signal per signal entry
+        /// Scalar hinge signal per signal entry.
         RFloat* hinge = nullptr;
 
         Hinge() = default;
@@ -134,16 +142,17 @@ class RS_WorldStructureSignalBase : public RS_WorldRootSignal {
             return align(object_num * sizeof(RFloat));  // hinge
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_signal_helper;
 
-            RS_WorldObjectSignal::initFromMemory(memory, object_num);
+            RS_WorldObjectSignal::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            setPtr(hinge, memory, 0);
+            setPtr(hinge, memory.ptr(), 0);
 
-            void* end;
-            setPtr(end, hinge, object_num * sizeof(RFloat));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
@@ -153,7 +162,7 @@ class RS_WorldStructureSignalBase : public RS_WorldRootSignal {
      * through their own per-joint prismatic_signal_sid.
      */
     struct Prismatic : public RS_WorldObjectSignal {
-        /// Scalar prismatic signal per signal entry
+        /// Scalar prismatic signal per signal entry.
         RFloat* prismatic = nullptr;
 
         Prismatic() = default;
@@ -165,32 +174,33 @@ class RS_WorldStructureSignalBase : public RS_WorldRootSignal {
             return align(object_num * sizeof(RFloat));  // prismatic
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_signal_helper;
 
-            RS_WorldObjectSignal::initFromMemory(memory, object_num);
+            RS_WorldObjectSignal::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            setPtr(prismatic, memory, 0);
+            setPtr(prismatic, memory.ptr(), 0);
 
-            void* end;
-            setPtr(end, prismatic, object_num * sizeof(RFloat));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 };
 
 class RS_WorldStructureVoxelSignal : public RS_WorldStructureSignalBase {
    public:
-    /// Structure global id
+    /// Structure global id.
     RIndex structure_gid = RS_NULL_INDEX;
 
-    /// Expansion signals, one entry per signal index
+    /// Expansion signals, one entry per signal index.
     Expansion expansion_signals;
 
-    /// Hinge signals, one entry per signal index
+    /// Hinge signals, one entry per signal index.
     Hinge hinge_signals;
 
-    /// Prismatic signals, one entry per signal index
+    /// Prismatic signals, one entry per signal index.
     Prismatic prismatic_signals;
 
     RS_WorldStructureVoxelSignal() = default;
@@ -218,33 +228,31 @@ class RS_WorldStructureVoxelSignal : public RS_WorldStructureSignalBase {
         return total_size;
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(
-        void* memory,
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr initFromMemory(
+        RS_MemoryPtr memory,
         RBigSize expansion_num,
         RBigSize hinge_num,
         RBigSize prismatic_num
     ) {
-        is_valid = true;
-
 #ifdef RS_DEBUG_ENABLE_WORLD_SIGNAL
-        void* start_memory = memory;
-        void* base_start = memory;
+        RS_MemoryPtr start_memory = memory;
+        RS_MemoryPtr base_start = memory;
         memory = RS_WorldRootSignal::initFromMemory(memory);
-        RBigSize base_size = static_cast<char*>(memory) - static_cast<char*>(base_start);
+        RBigSize base_size = memory.as<char>() - base_start.as<char>();
 
-        void* expansion_start = memory;
+        RS_MemoryPtr expansion_start = memory;
         memory = expansion_signals.initFromMemory(memory, expansion_num);
-        RBigSize expansion_size = static_cast<char*>(memory) - static_cast<char*>(expansion_start);
+        RBigSize expansion_size = memory.as<char>() - expansion_start.as<char>();
 
-        void* hinge_start = memory;
+        RS_MemoryPtr hinge_start = memory;
         memory = hinge_signals.initFromMemory(memory, hinge_num);
-        RBigSize hinge_size = static_cast<char*>(memory) - static_cast<char*>(hinge_start);
+        RBigSize hinge_size = memory.as<char>() - hinge_start.as<char>();
 
-        void* prismatic_start = memory;
+        RS_MemoryPtr prismatic_start = memory;
         memory = prismatic_signals.initFromMemory(memory, prismatic_num);
-        RBigSize prismatic_size = static_cast<char*>(memory) - static_cast<char*>(prismatic_start);
+        RBigSize prismatic_size = memory.as<char>() - prismatic_start.as<char>();
 
-        RBigSize total_size = static_cast<char*>(memory) - static_cast<char*>(start_memory);
+        RBigSize total_size = memory.as<char>() - start_memory.as<char>();
 
         printf(
             "Occupied memory sizes for voxel structure signal:\n  Base: %u\n  Expansion: %u\n "
@@ -272,7 +280,7 @@ class RS_WorldCameraSignalBase : public RS_WorldRootSignal {
      * Camera position signals (3D vector position).
      */
     struct Position : public RS_WorldObjectSignal {
-        /// Camera position per signal entry
+        /// Camera position per signal entry.
         RVec3rf* position = nullptr;
 
         Position() = default;
@@ -284,16 +292,17 @@ class RS_WorldCameraSignalBase : public RS_WorldRootSignal {
             return align(object_num * sizeof(RVec3rf));  // position
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num = 1) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num = 1) {
             using namespace world_signal_helper;
 
-            RS_WorldObjectSignal::initFromMemory(memory, object_num);
+            RS_WorldObjectSignal::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            setPtr(position, memory, 0);
+            setPtr(position, memory.ptr(), 0);
 
-            void* end;
-            setPtr(end, position, object_num * sizeof(RVec3rf));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
@@ -301,7 +310,7 @@ class RS_WorldCameraSignalBase : public RS_WorldRootSignal {
      * Camera orientation signals (4D quaternion).
      */
     struct Orientation : public RS_WorldObjectSignal {
-        /// Camera orientation per signal entry
+        /// Camera orientation per signal entry.
         RQuat3rf* orientation = nullptr;
 
         Orientation() = default;
@@ -313,16 +322,17 @@ class RS_WorldCameraSignalBase : public RS_WorldRootSignal {
             return align(object_num * sizeof(RQuat3rf));  // orientation
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num = 1) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num = 1) {
             using namespace world_signal_helper;
 
-            RS_WorldObjectSignal::initFromMemory(memory, object_num);
+            RS_WorldObjectSignal::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            setPtr(orientation, memory, 0);
+            setPtr(orientation, memory.ptr(), 0);
 
-            void* end;
-            setPtr(end, orientation, object_num * sizeof(RQuat3rf));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
@@ -330,10 +340,10 @@ class RS_WorldCameraSignalBase : public RS_WorldRootSignal {
      * Camera optics signals: scalar focus distance and field of view.
      */
     struct Optics : public RS_WorldObjectSignal {
-        /// Scalar focus distance per signal entry
+        /// Scalar focus distance per signal entry.
         RFloat* focus_distance = nullptr;
 
-        /// Scalar field of view per signal entry
+        /// Scalar field of view per signal entry.
         RFloat* field_of_view = nullptr;
 
         Optics() = default;
@@ -345,37 +355,38 @@ class RS_WorldCameraSignalBase : public RS_WorldRootSignal {
                    align(field_of_view_num * sizeof(RFloat));    // field_of_view
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(
-            void* memory,
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr initFromMemory(
+            RS_MemoryPtr memory,
             RBigSize focus_distance_num = 1,
             RBigSize field_of_view_num = 1
         ) {
             using namespace world_signal_helper;
 
-            RS_WorldObjectSignal::initFromMemory(memory, field_of_view_num);
+            RS_WorldObjectSignal::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(focus_distance_num, field_of_view_num)),
+                field_of_view_num
+            );
 
-            setPtr(focus_distance, memory, 0);
+            setPtr(focus_distance, memory.ptr(), 0);
             setPtr(field_of_view, focus_distance, focus_distance_num * sizeof(RFloat));
 
-            void* end;
-            setPtr(end, field_of_view, field_of_view_num * sizeof(RFloat));
-            return end;
+            return memory + getRequiredMemorySize(focus_distance_num, field_of_view_num);
         }
     };
 };
 
 class RS_WorldCameraPerspectiveSignal : public RS_WorldCameraSignalBase {
    public:
-    /// Camera global id
+    /// Camera global id.
     RIndex camera_gid = RS_NULL_INDEX;
 
-    /// Camera position signals
+    /// Camera position signals.
     Position position_signals;
 
-    /// Camera orientation signals
+    /// Camera orientation signals.
     Orientation orientation_signals;
 
-    /// Camera optics signals (focus distance and field of view)
+    /// Camera optics signals (focus distance and field of view).
     Optics optics_signals;
 
     RS_WorldCameraPerspectiveSignal() = default;
@@ -406,34 +417,31 @@ class RS_WorldCameraPerspectiveSignal : public RS_WorldCameraSignalBase {
         return total_size;
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(
-        void* memory,
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr initFromMemory(
+        RS_MemoryPtr memory,
         RBigSize position_num = 1,
         RBigSize orientation_num = 1,
         RBigSize optics_num = 1
     ) {
-        is_valid = true;
-
 #ifdef RS_DEBUG_ENABLE_WORLD_SIGNAL
-        void* start_memory = memory;
-        void* base_start = memory;
+        RS_MemoryPtr start_memory = memory;
+        RS_MemoryPtr base_start = memory;
         memory = RS_WorldRootSignal::initFromMemory(memory);
-        RBigSize base_size = static_cast<char*>(memory) - static_cast<char*>(base_start);
+        RBigSize base_size = memory.as<char>() - base_start.as<char>();
 
-        void* position_start = memory;
+        RS_MemoryPtr position_start = memory;
         memory = position_signals.initFromMemory(memory, position_num);
-        RBigSize position_size = static_cast<char*>(memory) - static_cast<char*>(position_start);
+        RBigSize position_size = memory.as<char>() - position_start.as<char>();
 
-        void* orientation_start = memory;
+        RS_MemoryPtr orientation_start = memory;
         memory = orientation_signals.initFromMemory(memory, orientation_num);
-        RBigSize orientation_size =
-            static_cast<char*>(memory) - static_cast<char*>(orientation_start);
+        RBigSize orientation_size = memory.as<char>() - orientation_start.as<char>();
 
-        void* optics_start = memory;
+        RS_MemoryPtr optics_start = memory;
         memory = optics_signals.initFromMemory(memory, optics_num, optics_num);
-        RBigSize optics_size = static_cast<char*>(memory) - static_cast<char*>(optics_start);
+        RBigSize optics_size = memory.as<char>() - optics_start.as<char>();
 
-        RBigSize total_size = static_cast<char*>(memory) - static_cast<char*>(start_memory);
+        RBigSize total_size = memory.as<char>() - start_memory.as<char>();
 
         printf(
             "Occupied memory sizes for perspective camera signal:\n  Base: %u\n  Position: %u\n  "
@@ -457,25 +465,25 @@ class RS_WorldCameraPerspectiveSignal : public RS_WorldCameraSignalBase {
 
 class RS_WorldCameraStereoSignal : public RS_WorldCameraSignalBase {
    public:
-    /// Camera global id
+    /// Camera global id.
     RIndex camera_gid = RS_NULL_INDEX;
 
-    /// Left eye position signals
+    /// Left eye position signals.
     Position left_position_signals;
 
-    /// Right eye position signals
+    /// Right eye position signals.
     Position right_position_signals;
 
-    /// Left eye orientation signals
+    /// Left eye orientation signals.
     Orientation left_orientation_signals;
 
-    /// Right eye orientation signals
+    /// Right eye orientation signals.
     Orientation right_orientation_signals;
 
-    /// Left eye frustum signals; the four field of view entries are ordered left, right, up, down
+    /// Left eye frustum signals; the four field of view entries are ordered left, right, up, down.
     Optics left_optics_signals;
 
-    /// Right eye frustum signals; the four field of view entries are ordered left, right, up, down
+    /// Right eye frustum signals; the four field of view entries are ordered left, right, up, down.
     Optics right_optics_signals;
 
     RS_WorldCameraStereoSignal() = default;
@@ -494,14 +502,12 @@ class RS_WorldCameraStereoSignal : public RS_WorldCameraSignalBase {
         return base_size + 2 * (position_size + orientation_size + optics_size);
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(
-        void* memory,
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr initFromMemory(
+        RS_MemoryPtr memory,
         RBigSize position_num = 1,
         RBigSize orientation_num = 1,
         RBigSize field_of_view_num = 4
     ) {
-        is_valid = true;
-
         memory = RS_WorldRootSignal::initFromMemory(memory);
         memory = left_position_signals.initFromMemory(memory, position_num);
         memory = right_position_signals.initFromMemory(memory, position_num);
@@ -520,7 +526,7 @@ class RS_WorldRaySensorSignalBase : public RS_WorldRootSignal {
      * Ray sensor position signals (3D vector position).
      */
     struct Position : public RS_WorldObjectSignal {
-        /// Sensor position per signal entry
+        /// Sensor position per signal entry.
         RVec3rf* position = nullptr;
 
         Position() = default;
@@ -532,13 +538,14 @@ class RS_WorldRaySensorSignalBase : public RS_WorldRootSignal {
             return align(object_num * sizeof(RVec3rf));  // position
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num = 1) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num = 1) {
             using namespace world_signal_helper;
-            RS_WorldObjectSignal::initFromMemory(memory, object_num);
-            setPtr(position, memory, 0);
-            void* end;
-            setPtr(end, position, object_num * sizeof(RVec3rf));
-            return end;
+            RS_WorldObjectSignal::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
+            setPtr(position, memory.ptr(), 0);
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
@@ -546,7 +553,7 @@ class RS_WorldRaySensorSignalBase : public RS_WorldRootSignal {
      * Ray sensor orientation signals (4D quaternion).
      */
     struct Orientation : public RS_WorldObjectSignal {
-        /// Sensor orientation per signal entry
+        /// Sensor orientation per signal entry.
         RQuat3rf* orientation = nullptr;
 
         Orientation() = default;
@@ -558,26 +565,27 @@ class RS_WorldRaySensorSignalBase : public RS_WorldRootSignal {
             return align(object_num * sizeof(RQuat3rf));  // orientation
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num = 1) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num = 1) {
             using namespace world_signal_helper;
-            RS_WorldObjectSignal::initFromMemory(memory, object_num);
-            setPtr(orientation, memory, 0);
-            void* end;
-            setPtr(end, orientation, object_num * sizeof(RQuat3rf));
-            return end;
+            RS_WorldObjectSignal::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
+            setPtr(orientation, memory.ptr(), 0);
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 };
 
 class RS_WorldRaySensorSignal : public RS_WorldRaySensorSignalBase {
    public:
-    /// Ray sensor global id
+    /// Ray sensor global id.
     RIndex sensor_gid = RS_NULL_INDEX;
 
-    /// Sensor position signals
+    /// Sensor position signals.
     Position position_signals;
 
-    /// Sensor orientation signals
+    /// Sensor orientation signals.
     Orientation orientation_signals;
 
     RS_WorldRaySensorSignal() = default;
@@ -589,9 +597,8 @@ class RS_WorldRaySensorSignal : public RS_WorldRaySensorSignalBase {
                Orientation::getRequiredMemorySize(orientation_num);
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void*
-    initFromMemory(void* memory, RBigSize position_num = 1, RBigSize orientation_num = 1) {
-        is_valid = true;
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+    initFromMemory(RS_MemoryPtr memory, RBigSize position_num = 1, RBigSize orientation_num = 1) {
         memory = RS_WorldRootSignal::initFromMemory(memory);
         memory = position_signals.initFromMemory(memory, position_num);
         memory = orientation_signals.initFromMemory(memory, orientation_num);
@@ -608,7 +615,7 @@ class RS_WorldForceSignalBase : public RS_WorldRootSignal {
      * i.e. one entry per controller).
      */
     struct Force : public RS_WorldObjectSignal {
-        /// 3D force vector per signal entry
+        /// 3D force vector per signal entry.
         RVec3rf* force = nullptr;
 
         Force() = default;
@@ -620,26 +627,27 @@ class RS_WorldForceSignalBase : public RS_WorldRootSignal {
             return align(object_num * sizeof(RVec3rf));  // force
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_signal_helper;
 
-            RS_WorldObjectSignal::initFromMemory(memory, object_num);
+            RS_WorldObjectSignal::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            setPtr(force, memory, 0);
+            setPtr(force, memory.ptr(), 0);
 
-            void* end;
-            setPtr(end, force, object_num * sizeof(RVec3rf));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 };
 
 class RS_WorldForceSignal : public RS_WorldForceSignalBase {
    public:
-    /// Structure global id
+    /// Structure global id.
     RIndex structure_gid = RS_NULL_INDEX;
 
-    /// Force signals, one 3D vector per signal index
+    /// Force signals, one 3D vector per signal index.
     Force force_signals;
 
     RS_WorldForceSignal() = default;
@@ -663,20 +671,19 @@ class RS_WorldForceSignal : public RS_WorldForceSignalBase {
         return total_size;
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize force_num = 1) {
-        is_valid = true;
-
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+    initFromMemory(RS_MemoryPtr memory, RBigSize force_num = 1) {
 #ifdef RS_DEBUG_ENABLE_WORLD_SIGNAL
-        void* start_memory = memory;
-        void* base_start = memory;
+        RS_MemoryPtr start_memory = memory;
+        RS_MemoryPtr base_start = memory;
         memory = RS_WorldRootSignal::initFromMemory(memory);
-        RBigSize base_size = static_cast<char*>(memory) - static_cast<char*>(base_start);
+        RBigSize base_size = memory.as<char>() - base_start.as<char>();
 
-        void* force_start = memory;
+        RS_MemoryPtr force_start = memory;
         memory = force_signals.initFromMemory(memory, force_num);
-        RBigSize force_size = static_cast<char*>(memory) - static_cast<char*>(force_start);
+        RBigSize force_size = memory.as<char>() - force_start.as<char>();
 
-        RBigSize total_size = static_cast<char*>(memory) - static_cast<char*>(start_memory);
+        RBigSize total_size = memory.as<char>() - start_memory.as<char>();
 
         printf(
             "Occupied memory sizes for force signal:\n  Base: %u\n  Force: %u\nTotal occupied "
@@ -703,7 +710,7 @@ class RS_WorldTorqueSignalBase : public RS_WorldRootSignal {
      * i.e. one entry per controller).
      */
     struct Torque : public RS_WorldObjectSignal {
-        /// 3D torque vector per signal entry
+        /// 3D torque vector per signal entry.
         RVec3rf* torque = nullptr;
 
         Torque() = default;
@@ -715,26 +722,27 @@ class RS_WorldTorqueSignalBase : public RS_WorldRootSignal {
             return align(object_num * sizeof(RVec3rf));  // torque
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_signal_helper;
 
-            RS_WorldObjectSignal::initFromMemory(memory, object_num);
+            RS_WorldObjectSignal::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            setPtr(torque, memory, 0);
+            setPtr(torque, memory.ptr(), 0);
 
-            void* end;
-            setPtr(end, torque, object_num * sizeof(RVec3rf));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 };
 
 class RS_WorldTorqueSignal : public RS_WorldTorqueSignalBase {
    public:
-    /// Structure global id
+    /// Structure global id.
     RIndex structure_gid = RS_NULL_INDEX;
 
-    /// Torque signals, one 3D vector per signal index
+    /// Torque signals, one 3D vector per signal index.
     Torque torque_signals;
 
     RS_WorldTorqueSignal() = default;
@@ -758,20 +766,19 @@ class RS_WorldTorqueSignal : public RS_WorldTorqueSignalBase {
         return total_size;
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize torque_num = 1) {
-        is_valid = true;
-
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+    initFromMemory(RS_MemoryPtr memory, RBigSize torque_num = 1) {
 #ifdef RS_DEBUG_ENABLE_WORLD_SIGNAL
-        void* start_memory = memory;
-        void* base_start = memory;
+        RS_MemoryPtr start_memory = memory;
+        RS_MemoryPtr base_start = memory;
         memory = RS_WorldRootSignal::initFromMemory(memory);
-        RBigSize base_size = static_cast<char*>(memory) - static_cast<char*>(base_start);
+        RBigSize base_size = memory.as<char>() - base_start.as<char>();
 
-        void* torque_start = memory;
+        RS_MemoryPtr torque_start = memory;
         memory = torque_signals.initFromMemory(memory, torque_num);
-        RBigSize torque_size = static_cast<char*>(memory) - static_cast<char*>(torque_start);
+        RBigSize torque_size = memory.as<char>() - torque_start.as<char>();
 
-        RBigSize total_size = static_cast<char*>(memory) - static_cast<char*>(start_memory);
+        RBigSize total_size = memory.as<char>() - start_memory.as<char>();
 
         printf(
             "Occupied memory sizes for torque signal:\n  Base: %u\n  Torque: %u\nTotal occupied "
@@ -798,7 +805,7 @@ class RS_WorldTransformSignalBase : public RS_WorldRootSignal {
      * always 0, i.e. one entry per controller).
      */
     struct Translation : public RS_WorldObjectSignal {
-        /// 3D translation vector per signal entry
+        /// 3D translation vector per signal entry.
         RVec3rf* translation = nullptr;
 
         Translation() = default;
@@ -810,16 +817,17 @@ class RS_WorldTransformSignalBase : public RS_WorldRootSignal {
             return align(object_num * sizeof(RVec3rf));  // translation
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num = 1) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num = 1) {
             using namespace world_signal_helper;
 
-            RS_WorldObjectSignal::initFromMemory(memory, object_num);
+            RS_WorldObjectSignal::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            setPtr(translation, memory, 0);
+            setPtr(translation, memory.ptr(), 0);
 
-            void* end;
-            setPtr(end, translation, object_num * sizeof(RVec3rf));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
@@ -828,10 +836,10 @@ class RS_WorldTransformSignalBase : public RS_WorldRootSignal {
      * world pivot it turns about. One rotation and one pivot per signal entry.
      */
     struct Rotation : public RS_WorldObjectSignal {
-        /// 4D rotation quaternion per signal entry
+        /// 4D rotation quaternion per signal entry.
         RQuat3rf* rotation = nullptr;
 
-        /// 3D pivot position the rotation turns about per signal entry
+        /// 3D pivot position the rotation turns about per signal entry.
         RVec3rf* pivot = nullptr;
 
         Rotation() = default;
@@ -844,30 +852,31 @@ class RS_WorldTransformSignalBase : public RS_WorldRootSignal {
                    align(object_num * sizeof(RVec3rf));    // pivot
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num = 1) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num = 1) {
             using namespace world_signal_helper;
 
-            RS_WorldObjectSignal::initFromMemory(memory, object_num);
+            RS_WorldObjectSignal::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            setPtr(rotation, memory, 0);
+            setPtr(rotation, memory.ptr(), 0);
             setPtr(pivot, rotation, object_num * sizeof(RQuat3rf));
 
-            void* end;
-            setPtr(end, pivot, object_num * sizeof(RVec3rf));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 };
 
 class RS_WorldTransformSignal : public RS_WorldTransformSignalBase {
    public:
-    /// Structure global id
+    /// Structure global id.
     RIndex structure_gid = RS_NULL_INDEX;
 
-    /// Translation signals, one 3D vector per signal index
+    /// Translation signals, one 3D vector per signal index.
     Translation translation_signals;
 
-    /// Rotation signals, one quaternion and pivot per signal index
+    /// Rotation signals, one quaternion and pivot per signal index.
     Rotation rotation_signals;
 
     RS_WorldTransformSignal() = default;
@@ -893,26 +902,23 @@ class RS_WorldTransformSignal : public RS_WorldTransformSignalBase {
         return total_size;
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void*
-    initFromMemory(void* memory, RBigSize translation_num = 1, RBigSize rotation_num = 1) {
-        is_valid = true;
-
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+    initFromMemory(RS_MemoryPtr memory, RBigSize translation_num = 1, RBigSize rotation_num = 1) {
 #ifdef RS_DEBUG_ENABLE_WORLD_SIGNAL
-        void* start_memory = memory;
-        void* base_start = memory;
+        RS_MemoryPtr start_memory = memory;
+        RS_MemoryPtr base_start = memory;
         memory = RS_WorldRootSignal::initFromMemory(memory);
-        RBigSize base_size = static_cast<char*>(memory) - static_cast<char*>(base_start);
+        RBigSize base_size = memory.as<char>() - base_start.as<char>();
 
-        void* translation_start = memory;
+        RS_MemoryPtr translation_start = memory;
         memory = translation_signals.initFromMemory(memory, translation_num);
-        RBigSize translation_size =
-            static_cast<char*>(memory) - static_cast<char*>(translation_start);
+        RBigSize translation_size = memory.as<char>() - translation_start.as<char>();
 
-        void* rotation_start = memory;
+        RS_MemoryPtr rotation_start = memory;
         memory = rotation_signals.initFromMemory(memory, rotation_num);
-        RBigSize rotation_size = static_cast<char*>(memory) - static_cast<char*>(rotation_start);
+        RBigSize rotation_size = memory.as<char>() - rotation_start.as<char>();
 
-        RBigSize total_size = static_cast<char*>(memory) - static_cast<char*>(start_memory);
+        RBigSize total_size = memory.as<char>() - start_memory.as<char>();
 
         printf(
             "Occupied memory sizes for transform signal:\n  Base: %u\n  Translation: %u\n  "

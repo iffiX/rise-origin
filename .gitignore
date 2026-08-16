@@ -1,3 +1,28 @@
 # Python bytecode
 __pycache__/
 *.py[cod]
+
+# Python build and environment
+venv/
+*.egg-info/
+build/
+dist/
+wheelhouse/
+
+# CMake build trees
+cmake-build-*/
+_skbuild/
+
+# Editor and tool state
+.idea/
+.vscode/
+.claude/
+
+# Local work that is not part of the engine
+tmp-*/
+releases/
+bugs/
+tools/
+
+# Stray home directory made by a bad shell expansion
+~/

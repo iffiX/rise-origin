@@ -21,11 +21,6 @@
 namespace rise {
 
 /*****************************************************************
- * Exceptions
- *****************************************************************/
-RS_MAKE_EXCEPTION(RS_InvalidExpressionException, RS_DataException)
-
-/*****************************************************************
  * Enums
  *****************************************************************/
 RS_ENUM(
@@ -268,7 +263,7 @@ class RS_MathExprLexer {
             }
         }
 
-        RS_THROW(RS_InvalidExpressionException("Encountered invalid identifier"));
+        RS_THROW(RS_InvalidArgumentException("Encountered invalid identifier"));
     }
 
    private:
@@ -333,7 +328,7 @@ class RS_MathExprParser {
                     _addToken(expr, lex_stack.top());
                     lex_stack.pop();
                     if (lex_stack.empty())
-                        RS_THROW(RS_InvalidExpressionException("Unmatching parenthesis"));
+                        RS_THROW(RS_InvalidArgumentException("Unmatching parenthesis"));
                 }
                 lex_stack.pop();
                 if (!lex_stack.empty() && lex_stack.top().type == RSE_MLT_FUNCTION) {
@@ -344,7 +339,7 @@ class RS_MathExprParser {
         }
         while (!lex_stack.empty()) {
             if (lex_stack.top().type == RSE_MLT_LEFT_PARENTHESIS)
-                RS_THROW(RS_InvalidExpressionException("Unmatching parenthesis"));
+                RS_THROW(RS_InvalidArgumentException("Unmatching parenthesis"));
             _addToken(expr, lex_stack.top());
             lex_stack.pop();
         }
@@ -436,7 +431,7 @@ class RS_MathExpr {
 
     /**
      * @brief Assign a math expression from a string.
-     * @throw RS_InvalidCharacterizationException if the expression is invalid.
+     * @throws RS_InvalidArgumentException if the expression is invalid.
      */
     RS_MathExpr &operator=(const std::string &expr_string) {
         RS_MathExprParser::parse(expr, expr_string);
@@ -463,7 +458,8 @@ class RS_MathExprExecutor {
     /**
      * @brief Evaluate math tree.
      */
-    static RFloat eval(std::unordered_map<std::string, RFloat> &variables, const RS_MathExpr &expr) {
+    static RFloat
+    eval(std::unordered_map<std::string, RFloat> &variables, const RS_MathExpr &expr) {
         // Registers
         RFloat values[RS_MATH_EXPR_MAX_STACK_SIZE] = {0};
         // Cursor points to the location of the last element
@@ -474,25 +470,25 @@ class RS_MathExprExecutor {
                     return cursor == -1 ? 0 : values[cursor];
                 case RSE_ME_CONST:
                     if (cursor >= RS_MATH_EXPR_MAX_STACK_SIZE - 1) {
-                        RS_THROW(RS_HostExecutionException("Math expression stack overflow"));
+                        RS_THROW(RS_ExecutionException("Math expression stack overflow"));
                     }
                     values[++cursor] = expr[i].value.as<RFloat>();
                     break;
                 case RSE_ME_E:
                     if (cursor >= RS_MATH_EXPR_MAX_STACK_SIZE - 1) {
-                        RS_THROW(RS_HostExecutionException("Math expression stack overflow"));
+                        RS_THROW(RS_ExecutionException("Math expression stack overflow"));
                     }
                     values[++cursor] = RFLOAT(2.71828182845904523536);
                     break;
                 case RSE_ME_PI:
                     if (cursor >= RS_MATH_EXPR_MAX_STACK_SIZE - 1) {
-                        RS_THROW(RS_HostExecutionException("Math expression stack overflow"));
+                        RS_THROW(RS_ExecutionException("Math expression stack overflow"));
                     }
                     values[++cursor] = RFLOAT(3.14159265358979323846);
                     break;
                 case RSE_ME_VAR:
                     if (cursor >= RS_MATH_EXPR_MAX_STACK_SIZE - 1) {
-                        RS_THROW(RS_HostExecutionException("Math expression stack overflow"));
+                        RS_THROW(RS_ExecutionException("Math expression stack overflow"));
                     } else {
                         auto keys = expr[i].value.as<std::string>();
                         auto it = variables.find(keys);
@@ -577,11 +573,13 @@ class RS_MathExprExecutor {
                     cursor--;
                     break;
                 case RSE_ME_AND:
-                    values[cursor - 1] = values[cursor - 1] > RFLOAT(0.5) && values[cursor] > RFLOAT(0.5);
+                    values[cursor - 1] = values[cursor - 1] > RFLOAT(0.5) &&
+                                         values[cursor] > RFLOAT(0.5);
                     cursor--;
                     break;
                 case RSE_ME_OR:
-                    values[cursor - 1] = values[cursor - 1] > RFLOAT(0.5) || values[cursor] > RFLOAT(0.5);
+                    values[cursor - 1] = values[cursor - 1] > RFLOAT(0.5) ||
+                                         values[cursor] > RFLOAT(0.5);
                     cursor--;
                     break;
 

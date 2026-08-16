@@ -12,11 +12,6 @@
 namespace rise {
 
 /*****************************************************************
- * Exceptions
- *****************************************************************/
-RS_MAKE_EXCEPTION(RS_InvalidVersionException, RS_DataException)
-
-/*****************************************************************
  * Class Definitions
  *****************************************************************/
 /**
@@ -130,24 +125,24 @@ class RS_Version {
      * - "major" (minor and patch default to 0)
      *
      * @param version_str Version string to parse
-     * @throw RS_InvalidVersionException if version string is malformed
+     * @throws RS_InvalidArgumentException if version string is malformed
      */
     void fromString(const std::string& version_str) {
         if (version_str.empty()) {
-            RS_THROW(RS_InvalidVersionException("Version string cannot be empty"));
+            RS_THROW(RS_InvalidArgumentException("Version string cannot be empty"));
         }
 
         auto components = splitToView(version_str, ".");
 
         if (components.size() > 3) {
-            RS_THROW(RS_InvalidVersionException(
+            RS_THROW(RS_InvalidArgumentException(
                 "Invalid version format '{}': too many components", version_str
             ));
         }
 
         for (auto&& [idx, component] : enumerate(components)) {
             if (!isInteger(component)) {
-                RS_THROW(RS_InvalidVersionException(
+                RS_THROW(RS_InvalidArgumentException(
                     "Invalid version format '{}': non-integer component", version_str
                 ));
             }
@@ -160,7 +155,7 @@ class RS_Version {
                     patch = static_cast<RIndex>(std::stoul(std::string(component)));
                 }
             } catch (const std::exception& e) {
-                RS_THROW(RS_InvalidVersionException(
+                RS_THROW(RS_InvalidArgumentException(
                     "Invalid version format '{}': {}", version_str, e.what()
                 ));
             }
@@ -187,11 +182,11 @@ class RS_Version {
      *
      * @param specifier Version specifier string
      * @return True if this version matches the specifier
-     * @throw RS_InvalidVersionException if specifier format is invalid
+     * @throws RS_InvalidArgumentException if specifier format is invalid
      */
     bool isMatching(const std::string& specifier) const {
         if (specifier.empty()) {
-            RS_THROW(RS_InvalidVersionException("Version specifier cannot be empty"));
+            RS_THROW(RS_InvalidArgumentException("Version specifier cannot be empty"));
         }
 
         auto spec = strip(specifier);

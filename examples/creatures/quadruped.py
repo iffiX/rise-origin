@@ -302,7 +302,7 @@ def control(time, controllers):
     for signal in controller.signals():
         if not isinstance(signal, RS_WorldStructureVoxelSignal):
             continue
-        hinge = signal.hinge_signals().hinge()
+        hinge = signal.hinge_signals().hinge().numpy()
         if len(hinge) < 8:
             continue
         for leg_idx in range(4):
@@ -313,7 +313,7 @@ def control(time, controllers):
     for record in controller.records():
         if isinstance(record, RS_WorldCameraPerspectiveRecord):
             if record.is_valid() and record.width() > 0:
-                _robot_frame = np.array(record.rgb.pixel(), copy=True)
+                _robot_frame = np.array(record.rgb.pixel().numpy(), copy=True)
 
 
 def hud(painter, viewer):

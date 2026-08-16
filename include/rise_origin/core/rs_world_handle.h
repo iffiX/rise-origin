@@ -135,6 +135,18 @@ class RS_WorldTask {
     }
 
     /**
+     * @brief Block until the command finishes, throwing what it failed with.
+     * @throws RS_ExecutionException when task failed and contains the reason the command failed.
+     */
+    void waitForSuccess() const {
+        if (!_data.valid()) return;
+        const RS_WorldTaskData data = _data.get();
+        if (data.is<RS_WorldTaskDataFailed>()) {
+            RS_THROW(RS_ExecutionException("{}", data.as<RS_WorldTaskDataFailed>().error));
+        }
+    }
+
+    /**
      * @brief Block until the command finishes and return its result.
      */
     [[nodiscard]] RS_WorldTaskData get() const { return _data.get(); }
@@ -151,10 +163,20 @@ class RS_WorldTask {
 
 /**
  * @brief Handle to a running world.
- * @details Exposes lifecycle control and name-keyed add/update/remove/find
- * operations over the six RSC category axes (entity, essence, resource,
- * controller, signal, recorder). An atomic sequence of mutations can be
- * framed by wrapping with begin/endModificationTransaction.
+ * @details Exposes lifecycle control and name-keyed add, update, remove and find over the seven
+ * characterization kinds: resource, essence, entity, record, signal, recorder, controller. An
+ * atomic sequence of mutations is framed by begin/endModificationTransaction.
+ *
+ * Every add, update, remove, freeze, unfreeze and setSimulation answers with a task and never
+ * throws, so a refusal comes back as a failed task carrying its reason: the world is not running,
+ * the characterization is invalid, the name is already taken, the name is one this handle does not
+ * hold, the name is one nobody holds. A finder by name throws RS_NotFoundException, while a finder
+ * for a gid or for the name behind a gid answers with RS_NULL_INDEX or an empty string.
+ *
+ * A call that reads or drives the world waits for it to start running, and one made after it ended
+ * answers empty rather than waiting.
+ * @note A handle that reaches the world over a connection answers the same, and adds one failure of
+ * its own: any of its calls throws RS_CommunicationException when the connection failed.
  */
 class RS_WorldHandle {
    public:
@@ -209,7 +231,7 @@ class RS_WorldHandle {
     virtual bool isPaused() = 0;
 
     /**
-     * @brief True once the world has ended (terminated or errored).
+     * @brief True once the world has ended, terminated or errored.
      */
     virtual bool isEnd() = 0;
 
@@ -242,6 +264,11 @@ class RS_WorldHandle {
      * @brief Block until the world ends.
      */
     virtual void waitForEnd() = 0;
+
+    /**
+     * @brief Block until the status differs from last_status, then return the status it reached.
+     */
+    virtual RSE_WorldStatus waitForStatusChange(RSE_WorldStatus last_status) = 0;
 
     /*****************************************************************
      * Messages
@@ -289,6 +316,8 @@ class RS_WorldHandle {
      *****************************************************************/
     /**
      * @brief Open a modification transaction framing subsequent mutations.
+     * @details The transaction holds every other thread's mutations until it is closed, so a
+     * transaction left open leaves the world unmodifiable.
      */
     virtual void beginModificationTransaction() = 0;
 
@@ -301,9 +330,25 @@ class RS_WorldHandle {
      * Root
      *****************************************************************/
     /**
-     * @brief Snapshot the world as an RSC_World characterization.
+     * @brief Snapshot the world as an RSC_World characterization, its recorders and controllers
+     *        among them.
      */
     virtual rsc::RSC_World getWorld() = 0;
+
+    /**
+     * @brief List the names of every characterization in the world.
+     */
+    virtual RS_WorldCharacterizationNames getWorldCharacterizationNames() = 0;
+
+    /**
+     * @brief List the names of the characterizations this handle may modify.
+     */
+    virtual RS_WorldCharacterizationNames getModifiableCharacterizationNames() = 0;
+
+    /**
+     * @brief List the names of the characterizations the account behind this handle holds.
+     */
+    virtual RS_WorldCharacterizationNames getOwnedCharacterizationNames() = 0;
 
     /**
      * @brief Apply a new simulation sub-characterization.
@@ -328,8 +373,19 @@ class RS_WorldHandle {
 
     /**
      * @brief Re-emit the named resource's characterization.
+     * @throws RS_NotFoundException if no resource carries the name.
      */
     virtual rsc::RSC_ResourceVariant findResource(const std::string& name) = 0;
+
+    /**
+     * @brief Resolve a resource name to its global id, or RS_NULL_INDEX if absent.
+     */
+    virtual RIndex findResourceGID(const std::string& name) = 0;
+
+    /**
+     * @brief Resolve a global id to its resource name, or empty if absent.
+     */
+    virtual std::string findResourceName(RIndex gid) = 0;
 
     /*****************************************************************
      * Essence
@@ -354,8 +410,19 @@ class RS_WorldHandle {
 
     /**
      * @brief Re-emit the named essence's characterization.
+     * @throws RS_NotFoundException if no essence carries the name.
      */
     virtual rsc::RSC_EssenceVariant findEssence(const std::string& name) = 0;
+
+    /**
+     * @brief Resolve an essence name to its global id, or RS_NULL_INDEX if absent.
+     */
+    virtual RIndex findEssenceGID(const std::string& name) = 0;
+
+    /**
+     * @brief Resolve a global id to its essence name, or empty if absent.
+     */
+    virtual std::string findEssenceName(RIndex gid) = 0;
 
     /*****************************************************************
      * Entity
@@ -384,14 +451,15 @@ class RS_WorldHandle {
     virtual RS_WorldTask unfreezeEntity(const std::string& name) = 0;
 
     /**
-     * @brief Re-emit the named entity's characterization.
-     */
-    virtual rsc::RSC_EntityVariant findEntity(const std::string& name) = 0;
-
-    /**
      * @brief Whether the named entity is currently frozen.
      */
     virtual bool isEntityFrozen(const std::string& name) = 0;
+
+    /**
+     * @brief Re-emit the named entity's characterization.
+     * @throws RS_NotFoundException if no entity carries the name.
+     */
+    virtual rsc::RSC_EntityVariant findEntity(const std::string& name) = 0;
 
     /**
      * @brief Resolve an entity name to its global id, or RS_NULL_INDEX if absent.
@@ -420,8 +488,19 @@ class RS_WorldHandle {
 
     /**
      * @brief Re-emit the named record's characterization.
+     * @throws RS_NotFoundException if no record carries the name.
      */
     virtual rsc::RSC_RecordVariant findRecord(const std::string& name) = 0;
+
+    /**
+     * @brief Resolve a record name to its global id, or RS_NULL_INDEX if absent.
+     */
+    virtual RIndex findRecordGID(const std::string& name) = 0;
+
+    /**
+     * @brief Resolve a global id to its record name, or empty if absent.
+     */
+    virtual std::string findRecordName(RIndex gid) = 0;
 
     /*****************************************************************
      * Signal
@@ -440,8 +519,19 @@ class RS_WorldHandle {
 
     /**
      * @brief Re-emit the named signal's characterization.
+     * @throws RS_NotFoundException if no signal carries the name.
      */
     virtual rsc::RSC_SignalVariant findSignal(const std::string& name) = 0;
+
+    /**
+     * @brief Resolve a signal name to its global id, or RS_NULL_INDEX if absent.
+     */
+    virtual RIndex findSignalGID(const std::string& name) = 0;
+
+    /**
+     * @brief Resolve a global id to its signal name, or empty if absent.
+     */
+    virtual std::string findSignalName(RIndex gid) = 0;
 
     /*****************************************************************
      * Recorder
@@ -460,8 +550,19 @@ class RS_WorldHandle {
 
     /**
      * @brief Re-emit the named recorder's characterization.
+     * @throws RS_NotFoundException if no recorder carries the name.
      */
     virtual rsc::RSC_RecorderVariant findRecorder(const std::string& name) = 0;
+
+    /**
+     * @brief Resolve a recorder name to its global id, or RS_NULL_INDEX if absent.
+     */
+    virtual RIndex findRecorderGID(const std::string& name) = 0;
+
+    /**
+     * @brief Resolve a global id to its recorder name, or empty if absent.
+     */
+    virtual std::string findRecorderName(RIndex gid) = 0;
 
     /*****************************************************************
      * Controller
@@ -480,8 +581,19 @@ class RS_WorldHandle {
 
     /**
      * @brief Re-emit the named controller's characterization.
+     * @throws RS_NotFoundException if no controller carries the name.
      */
     virtual rsc::RSC_ControllerVariant findController(const std::string& name) = 0;
+
+    /**
+     * @brief Resolve a controller name to its global id, or RS_NULL_INDEX if absent.
+     */
+    virtual RIndex findControllerGID(const std::string& name) = 0;
+
+    /**
+     * @brief Resolve a global id to its controller name, or empty if absent.
+     */
+    virtual std::string findControllerName(RIndex gid) = 0;
 };
 
 }  // namespace rise

@@ -29,7 +29,7 @@ class RS_WorldSessionComponentGeneric : public RS_WorldSessionComponent {
     using Callback = std::function<
         void(RBigFloat time, std::vector<std::reference_wrapper<RS_WorldController>> controllers)>;
 
-    explicit RS_WorldSessionComponentGeneric(Callback callback = {});
+    explicit RS_WorldSessionComponentGeneric(std::string name, Callback callback = {});
 
     /**
      * @brief This component's scoped world handle.
@@ -72,7 +72,8 @@ class RS_WorldSessionComponentCamera : public RS_WorldSessionComponent {
         RFloat focus_distance = 1.0,
         RFloat min_distance = 0.05,
         RFloat max_distance = RS_MAX_FLOAT,
-        RFloat zoom_factor = 0.95
+        RFloat zoom_factor = 0.95,
+        bool is_remote = false
     );
 
     void onAttach(RS_WorldSessionAccess access) override;
@@ -90,8 +91,9 @@ class RS_WorldSessionComponentCamera : public RS_WorldSessionComponent {
     std::shared_ptr<const RColor3b[]> frame(RSize &width, RSize &height) const;
 
    private:
-    std::string _name;
+    std::string _camera_name;
     std::string _controller_name;
+    bool _is_remote;
 
     Callback _callback;
 
@@ -180,7 +182,8 @@ class RS_WorldSessionComponentVR : public RS_WorldSessionComponent {
         RFloat turn_speed = 90.0,
         RFloat stick_dead_zone = 0.2,
         RFloat boost = 3.0,
-        RFloat hud_follow_tau = 0.25
+        RFloat hud_follow_tau = 0.25,
+        bool is_remote = false
     );
     ~RS_WorldSessionComponentVR() override;
 
@@ -215,10 +218,11 @@ class RS_WorldSessionComponentVR : public RS_WorldSessionComponent {
     std::unique_ptr<RS_VRImpl> _xr;
 
     /**** VR main ****/
-    std::string _name;
+    std::string _camera_name;
     std::string _vr_controller_name;
     std::string _ray_controller_name[2];
     std::string _ray_sensor_name[2];
+    bool _is_remote;
     RVec3rf _position;
     RVec3rf _focus;
     RSize _samples_per_pixel;
@@ -241,6 +245,9 @@ class RS_WorldSessionComponentVR : public RS_WorldSessionComponent {
 
     // Staged presence of the VR characterization, advanced from a per-callback handle query.
     std::atomic<VRState> _vr_state{VRState::IDLE};
+
+    // The adds that stage the VR characterization, polled so a failed one is reported.
+    std::vector<RS_WorldTask> _pending_vr_tasks;
 
     // True while a convert and publish pipeline is in flight, so the borrowed staging is not
     // overwritten in use.
@@ -288,18 +295,20 @@ class RS_WorldSessionComponentVR : public RS_WorldSessionComponent {
 class RS_MCPImpl;
 
 /**
- * @brief The signature of a Python authored tool: full handle plus argument json in, result json out.
+ * @brief The signature of a Python authored tool: full handle plus argument json in, result json
+ * out.
  */
-using RS_MCPToolHandler =
-    std::function<std::string(std::shared_ptr<RS_WorldSessionHandle> handle, std::string arguments)>;
+using RS_MCPToolHandler = std::function<
+    std::string(std::shared_ptr<RS_WorldSessionHandle> handle, std::string arguments)>;
 
 /**
- * @brief MCP server component that lets an AI client read, change, see, and be embodied in the world.
- * @details It hosts an http server on its own thread that speaks the Model Context Protocol. Each tool
- * call runs on a single executor thread and gets an id; a fast answer returns at once, otherwise the
- * id is probed with get_result. A step task writes the buffered control signals and reads out capture
- * frames. The tool surface has five kinds: a one to one mirror of the engine, server side helpers,
- * signal send and capture, user communication, and Python registered tools.
+ * @brief MCP server component that lets an AI client read, change, see, and be embodied in the
+ * world.
+ * @details It hosts an http server on its own thread that speaks the Model Context Protocol. Each
+ * tool call runs on a single executor thread and gets an id; a fast answer returns at once,
+ * otherwise the id is probed with get_result. A step task writes the buffered control signals and
+ * reads out capture frames. The tool surface has five kinds: a one to one mirror of the engine,
+ * server side helpers, signal send and capture, user communication, and Python registered tools.
  */
 class RS_WorldSessionComponentMCP : public RS_WorldSessionComponent {
    public:
@@ -316,7 +325,10 @@ class RS_WorldSessionComponentMCP : public RS_WorldSessionComponent {
      * @brief Register a Python authored tool served next to the built in ones.
      */
     void registerTool(
-        std::string name, std::string description, std::string input_schema, RS_MCPToolHandler handler
+        std::string name,
+        std::string description,
+        std::string input_schema,
+        RS_MCPToolHandler handler
     );
 
     /**

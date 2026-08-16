@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind the world lifecycle status enum.
-void initRSPYWorldDef(py::module &m);
+void initRSPYWorldDef(nb::module_ &m);
 
 #endif  // RSPY_INIT_WORLD_DEF_H

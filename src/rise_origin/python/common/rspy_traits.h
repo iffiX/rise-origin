@@ -7,7 +7,7 @@
 #include <type_traits>
 #include <vector>
 
-#include "common/rspy_pybind.h"
+#include "common/rspy_nanobind.h"
 
 /**
  * @brief True when T is an RS_Variant specialization, used to route variant element conversion.

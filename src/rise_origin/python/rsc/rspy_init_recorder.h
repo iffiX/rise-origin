@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind the RSC recorder types.
-void initRSPYRecorder(py::module &m);
+void initRSPYRecorder(nb::module_ &m);
 
 #endif  // RSPY_INIT_RECORDER_H

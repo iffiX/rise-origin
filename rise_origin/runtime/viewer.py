@@ -9,9 +9,9 @@ gives you a mouse-driven orbit, pan, and zoom camera. Your control loop runs as 
 ``callback`` on the session's Core component, leaving you free to actuate your
 structures.
 
-Pass nothing to spin up a default local instance over an empty world, a
-``(device, world)`` tuple to run a specific world on a device, or a ``url`` string to
-connect to a remote instance.
+``None`` runs an empty world on the default device, ``(device, world)`` runs a
+world on a device, and ``(url, username, password)`` connects to a remote instance
+at ``"rise_origin://address:port"``.
 
 Example::
 
@@ -32,6 +32,7 @@ Reserved interaction: ``Esc`` closes. Left-drag orbits, right-drag pans,
 scroll and middle-drag zoom.
 """
 
+from time import sleep
 from typing import TYPE_CHECKING, Callable, Optional, Tuple, Union
 
 import numpy as np
@@ -46,10 +47,11 @@ __all__ = ["Viewer"]
 #: A compute device: an ``RS_DeviceLocation`` or a string like ``"cuda:0"``.
 Device = Union["rs.RS_DeviceLocation", str]
 
-#: How a viewer is pointed at a world: nothing for a default local instance over an
-#: empty world, a ``(device, world)`` to launch locally, or a ``url`` string to
-#: connect to a remote instance.
-InstanceSpec = Union[None, str, Tuple[Optional[Device], "rs.RSC_World"]]
+#: How a viewer is pointed at a world: ``None`` runs an empty world on the default
+#: device, ``(device, world)`` runs a world on a device, and
+#: ``(url, username, password)`` connects to a remote instance at
+#: ``"rise_origin://address:port"``.
+InstanceSpec = Union[None, Tuple[str, str, str], Tuple[Optional[Device], "rs.RSC_World"]]
 
 
 class Viewer:
@@ -64,7 +66,7 @@ class Viewer:
 
     def __init__(
         self,
-        name: str = "rise-origin-viewer",
+        name: str = "viewer",
         instance: InstanceSpec = None,
         callback: Optional[Callable] = None,
         hud: Optional[Callable[["QtGui.QPainter", "Viewer"], None]] = None,
@@ -88,10 +90,10 @@ class Viewer:
         Args:
             name: Unique viewer identity. Used to name the injected camera and
                 its controller, so it must not collide with your own entities.
-            instance: What to view. ``None`` spins up a default-device instance
-                over an empty ``RSC_World``; a ``(device, world)`` tuple launches
-                ``world`` on ``device``; a ``url`` string connects to a remote
-                instance.
+            instance: What to view. ``None`` runs an empty world on the default
+                device, ``(device, world)`` runs a world on a device, and
+                ``(url, username, password)`` connects to a remote instance at
+                ``"rise_origin://address:port"``.
             callback: ``callback(time, controllers)`` invoked each control step to
                 actuate your structures. Runs on the session's Core component over
                 the world's controllers.
@@ -127,6 +129,7 @@ class Viewer:
 
         self._name = name
         self._instance = instance
+        self._is_remote = isinstance(instance, tuple) and len(instance) == 3
         self._user_callback = callback
         self._hud = hud
         self._title = title
@@ -147,6 +150,7 @@ class Viewer:
             camera_min_distance,
             camera_max_distance,
             camera_zoom_factor,
+            self._is_remote,
         )
         self._keys: set = set()
         self._is_stop_requested = False
@@ -161,6 +165,8 @@ class Viewer:
         self._is_collecting_frames = False
         self._video_fps: int = 0
         self._video_frame_count: int = 0
+        self._run_duration: Optional[float] = None
+        self._run_start_time: Optional[float] = None
 
     @property
     def handle(self) -> Optional["rs.RS_WorldHandle"]:
@@ -188,9 +194,7 @@ class Viewer:
         window.show()
         self._start_session()
         app.exec()
-        self._is_stop_requested = True
-        if self._handle is not None:
-            self._handle.terminate()
+        self._stop_session()
 
     def run_record(self, path: str, duration: float, *, video_fps: int = 60) -> None:
         """Start a headless run streaming frames to an mp4 (non-blocking).
@@ -199,7 +203,9 @@ class Viewer:
 
         Args:
             path: Output mp4 path.
-            duration: Simulation time in seconds to record.
+            duration: Simulation time in seconds to record. It is the max time of
+                a local world, and the connection time when connecting to a remote 
+                world.
             video_fps: Output video frame rate. Independent of the simulation
                 control frequency: the writer time-locks each captured frame to
                 ``sim_time`` and emits as many video frames as needed so the
@@ -240,10 +246,13 @@ class Viewer:
         if self._session is None:
             return
         try:
+            if self._is_remote:
+                while not self._is_stop_requested and not self._is_world_ended():
+                    sleep(0.05)
+                self._stop_session()
             self._session.run(is_blocking=True)
         except KeyboardInterrupt:
-            if self._handle is not None:
-                self._handle.terminate()
+            self._stop_session()
             self._session.run(is_blocking=True)
         finally:
             self._is_stop_requested = True
@@ -261,19 +270,23 @@ class Viewer:
         """Resolve the instance spec, start the world, and build the session."""
         self.frame_index = 0
         self._video_frame_count = 0
+        self._run_duration = duration
+        self._run_start_time = None
         if self._instance is None:
-            device, world, url = None, rs.RSC_World(), None
-        elif isinstance(self._instance, str):
-            device, world, url = None, None, self._instance
-        elif isinstance(self._instance, tuple):
-            device, world, url = self._instance[0], self._instance[1], None
+            device, world, url, username, password = None, rs.RSC_World(), None, "", ""
+        elif self._is_remote:
+            device, world = None, None
+            url, username, password = self._instance
+        elif isinstance(self._instance, tuple) and len(self._instance) == 2:
+            device, world = self._instance
+            url, username, password = None, "", ""
         else:
-            raise TypeError(f"unsupported instance spec: {type(self._instance)!r}")
+            raise TypeError(f"unsupported instance spec: {self._instance!r}")
 
         self._world = world
         self._engine = rs.RiseOrigin() if device is None else rs.RiseOrigin(device)
         if url is not None:
-            handle, callback = self._engine.connect(url)
+            handle, callback = self._engine.connect(url, username, password)
         else:
             self._ensure_frequencies()
             if duration is not None:
@@ -281,11 +294,22 @@ class Viewer:
             handle, callback = self._engine.hello(world)
 
         self._session = rs.RS_WorldSession(handle, callback)
-        core = self._session.get_core_component()
-        if self._user_callback is not None:
-            core.set_callback(self._user_callback)
-        self._session.add_component(self._name, self._camera)
-        self._handle = core.get_handle()
+        try:
+            core = self._session.get_core_component()
+            if self._user_callback is not None:
+                core.set_callback(self._user_callback)
+            self._session.add_component(self._camera)
+            self._handle = core.get_handle()
+        except Exception:
+            # A run that never started leaves nothing behind, least of all a live connection.
+            self._stop_session()
+            raise
+
+    def _stop_session(self) -> None:
+        """End the session, whether it runs a local world or a remote connection."""
+        self._is_stop_requested = True
+        if self._engine is not None:
+            self._engine.stop()
 
     def _ensure_frequencies(self) -> None:
         """Give the simulation sensible control/record rates if unset."""
@@ -298,7 +322,12 @@ class Viewer:
     def _on_callback(self, time) -> None:
         """Track the world time and, when recording, write time-locked frames."""
         self.time = time
-        if self._is_stop_requested and self._handle is not None:
+        if self._run_start_time is None:
+            self._run_start_time = time
+        elapsed = time - self._run_start_time
+        if self._run_duration is not None and elapsed >= self._run_duration:
+            self._is_stop_requested = True
+        if self._is_stop_requested and not self._is_remote and self._handle is not None:
             self._handle.terminate()
         if not self._is_collecting_frames or self._writer is None:
             return
@@ -306,7 +335,7 @@ class Viewer:
         if frame is None:
             return
         self.frame_index += 1
-        while self._video_frame_count / self._video_fps <= time:
+        while self._video_frame_count / self._video_fps <= elapsed:
             self._writer.append_data(frame)
             self._video_frame_count += 1
 

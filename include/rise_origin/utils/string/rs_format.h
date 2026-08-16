@@ -5,6 +5,7 @@
 #define RS_FORMAT_H
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 
 namespace rise {
 using fmt::format;

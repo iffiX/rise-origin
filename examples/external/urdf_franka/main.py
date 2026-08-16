@@ -127,10 +127,10 @@ def control(time, controllers):
     for signal in controller.signals():
         if not isinstance(signal, RS_WorldStructureVoxelSignal):
             continue
-        hinge = signal.hinge_signals().hinge()
+        hinge = signal.hinge_signals().hinge().numpy()
         for joint in range(len(hinge)):
             hinge[joint] = arm_target
-        prismatic = signal.prismatic_signals().prismatic()
+        prismatic = signal.prismatic_signals().prismatic().numpy()
         for finger in range(len(prismatic)):
             prismatic[finger] = grip_target
 

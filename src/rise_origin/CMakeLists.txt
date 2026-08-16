@@ -16,21 +16,26 @@ endif ()
 ################################################################
 # Sources
 ################################################################
-rise_find_sources(RS_RISE_ORIGIN_CORE_SRC RECURSIVE DIRS core EXTENSIONS cu)
+rise_find_sources(RS_RISE_ORIGIN_CORE_CU_SRC RECURSIVE DIRS core EXTENSIONS cu)
+# The remote endpoint runs Boost.Asio, whose executor traits do not survive nvcc, so its
+# networking sources are plain C++ and stay out of the .cu sweep above. The remote world
+# handle speaks to that endpoint, so it is plain C++ too.
+rise_find_sources(RS_RISE_ORIGIN_CORE_CPP_SRC DIRS core core/remote core/handle EXTENSIONS cpp)
 rise_find_sources(RS_RISE_ORIGIN_DEVICE_SRC RECURSIVE DIRS device EXTENSIONS cu)
 rise_find_sources(RS_RISE_ORIGIN_RSC_SRC RECURSIVE DIRS rsc EXTENSIONS cpp)
 rise_find_sources(RS_RISE_ORIGIN_INTERFACE_SRC RECURSIVE DIRS interface EXTENSIONS cpp)
 rise_find_sources(RS_RISE_ORIGIN_PYTHON_SRC RECURSIVE DIRS python EXTENSIONS cpp)
 
 # cpu backend compiles .cu as C++; cuda leaves them to nvcc.
-rise_adapt_sources(RS_RISE_ORIGIN_CORE_SRC BACKEND ${RISE_ORIGIN_BACKEND})
+rise_adapt_sources(RS_RISE_ORIGIN_CORE_CU_SRC BACKEND ${RISE_ORIGIN_BACKEND})
 rise_adapt_sources(RS_RISE_ORIGIN_DEVICE_SRC BACKEND ${RISE_ORIGIN_BACKEND})
 
 ################################################################
 # rise_origin_core library
 ################################################################
 add_library(rise_origin_core SHARED
-        ${RS_RISE_ORIGIN_CORE_SRC}
+        ${RS_RISE_ORIGIN_CORE_CU_SRC}
+        ${RS_RISE_ORIGIN_CORE_CPP_SRC}
         ${RS_RISE_ORIGIN_DEVICE_SRC}
         ${RS_RISE_ORIGIN_RSC_SRC}
         utils/serialization/rs_fast_pack.cpp
@@ -46,6 +51,10 @@ target_link_libraries(rise_origin_core PUBLIC
         spdlog::spdlog
         hosek-wilkie
         libzstd_static
+        SvtAv1Enc
+        dav1d
+        OpenSSL::SSL
+        OpenSSL::Crypto
         $<$<BOOL:${MINGW}>:ws2_32>
         ${RISE_DEVICE_LIBS})
 target_include_directories(rise_origin_core PUBLIC
@@ -113,7 +122,7 @@ target_link_libraries(rise_origin_instance PUBLIC rise_origin_core)
 ################################################################
 # rise_origin_python_core Python module
 ################################################################
-pybind11_add_module(rise_origin_python_core MODULE ${RS_RISE_ORIGIN_PYTHON_SRC})
+nanobind_add_module(rise_origin_python_core NB_STATIC ${RS_RISE_ORIGIN_PYTHON_SRC})
 set_target_properties(rise_origin_python_core PROPERTIES
         OUTPUT_NAME "_core"
         PREFIX ""
@@ -122,8 +131,7 @@ set_target_properties(rise_origin_python_core PROPERTIES
 target_link_libraries(rise_origin_python_core PRIVATE rise_origin_core)
 target_include_directories(rise_origin_python_core PUBLIC
         ${HDF5_INCLUDE_DIRS}
-        ${Python3_INCLUDE_DIRS}
-        ${PYBIND11_INCLUDE_DIR})
+        ${Python_INCLUDE_DIRS})
 target_include_directories(rise_origin_python_core PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/python)
 

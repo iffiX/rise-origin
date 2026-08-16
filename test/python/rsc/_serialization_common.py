@@ -95,7 +95,7 @@ def rich_world():
 
 def state(node):
     """Return a node's canonical archive bytes, the strongest equality oracle."""
-    return node.__getstate__()
+    return node.__getstate__().tobytes()
 
 
 def pool_entry_count(archive_bytes):

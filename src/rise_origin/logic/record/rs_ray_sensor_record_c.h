@@ -32,12 +32,13 @@ class RSCF_UpdateRaySensorRootRecord
     : public device::RS_ComputeFunction<RSCF_UpdateRaySensorRootRecord> {
    public:
     template <typename Kernel, typename Buffer, typename... Sizes>
-    HOST_DEVICE_INLINE_QUALIFIER static void
-    run(const Kernel *k,
+    HOST_DEVICE_INLINE_QUALIFIER static void run(
+        const Kernel *k,
         Buffer &buffer,
         RS_RaySensorRecordMem &record,
         bool is_active,
-        Sizes... record_sizes) {
+        Sizes... record_sizes
+    ) {
         // A frozen ray sensor stores nothing this step, so its record carries no reading at all.
         if (!is_active) {
             record.is_valid = false;
@@ -48,7 +49,7 @@ class RSCF_UpdateRaySensorRootRecord
         if (chunk == nullptr) {
             record.is_valid = false;
         } else {
-            record.initFromMemory(chunk.ptr(), record_sizes...);
+            record.initFromMemory(chunk, record_sizes...);
             *record.time = k->getDeviceTime();
             *record.step = k->getDeviceStep();
         }

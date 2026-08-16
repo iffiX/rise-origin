@@ -4,8 +4,6 @@
 #ifndef RS_FAST_PACK_H
 #define RS_FAST_PACK_H
 
-#include <fmt/ranges.h>
-
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -34,11 +32,6 @@
 #define RS_PACKING_SHAPE_MAX_LEN 4
 
 namespace rise {
-
-/*****************************************************************
- * Exceptions
- *****************************************************************/
-RS_MAKE_EXCEPTION(RS_FastPackingException, RS_DataException);
 
 /*****************************************************************
  * Enums
@@ -251,7 +244,7 @@ class RS_FastPackingCompressor {
      * @brief Constructs a compressor for a method and filter.
      * @param method The compression method applied to a field's bytes.
      * @param filter The filter applied to a field's elements before compression.
-     * @throws RS_FastPackingException if filter is set while method is none.
+     * @throws RS_SerializationException if filter is set while method is none.
      */
     RS_FastPackingCompressor(
         RSE_FastPackingCompressionMethod method,
@@ -335,6 +328,9 @@ class RS_FastPacker {
         /// Current field pointer up to the place it has been packed.
         RS_MemoryPtr field_ptr = {};
 
+        /// Current remaining pad size written before the current field to reach its offset.
+        RBigSize pad_remaining_copy_size = 0;
+
         RS_FastPackerIterator() = delete;
 
         /**
@@ -355,6 +351,7 @@ class RS_FastPacker {
                 field = 0;
                 field_ptr = packer->_stored_ptrs[0];
                 field_remaining_copy_size = fields[0].second.stored_size;
+                pad_remaining_copy_size = fields[0].second.offset - packer->_getHeaderSize();
             }
         }
 
@@ -389,20 +386,32 @@ class RS_FastPacker {
             }
 
             while (!dst.empty() && field < packer->_fields.size()) {
-                // Copying current field, then move to the next field
+                // Padding up to the current field's aligned offset, then copying the field, then
+                // move to the next field
+                if (pad_remaining_copy_size > 0) {
+                    RBigSize new_pad_size = _packPadding(dst, pad_remaining_copy_size);
+                    copied_size += new_pad_size;
+                    pad_remaining_copy_size -= new_pad_size;
+                    if (dst.empty()) return copied_size;
+                }
+
                 RBigSize new_copied_size = _packCopy(dst, field_ptr, field_remaining_copy_size);
                 copied_size += new_copied_size;
                 field_remaining_copy_size -= new_copied_size;
                 if (dst.empty()) return copied_size;
 
                 if (field_remaining_copy_size == 0) {
+                    RBigSize field_end = packer->_fields[field].second.offset +
+                                         packer->_fields[field].second.stored_size;
                     field++;
                     if (field < packer->_fields.size()) {
                         field_ptr = packer->_stored_ptrs[field];
                         field_remaining_copy_size = packer->_fields[field].second.stored_size;
+                        pad_remaining_copy_size = packer->_fields[field].second.offset - field_end;
                     } else {
                         field_ptr = {};
                         field_remaining_copy_size = 0;
+                        pad_remaining_copy_size = 0;
                     }
                 }
             }
@@ -426,29 +435,55 @@ class RS_FastPacker {
             src += pack_size;
             return pack_size;
         }
+
+        /**
+         * @brief Zeroes the padding that precedes a field. Updates the destination pointer.
+         *
+         * @param dst Destination buffer.
+         * @param pad_size Size of the padding to write.
+         * @return The size of the padding written.
+         */
+        static RBigSize _packPadding(RS_MemoryPtr& dst, RBigSize pad_size) {
+            RBigSize pack_size = RS_MIN(dst.size(), pad_size);
+            dst.set(0, pack_size);
+            dst += pack_size;
+            return pack_size;
+        }
     };
 
     /**
      * @brief Constructs a fast packer.
      * @param mem_provider The memory provider to use.
      * @param pool The thread pool used to compress fields in parallel, or null for serial.
+     * @param field_alignment_size The byte boundary every field's stored bytes start on, so a
+     * reader may lay an aligned structure over a field in place.
      */
     explicit RS_FastPacker(
         RS_MemoryProvider* mem_provider = &RS_MemoryDefaultProvider::getInstance(),
-        RS_ThreadPool* pool = nullptr
+        RS_ThreadPool* pool = nullptr,
+        RBigSize field_alignment_size = 1
     ) {
         static_assert(
             isFastPackingValidFloatLayout(),
             "The platform must have the required IEEE 754 float layout"
         );
+        if (field_alignment_size == 0 || field_alignment_size > RS_MAX_SIZE) {
+            RS_THROW(RS_InvalidArgumentException(
+                "Field alignment size must be within [1, {}], got {}",
+                RS_MAX_SIZE,
+                field_alignment_size
+            ));
+        }
         _provider = mem_provider;
         _pool = pool;
+        _field_alignment_size = field_alignment_size;
         _is_byte_swap_needed = isFastPackingByteSwapNeeded();
     }
 
     RS_FastPacker(const RS_FastPacker& other)
         : _provider(other._provider),
           _pool(other._pool),
+          _field_alignment_size(other._field_alignment_size),
           _is_byte_swap_needed(other._is_byte_swap_needed),
           _fields(other._fields),
           _buffers(other._buffers) {}
@@ -456,6 +491,7 @@ class RS_FastPacker {
     RS_FastPacker& operator=(const RS_FastPacker& other) {
         _provider = other._provider;
         _pool = other._pool;
+        _field_alignment_size = other._field_alignment_size;
         _is_byte_swap_needed = other._is_byte_swap_needed;
         _fields = other._fields;
         _buffers = other._buffers;
@@ -466,6 +502,7 @@ class RS_FastPacker {
     RS_FastPacker(RS_FastPacker&& other) noexcept {
         _provider = other._provider;
         _pool = other._pool;
+        _field_alignment_size = other._field_alignment_size;
         _is_byte_swap_needed = other._is_byte_swap_needed;
         _fields = std::move(other._fields);
         _buffers = std::move(other._buffers);
@@ -476,6 +513,7 @@ class RS_FastPacker {
     RS_FastPacker& operator=(RS_FastPacker&& other) noexcept {
         _provider = other._provider;
         _pool = other._pool;
+        _field_alignment_size = other._field_alignment_size;
         _is_byte_swap_needed = other._is_byte_swap_needed;
         _fields = std::move(other._fields);
         _buffers = std::move(other._buffers);
@@ -632,9 +670,9 @@ class RS_FastPacker {
      */
     [[nodiscard]] RBigSize packSize() const {
         _ensureStored();
-        RBigSize field_size = 0;
-        for (auto& f : _fields) field_size += f.second.stored_size;
-        return _getHeaderSize() + field_size;
+        if (_fields.empty()) return _getHeaderSize();
+        auto& last = _fields.back().second;
+        return last.offset + last.stored_size;
     }
 
     /**
@@ -658,14 +696,14 @@ class RS_FastPacker {
      * the whole blob.
      * @param path The destination file path.
      * @param magic The magic written at the start of the file.
-     * @throws RS_FastPackingException if the file cannot be opened or written.
+     * @throws RS_SerializationException if the file cannot be opened or written.
      */
     void pack(const std::string_view& path, uint32_t magic) const {
         _ensureStored();
 
         std::ofstream file(std::string(path), std::ios::binary | std::ios::trunc);
         if (!file) {
-            RS_THROW(RS_FastPackingException("Cannot open file [{}] for writing", path));
+            RS_THROW(RS_IOException("Cannot open file [{}] for writing", path));
         }
 
         uint32_t magic_wire = _is_byte_swap_needed ? serialization_helper::bswap32(magic) : magic;
@@ -676,17 +714,24 @@ class RS_FastPacker {
         _writeHeader(header.toMemoryPtr());
         file.write(reinterpret_cast<const char*>(header.toMemoryPtr().as<char>()), header_size);
 
+        RBigSize written_size = header_size;
+        std::vector<char> pad(_field_alignment_size, '\0');
         for (auto&& [idx, f] : enumerate(_fields)) {
+            RBigSize pad_size = f.second.offset - written_size;
+            if (pad_size > 0) {
+                file.write(pad.data(), std::streamsize(pad_size));
+            }
             RBigSize stored_size = f.second.stored_size;
             if (stored_size > 0) {
                 file.write(
                     reinterpret_cast<const char*>(_stored_ptrs[idx].as<char>()), stored_size
                 );
             }
+            written_size = f.second.offset + stored_size;
         }
 
         if (!file) {
-            RS_THROW(RS_FastPackingException("Failed writing file [{}]", path));
+            RS_THROW(RS_IOException("Failed writing file [{}]", path));
         }
     }
 
@@ -708,6 +753,9 @@ class RS_FastPacker {
 
     /// Thread pool used to compress fields in parallel, or null for serial.
     RS_ThreadPool* _pool = nullptr;
+
+    /// Byte boundary every field's stored bytes start on.
+    RBigSize _field_alignment_size = 1;
 
     /// Whether the host requires byte swapping for the little endian wire format.
     bool _is_byte_swap_needed = false;
@@ -780,9 +828,11 @@ class RS_FastPacker {
             for (RIndex i = 0; i < field_num; i++) _storeField(i);
         }
 
-        // Assign the byte offsets in field order.
+        // Assign the byte offsets in field order, each aligned so a reader may lay an aligned
+        // structure over the field in place.
         RBigSize offset = _getHeaderSize();
         for (auto& f : _fields) {
+            offset = RS_ALIGN(offset, _field_alignment_size);
             f.second.offset = offset;
             offset += f.second.stored_size;
         }
@@ -845,7 +895,7 @@ class RS_FastUnpacker {
      * Uncompressed fields stay zero-copy slices into the buffer.
      * @param source Source buffer containing the complete packed data.
      * @param is_managed Whether to manage the memory of the source buffer.
-     * @throws RS_FastPackingException if the source buffer is too small for the header or the
+     * @throws RS_SerializationException if the source buffer is too small for the header or the
      * complete data.
      */
     void unpack(RS_MemoryPtr source, bool is_managed = false) {
@@ -853,7 +903,7 @@ class RS_FastUnpacker {
         _is_file_backed = false;
 
         if (source.size() < sizeof(RS_FastPackingHeader)) {
-            RS_THROW(RS_FastPackingException("Source buffer too small for header"));
+            RS_THROW(RS_SerializationException("Source buffer too small for header"));
         }
         _source = RS_NdMemory<RByte>(source, source.size(), is_managed);
 
@@ -866,7 +916,7 @@ class RS_FastUnpacker {
         RBigSize header_size =
             sizeof(RS_FastPackingHeader) + RBigSize(row_num) * sizeof(RS_FastPackingHeaderRow);
         if (source.size() < header_size) {
-            RS_THROW(RS_FastPackingException("Source buffer too small for complete header"));
+            RS_THROW(RS_SerializationException("Source buffer too small for complete header"));
         }
         _readHeader(base);
 
@@ -876,7 +926,7 @@ class RS_FastUnpacker {
             RBigSize begin = f.second.offset;
             RBigSize end = begin + f.second.stored_size;
             if (source.size() < end) {
-                RS_THROW(RS_FastPackingException("Source buffer too small for complete data"));
+                RS_THROW(RS_SerializationException("Source buffer too small for complete data"));
             }
             f.first = RS_MemoryPtr(source.as<RByte>() + begin, end - begin);
         }
@@ -891,7 +941,7 @@ class RS_FastUnpacker {
      * @param path The source file path.
      * @param magic The magic expected at the start of the file.
      * @param is_lazy Whether to load fields on demand rather than all up front.
-     * @throws RS_FastPackingException if the file cannot be opened, the magic does not match, or
+     * @throws RS_SerializationException if the file cannot be opened, the magic does not match, or
      * the header cannot be read.
      */
     void unpack(const std::string_view& path, uint32_t magic, bool is_lazy = true) {
@@ -900,17 +950,17 @@ class RS_FastUnpacker {
 
         _file.open(std::string(path), std::ios::binary);
         if (!_file) {
-            RS_THROW(RS_FastPackingException("Cannot open file [{}] for reading", path));
+            RS_THROW(RS_IOException("Cannot open file [{}] for reading", path));
         }
 
         uint32_t file_magic = 0;
         _file.read(reinterpret_cast<char*>(&file_magic), sizeof(file_magic));
         if (!_file) {
-            RS_THROW(RS_FastPackingException("Failed reading magic from file [{}]", path));
+            RS_THROW(RS_SerializationException("Failed reading magic from file [{}]", path));
         }
         if (_is_byte_swap_needed) file_magic = serialization_helper::bswap32(file_magic);
         if (file_magic != magic) {
-            RS_THROW(RS_FastPackingException(
+            RS_THROW(RS_SerializationException(
                 "File [{}] magic mismatch: expected {}, got {}", path, magic, file_magic
             ));
         }
@@ -919,7 +969,7 @@ class RS_FastUnpacker {
         uint32_t row_num_wire = 0;
         _file.read(reinterpret_cast<char*>(&row_num_wire), sizeof(uint32_t));
         if (!_file) {
-            RS_THROW(RS_FastPackingException("Failed reading header from file [{}]", path));
+            RS_THROW(RS_SerializationException("Failed reading header from file [{}]", path));
         }
         uint32_t row_num = _is_byte_swap_needed ? serialization_helper::bswap32(row_num_wire)
                                                 : row_num_wire;
@@ -936,7 +986,7 @@ class RS_FastUnpacker {
             );
             if (!_file) {
                 RS_THROW(
-                    RS_FastPackingException("Failed reading header rows from file [{}]", path)
+                    RS_SerializationException("Failed reading header rows from file [{}]", path)
                 );
             }
         }
@@ -955,11 +1005,11 @@ class RS_FastUnpacker {
     /**
      * @brief Retrieves the meta-data of the packed data.
      * @return The meta-data of the packed data.
-     * @throws RS_FastPackingException if unpacking is not complete.
+     * @throws RS_SerializationException if unpacking is not complete.
      */
     [[nodiscard]] RS_JSON getMetaData() const {
         if (!_is_complete) {
-            RS_THROW(RS_FastPackingException("Unpacking not complete"));
+            RS_THROW(RS_SerializationException("Unpacking not complete"));
         }
         if (_index.find(RS_PACKING_META_FIELD_NAME) == _index.end()) {
             return {};
@@ -973,11 +1023,11 @@ class RS_FastUnpacker {
      *
      * @param name Name of the field to check.
      * @return True if the field exists, false otherwise.
-     * @throws RS_FastPackingException if unpacking is not complete.
+     * @throws RS_SerializationException if unpacking is not complete.
      */
     [[nodiscard]] bool hasField(const std::string_view& name) const {
         if (!_is_complete) {
-            RS_THROW(RS_FastPackingException("Unpacking not complete"));
+            RS_THROW(RS_SerializationException("Unpacking not complete"));
         }
         return _index.find(std::string(name)) != _index.end();
     }
@@ -989,7 +1039,7 @@ class RS_FastUnpacker {
      */
     [[nodiscard]] std::vector<std::string> getFieldNames() const {
         if (!_is_complete) {
-            RS_THROW(RS_FastPackingException("Unpacking not complete"));
+            RS_THROW(RS_SerializationException("Unpacking not complete"));
         }
 
         std::vector<std::string> fields;
@@ -1005,12 +1055,12 @@ class RS_FastUnpacker {
      *
      * @param name Name of the field whose type is to be retrieved.
      * @return The packing field type corresponding to the specified field name.
-     * @throws RS_FastPackingException if unpacking is not complete.
+     * @throws RS_SerializationException if unpacking is not complete.
      * @throws RS_NotFoundException if the field doesn't exist.
      */
     [[nodiscard]] RS_FastPackingFieldType getFieldType(const std::string_view& name) const {
         if (!_is_complete) {
-            RS_THROW(RS_FastPackingException("Unpacking not complete"));
+            RS_THROW(RS_SerializationException("Unpacking not complete"));
         }
 
         auto it = _index.find(std::string(name));
@@ -1031,7 +1081,7 @@ class RS_FastUnpacker {
      */
     [[nodiscard]] RS_MemoryPtr getField(const std::string_view& name) const {
         if (!_is_complete) {
-            RS_THROW(RS_FastPackingException("Unpacking not complete"));
+            RS_THROW(RS_SerializationException("Unpacking not complete"));
         }
         auto it = _index.find(std::string(name));
         if (it == _index.end()) {
@@ -1055,12 +1105,12 @@ class RS_FastUnpacker {
      * @param name Name of the field.
      * @return The field data as RS_NdMemory<T>.
      * @throws RS_NotFoundException if the field doesn't exist.
-     * @throws RS_FastPackingException if the receiver type does not match the field type.
+     * @throws RS_SerializationException if the receiver type does not match the field type.
      */
     template <typename T>
     [[nodiscard]] RS_NdMemory<T> getField(const std::string_view& name) const {
         if (!_is_complete) {
-            RS_THROW(RS_FastPackingException("Unpacking not complete"));
+            RS_THROW(RS_SerializationException("Unpacking not complete"));
         }
 
         auto it = _index.find(std::string(name));
@@ -1073,7 +1123,7 @@ class RS_FastUnpacker {
 
         // Validate type compatibility
         if (RS_FastPackingFieldType::getType<T>() != header_row.type) {
-            RS_THROW(RS_FastPackingException(
+            RS_THROW(RS_SerializationException(
                 "Field '{}' type mismatch: expected receiver to have type {}{}, got {}{}",
                 name,
                 header_row.type.data_type,
@@ -1228,7 +1278,7 @@ class RS_FastUnpacker {
         _file.read(reinterpret_cast<char*>(dst.as<char>()), std::streamsize(row.stored_size));
         if (!_file) {
             RS_THROW(
-                RS_FastPackingException("Failed reading field '{}' bytes from file", row.name)
+                RS_SerializationException("Failed reading field '{}' bytes from file", row.name)
             );
         }
     }

@@ -4,9 +4,8 @@
 #ifndef RS_CONSTANT_MEMORY_H
 #define RS_CONSTANT_MEMORY_H
 
-#include <fmt/format.h>
-
 #include "rise_origin/utils/rs_def.h"
+#include "rise_origin/utils/string/rs_format.h"
 
 #ifdef __CUDACC__
 #include <cuda_runtime.h>
@@ -52,7 +51,7 @@ class RS_ConstantMemory {
         }
         if (device.type == RSE_DEVICE_TYPE_CPU) {
             if (device.id == RS_NULL_INDEX) {
-                RS_THROW(RS_HostExecutionException(
+                RS_THROW(RS_ExecutionException(
                     "Cannot initialize constant memory of device type {} with invalid id {}",
                     enumToString(device.type),
                     device.id
@@ -66,7 +65,7 @@ class RS_ConstantMemory {
             int device_count;
             RcudaGetDeviceCount(&device_count);
             if (device.id >= device_count) {
-                RS_THROW(RS_HostExecutionException(
+                RS_THROW(RS_ExecutionException(
                     "Cannot initialize constant memory of device type {} with invalid id {}",
                     enumToString(device.type),
                     device.id
@@ -80,7 +79,7 @@ class RS_ConstantMemory {
             return;
         }
 #endif
-        RS_THROW(RS_HostExecutionException(
+        RS_THROW(RS_ExecutionException(
             "Cannot write to constant memory of unsupported device type {} id {}",
             enumToString(device.type),
             device.id

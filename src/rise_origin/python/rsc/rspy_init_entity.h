@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind the RSC entity types (background, floor, structure, cameras, ray sensor).
-void initRSPYEntity(py::module &m);
+void initRSPYEntity(nb::module_ &m);
 
 #endif  // RSPY_INIT_ENTITY_H

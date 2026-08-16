@@ -3,52 +3,48 @@
 
 #include "utils/rspy_init_version.h"
 
-#include <pybind11/operators.h>
-
 #include "rise_origin/utils/version/rs_version.h"
 
-void initRSPYVersion(py::module &m) {
-    py::class_<RS_Version>(
+void initRSPYVersion(nb::module_ &m) {
+    nb::class_<RS_Version>(
         m, "RS_Version", "A semantic version with major, minor, and patch parts."
     )
-        .def(py::init<>(), "Create version 0.0.0.")
+        .def(nb::init<>(), "Create version 0.0.0.")
         .def(
-            py::init<RIndex, RIndex, RIndex>(),
-            py::arg("major"),
-            py::arg("minor") = 0,
-            py::arg("patch") = 0,
+            nb::init<RIndex, RIndex, RIndex>(),
+            nb::arg("major"),
+            nb::arg("minor") = 0,
+            nb::arg("patch") = 0,
             "Construct a version from its components."
         )
-        .def_readwrite("major", &RS_Version::major, "Major version number (breaking changes).")
-        .def_readwrite(
+        .def_rw("major", &RS_Version::major, "Major version number (breaking changes).")
+        .def_rw(
             "minor", &RS_Version::minor, "Minor version number (backwards-compatible features)."
         )
-        .def_readwrite(
-            "patch", &RS_Version::patch, "Patch version number (backwards-compatible fixes)."
-        )
-        .def(py::self == py::self)
-        .def(py::self != py::self)
-        .def(py::self < py::self)
-        .def(py::self <= py::self)
-        .def(py::self > py::self)
-        .def(py::self >= py::self)
+        .def_rw("patch", &RS_Version::patch, "Patch version number (backwards-compatible fixes).")
+        .def(nb::self == nb::self)
+        .def(nb::self != nb::self)
+        .def(nb::self < nb::self)
+        .def(nb::self <= nb::self)
+        .def(nb::self > nb::self)
+        .def(nb::self >= nb::self)
         .def("to_string", &RS_Version::toString, "Return a string representation of the version.")
         .def(
             "from_string",
             [](RS_Version &self, const std::string &version_str) { self.fromString(version_str); },
-            py::arg("version_str"),
-            "Parse a version string into this version, raising RS_DataException on a bad string."
+            nb::arg("version_str"),
+            "Parse a version string into this version, raising RS_LogicException on a bad string."
         )
         .def(
             "is_matching",
             &RS_Version::isMatching,
-            py::arg("specifier"),
+            nb::arg("specifier"),
             "Check if this version matches a version specifier such as '>=1.2', '~=1.4', or '^2.0'."
         )
         .def(
             "is_compatible_with",
             &RS_Version::isCompatibleWith,
-            py::arg("other"),
+            nb::arg("other"),
             "Check if this version is compatible with another version."
         )
         .def(
@@ -82,6 +78,6 @@ void initRSPYVersion(py::module &m) {
             [](const RS_Version &self) { return "RS_Version('" + self.toString() + "')"; }
         )
         .def("__hash__", [](const RS_Version &self) {
-            return py::hash(py::make_tuple(self.major, self.minor, self.patch));
+            return nb::hash(nb::make_tuple(self.major, self.minor, self.patch));
         });
 }

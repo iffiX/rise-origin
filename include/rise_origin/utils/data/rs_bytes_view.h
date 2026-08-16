@@ -103,7 +103,7 @@ class RS_BytesView {
      * @brief Access byte at specified position with bounds checking
      * @param index The position of the byte to access
      * @return Reference to the byte at the specified position
-     * @throw RS_OutOfBoundsException if index >= size()
+     * @throws RS_OutOfBoundsException if index >= size()
      */
     constexpr const RByte& at(RBigIndex index) const {
         if (index >= elem_num) {
@@ -122,7 +122,7 @@ class RS_BytesView {
     /**
      * @brief Access the first byte
      * @return Reference to the first byte
-     * @throw RS_OutOfBoundsException if the view is empty
+     * @throws RS_OutOfBoundsException if the view is empty
      */
     constexpr const RByte& front() const {
         if (elem_num == 0) {
@@ -134,7 +134,7 @@ class RS_BytesView {
     /**
      * @brief Access the last byte
      * @return Reference to the last byte
-     * @throw RS_OutOfBoundsException if the view is empty
+     * @throws RS_OutOfBoundsException if the view is empty
      */
     constexpr const RByte& back() const {
         if (elem_num == 0) {
@@ -231,7 +231,7 @@ class RS_BytesView {
      * @param begin Starting index
      * @param end Ending index (RS_NULL_BIG_INDEX means to the end)
      * @return A RS_BytesView of the sliced portion
-     * @throw RS_OutOfBoundsException if begin > size()
+     * @throws RS_OutOfBoundsException if begin > size()
      */
     [[nodiscard]] constexpr RS_BytesView
     sliceToView(RBigIndex begin, RBigIndex end = RS_NULL_BIG_INDEX) const {

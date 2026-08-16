@@ -3,13 +3,13 @@
 
 #include "core/rspy_init_world_record.h"
 
-void initRSPYWorldRecord(py::module &m) {
+void initRSPYWorldRecord(nb::module_ &m) {
     /*****************************************************************
      * Records
      *****************************************************************/
 
     auto structure_voxel_record =
-        py::class_<RSPY_WorldStructureVoxelRecord>(m, "RS_WorldStructureVoxelRecord")
+        nb::class_<RSPY_WorldStructureVoxelRecord>(m, "RS_WorldStructureVoxelRecord")
             .def("step", &RSPY_WorldStructureVoxelRecord::step, "Simulation step of this record.")
             .def("time", &RSPY_WorldStructureVoxelRecord::time, "Simulation time of this record.")
             .def(
@@ -17,28 +17,28 @@ void initRSPYWorldRecord(py::module &m) {
                 &RSPY_WorldStructureVoxelRecord::structure_gid,
                 "Structure global id."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "voxels",
                 &RSPY_WorldStructureVoxelRecord::voxels,
                 "Voxel records array view of this structure."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "links",
                 &RSPY_WorldStructureVoxelRecord::links,
                 "Link records array view of this structure."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "rigid_bodies",
                 &RSPY_WorldStructureVoxelRecord::rigid_bodies,
                 "Rigid body records array view of this structure."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "joints",
                 &RSPY_WorldStructureVoxelRecord::joints,
                 "Joint records array view of this structure."
             );
 
-    py::class_<RSPY_WorldStructureVoxelRecord::Voxel>(structure_voxel_record, "Voxel")
+    nb::class_<RSPY_WorldStructureVoxelRecord::Voxel>(structure_voxel_record, "Voxel")
         .def(
             "size",
             &RSPY_WorldStructureVoxelRecord::Voxel::size,
@@ -123,7 +123,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Poissons strain."
         );
 
-    py::class_<RSPY_WorldStructureVoxelRecord::Link>(structure_voxel_record, "Link")
+    nb::class_<RSPY_WorldStructureVoxelRecord::Link>(structure_voxel_record, "Link")
         .def(
             "size",
             &RSPY_WorldStructureVoxelRecord::Link::size,
@@ -147,7 +147,7 @@ void initRSPYWorldRecord(py::module &m) {
         .def("strain", &RSPY_WorldStructureVoxelRecord::Link::strain, "Axial strain.")
         .def("stress", &RSPY_WorldStructureVoxelRecord::Link::stress, "Axial stress.");
 
-    py::class_<RSPY_WorldStructureVoxelRecord::RigidBody>(structure_voxel_record, "RigidBody")
+    nb::class_<RSPY_WorldStructureVoxelRecord::RigidBody>(structure_voxel_record, "RigidBody")
         .def(
             "size",
             &RSPY_WorldStructureVoxelRecord::RigidBody::size,
@@ -186,7 +186,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Angular velocity."
         );
 
-    py::class_<RSPY_WorldStructureVoxelRecord::Joint>(structure_voxel_record, "Joint")
+    nb::class_<RSPY_WorldStructureVoxelRecord::Joint>(structure_voxel_record, "Joint")
         .def(
             "size",
             &RSPY_WorldStructureVoxelRecord::Joint::size,
@@ -265,7 +265,7 @@ void initRSPYWorldRecord(py::module &m) {
         );
 
     auto camera_perspective_record =
-        py::class_<RSPY_WorldCameraPerspectiveRecord>(m, "RS_WorldCameraPerspectiveRecord")
+        nb::class_<RSPY_WorldCameraPerspectiveRecord>(m, "RS_WorldCameraPerspectiveRecord")
             .def(
                 "step", &RSPY_WorldCameraPerspectiveRecord::step, "Simulation step of this record."
             )
@@ -290,36 +290,36 @@ void initRSPYWorldRecord(py::module &m) {
                 &RSPY_WorldCameraPerspectiveRecord::is_valid,
                 "Whether this record is valid."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "rgb", &RSPY_WorldCameraPerspectiveRecord::rgb, "RGB pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "depth",
                 &RSPY_WorldCameraPerspectiveRecord::depth,
                 "Depth pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "normal",
                 &RSPY_WorldCameraPerspectiveRecord::normal,
                 "Normal pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "motion",
                 &RSPY_WorldCameraPerspectiveRecord::motion,
                 "Motion pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "entity_info",
                 &RSPY_WorldCameraPerspectiveRecord::entity_info,
                 "Entity info pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "state",
                 &RSPY_WorldCameraPerspectiveRecord::state,
                 "Camera state records of this camera."
             );
 
-    py::class_<RSPY_WorldCameraPerspectiveRecord::RGB>(camera_perspective_record, "RGB")
+    nb::class_<RSPY_WorldCameraPerspectiveRecord::RGB>(camera_perspective_record, "RGB")
         .def("width", &RSPY_WorldCameraPerspectiveRecord::RGB::width, "Image width in pixels.")
         .def("height", &RSPY_WorldCameraPerspectiveRecord::RGB::height, "Image height in pixels.")
         .def(
@@ -328,7 +328,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Pixel data as a [height, width, 3] uint8 ndarray."
         );
 
-    py::class_<RSPY_WorldCameraPerspectiveRecord::Depth>(camera_perspective_record, "Depth")
+    nb::class_<RSPY_WorldCameraPerspectiveRecord::Depth>(camera_perspective_record, "Depth")
         .def("width", &RSPY_WorldCameraPerspectiveRecord::Depth::width, "Image width in pixels.")
         .def("height", &RSPY_WorldCameraPerspectiveRecord::Depth::height, "Image height in pixels.")
         .def(
@@ -337,7 +337,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Pixel data as a [height, width] float32 ndarray, empty when disabled."
         );
 
-    py::class_<RSPY_WorldCameraPerspectiveRecord::Normal>(camera_perspective_record, "Normal")
+    nb::class_<RSPY_WorldCameraPerspectiveRecord::Normal>(camera_perspective_record, "Normal")
         .def("width", &RSPY_WorldCameraPerspectiveRecord::Normal::width, "Image width in pixels.")
         .def(
             "height", &RSPY_WorldCameraPerspectiveRecord::Normal::height, "Image height in pixels."
@@ -348,7 +348,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Pixel data as a [height, width, 3] float32 ndarray, empty when disabled."
         );
 
-    py::class_<RSPY_WorldCameraPerspectiveRecord::Motion>(camera_perspective_record, "Motion")
+    nb::class_<RSPY_WorldCameraPerspectiveRecord::Motion>(camera_perspective_record, "Motion")
         .def("width", &RSPY_WorldCameraPerspectiveRecord::Motion::width, "Image width in pixels.")
         .def(
             "height", &RSPY_WorldCameraPerspectiveRecord::Motion::height, "Image height in pixels."
@@ -359,7 +359,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Pixel data as a [height, width, 2] float32 ndarray, empty when disabled."
         );
 
-    py::class_<RSPY_WorldCameraPerspectiveRecord::EntityInfo>(
+    nb::class_<RSPY_WorldCameraPerspectiveRecord::EntityInfo>(
         camera_perspective_record, "EntityInfo"
     )
         .def(
@@ -381,7 +381,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Entity global ids as a [height, width] uint32 ndarray, empty when disabled."
         );
 
-    py::class_<RSPY_WorldCameraPerspectiveRecord::State>(camera_perspective_record, "State")
+    nb::class_<RSPY_WorldCameraPerspectiveRecord::State>(camera_perspective_record, "State")
         .def(
             "size",
             &RSPY_WorldCameraPerspectiveRecord::State::size,
@@ -405,7 +405,7 @@ void initRSPYWorldRecord(py::module &m) {
         );
 
     auto camera_stereo_record =
-        py::class_<RSPY_WorldCameraStereoRecord>(m, "RS_WorldCameraStereoRecord")
+        nb::class_<RSPY_WorldCameraStereoRecord>(m, "RS_WorldCameraStereoRecord")
             .def("step", &RSPY_WorldCameraStereoRecord::step, "Simulation step of this record.")
             .def("time", &RSPY_WorldCameraStereoRecord::time, "Simulation time of this record.")
             .def("camera_gid", &RSPY_WorldCameraStereoRecord::camera_gid, "Camera global id.")
@@ -424,68 +424,68 @@ void initRSPYWorldRecord(py::module &m) {
             .def(
                 "is_valid", &RSPY_WorldCameraStereoRecord::is_valid, "Whether this record is valid."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "left_rgb",
                 &RSPY_WorldCameraStereoRecord::left_rgb,
                 "Left eye RGB pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "right_rgb",
                 &RSPY_WorldCameraStereoRecord::right_rgb,
                 "Right eye RGB pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "left_depth",
                 &RSPY_WorldCameraStereoRecord::left_depth,
                 "Left eye depth pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "right_depth",
                 &RSPY_WorldCameraStereoRecord::right_depth,
                 "Right eye depth pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "left_normal",
                 &RSPY_WorldCameraStereoRecord::left_normal,
                 "Left eye normal pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "right_normal",
                 &RSPY_WorldCameraStereoRecord::right_normal,
                 "Right eye normal pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "left_motion",
                 &RSPY_WorldCameraStereoRecord::left_motion,
                 "Left eye motion pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "right_motion",
                 &RSPY_WorldCameraStereoRecord::right_motion,
                 "Right eye motion pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "left_entity_info",
                 &RSPY_WorldCameraStereoRecord::left_entity_info,
                 "Left eye entity info pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "right_entity_info",
                 &RSPY_WorldCameraStereoRecord::right_entity_info,
                 "Right eye entity info pixel records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "left_camera_state",
                 &RSPY_WorldCameraStereoRecord::left_camera_state,
                 "Left eye camera state records of this camera."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "right_camera_state",
                 &RSPY_WorldCameraStereoRecord::right_camera_state,
                 "Right eye camera state records of this camera."
             );
 
-    py::class_<RSPY_WorldCameraStereoRecord::RGB>(camera_stereo_record, "RGB")
+    nb::class_<RSPY_WorldCameraStereoRecord::RGB>(camera_stereo_record, "RGB")
         .def("width", &RSPY_WorldCameraStereoRecord::RGB::width, "Image width in pixels.")
         .def("height", &RSPY_WorldCameraStereoRecord::RGB::height, "Image height in pixels.")
         .def(
@@ -494,7 +494,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Pixel data as a [height, width, 3] uint8 ndarray."
         );
 
-    py::class_<RSPY_WorldCameraStereoRecord::Depth>(camera_stereo_record, "Depth")
+    nb::class_<RSPY_WorldCameraStereoRecord::Depth>(camera_stereo_record, "Depth")
         .def("width", &RSPY_WorldCameraStereoRecord::Depth::width, "Image width in pixels.")
         .def("height", &RSPY_WorldCameraStereoRecord::Depth::height, "Image height in pixels.")
         .def(
@@ -503,7 +503,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Pixel data as a [height, width] float32 ndarray, empty when disabled."
         );
 
-    py::class_<RSPY_WorldCameraStereoRecord::Normal>(camera_stereo_record, "Normal")
+    nb::class_<RSPY_WorldCameraStereoRecord::Normal>(camera_stereo_record, "Normal")
         .def("width", &RSPY_WorldCameraStereoRecord::Normal::width, "Image width in pixels.")
         .def("height", &RSPY_WorldCameraStereoRecord::Normal::height, "Image height in pixels.")
         .def(
@@ -512,7 +512,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Pixel data as a [height, width, 3] float32 ndarray, empty when disabled."
         );
 
-    py::class_<RSPY_WorldCameraStereoRecord::Motion>(camera_stereo_record, "Motion")
+    nb::class_<RSPY_WorldCameraStereoRecord::Motion>(camera_stereo_record, "Motion")
         .def("width", &RSPY_WorldCameraStereoRecord::Motion::width, "Image width in pixels.")
         .def("height", &RSPY_WorldCameraStereoRecord::Motion::height, "Image height in pixels.")
         .def(
@@ -521,7 +521,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Pixel data as a [height, width, 2] float32 ndarray, empty when disabled."
         );
 
-    py::class_<RSPY_WorldCameraStereoRecord::EntityInfo>(camera_stereo_record, "EntityInfo")
+    nb::class_<RSPY_WorldCameraStereoRecord::EntityInfo>(camera_stereo_record, "EntityInfo")
         .def("width", &RSPY_WorldCameraStereoRecord::EntityInfo::width, "Image width in pixels.")
         .def("height", &RSPY_WorldCameraStereoRecord::EntityInfo::height, "Image height in pixels.")
         .def(
@@ -535,7 +535,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Entity global ids as a [height, width] uint32 ndarray, empty when disabled."
         );
 
-    py::class_<RSPY_WorldCameraStereoRecord::State>(camera_stereo_record, "State")
+    nb::class_<RSPY_WorldCameraStereoRecord::State>(camera_stereo_record, "State")
         .def(
             "size",
             &RSPY_WorldCameraStereoRecord::State::size,
@@ -557,7 +557,7 @@ void initRSPYWorldRecord(py::module &m) {
         );
 
     auto ray_sensor_record =
-        py::class_<RSPY_WorldRaySensorRecord>(m, "RS_WorldRaySensorRecord")
+        nb::class_<RSPY_WorldRaySensorRecord>(m, "RS_WorldRaySensorRecord")
             .def("step", &RSPY_WorldRaySensorRecord::step, "Simulation step of this record.")
             .def("time", &RSPY_WorldRaySensorRecord::time, "Simulation time of this record.")
             .def("sensor_gid", &RSPY_WorldRaySensorRecord::sensor_gid, "Ray sensor global id.")
@@ -571,39 +571,37 @@ void initRSPYWorldRecord(py::module &m) {
             )
             .def("ray_num", &RSPY_WorldRaySensorRecord::ray_num, "Number of rays.")
             .def("is_valid", &RSPY_WorldRaySensorRecord::is_valid, "Whether this record is valid.")
-            .def_property_readonly(
-                "hit", &RSPY_WorldRaySensorRecord::hit, "Hit records of this ray sensor."
-            )
-            .def_property_readonly(
+            .def_prop_ro("hit", &RSPY_WorldRaySensorRecord::hit, "Hit records of this ray sensor.")
+            .def_prop_ro(
                 "entity_info",
                 &RSPY_WorldRaySensorRecord::entity_info,
                 "Entity info records of this ray sensor."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "entity_detail",
                 &RSPY_WorldRaySensorRecord::entity_detail,
                 "Entity detail records of this ray sensor."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "material",
                 &RSPY_WorldRaySensorRecord::material,
                 "Material records of this ray sensor."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "normal", &RSPY_WorldRaySensorRecord::normal, "Normal records of this ray sensor."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "velocity",
                 &RSPY_WorldRaySensorRecord::velocity,
                 "Velocity records of this ray sensor."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "state",
                 &RSPY_WorldRaySensorRecord::state,
                 "Sensor state records of this ray sensor."
             );
 
-    py::class_<RSPY_WorldRaySensorRecord::Hit>(ray_sensor_record, "Hit")
+    nb::class_<RSPY_WorldRaySensorRecord::Hit>(ray_sensor_record, "Hit")
         .def("size", &RSPY_WorldRaySensorRecord::Hit::size, "Number of rays in this array view.")
         .def(
             "is_hit",
@@ -621,7 +619,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Hit position per ray as a [ray_num, 3] float ndarray, empty when disabled."
         );
 
-    py::class_<RSPY_WorldRaySensorRecord::EntityInfo>(ray_sensor_record, "EntityInfo")
+    nb::class_<RSPY_WorldRaySensorRecord::EntityInfo>(ray_sensor_record, "EntityInfo")
         .def(
             "size",
             &RSPY_WorldRaySensorRecord::EntityInfo::size,
@@ -638,7 +636,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Hit entity type per ray as a [ray_num] uint32 ndarray, empty when disabled."
         );
 
-    py::class_<RSPY_WorldRaySensorRecord::EntityDetail>(ray_sensor_record, "EntityDetail")
+    nb::class_<RSPY_WorldRaySensorRecord::EntityDetail>(ray_sensor_record, "EntityDetail")
         .def(
             "size",
             &RSPY_WorldRaySensorRecord::EntityDetail::size,
@@ -660,7 +658,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Hit voxel id per ray as a [ray_num] uint32 ndarray, empty when disabled."
         );
 
-    py::class_<RSPY_WorldRaySensorRecord::Material>(ray_sensor_record, "Material")
+    nb::class_<RSPY_WorldRaySensorRecord::Material>(ray_sensor_record, "Material")
         .def(
             "size", &RSPY_WorldRaySensorRecord::Material::size, "Number of rays in this array view."
         )
@@ -675,7 +673,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Hit material emission per ray as a [ray_num] float ndarray, empty when disabled."
         );
 
-    py::class_<RSPY_WorldRaySensorRecord::Normal>(ray_sensor_record, "Normal")
+    nb::class_<RSPY_WorldRaySensorRecord::Normal>(ray_sensor_record, "Normal")
         .def("size", &RSPY_WorldRaySensorRecord::Normal::size, "Number of rays in this array view.")
         .def(
             "normal",
@@ -683,7 +681,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Hit normal per ray as a [ray_num, 3] float ndarray, empty when disabled."
         );
 
-    py::class_<RSPY_WorldRaySensorRecord::Velocity>(ray_sensor_record, "Velocity")
+    nb::class_<RSPY_WorldRaySensorRecord::Velocity>(ray_sensor_record, "Velocity")
         .def(
             "size", &RSPY_WorldRaySensorRecord::Velocity::size, "Number of rays in this array view."
         )
@@ -703,7 +701,7 @@ void initRSPYWorldRecord(py::module &m) {
             "Radial velocity per ray as a [ray_num] float ndarray, empty when disabled."
         );
 
-    py::class_<RSPY_WorldRaySensorRecord::State>(ray_sensor_record, "State")
+    nb::class_<RSPY_WorldRaySensorRecord::State>(ray_sensor_record, "State")
         .def(
             "size",
             &RSPY_WorldRaySensorRecord::State::size,
@@ -713,7 +711,7 @@ void initRSPYWorldRecord(py::module &m) {
         .def("orientation", &RSPY_WorldRaySensorRecord::State::orientation, "Sensor orientation.");
 
     auto intersect_region_record =
-        py::class_<RSPY_WorldIntersectRegionRecord>(m, "RS_WorldIntersectRegionRecord")
+        nb::class_<RSPY_WorldIntersectRegionRecord>(m, "RS_WorldIntersectRegionRecord")
             .def("step", &RSPY_WorldIntersectRegionRecord::step, "Simulation step of this record.")
             .def("time", &RSPY_WorldIntersectRegionRecord::time, "Simulation time of this record.")
             .def(
@@ -721,13 +719,13 @@ void initRSPYWorldRecord(py::module &m) {
                 &RSPY_WorldIntersectRegionRecord::record_gid,
                 "Region record global id."
             )
-            .def_property_readonly(
+            .def_prop_ro(
                 "memberships",
                 &RSPY_WorldIntersectRegionRecord::memberships,
                 "Membership records of this region."
             );
 
-    py::class_<RSPY_WorldIntersectRegionRecord::Membership>(intersect_region_record, "Membership")
+    nb::class_<RSPY_WorldIntersectRegionRecord::Membership>(intersect_region_record, "Membership")
         .def(
             "size",
             &RSPY_WorldIntersectRegionRecord::Membership::size,

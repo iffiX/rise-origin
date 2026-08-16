@@ -6,19 +6,19 @@
 
 #include <stdexcept>
 
-#include "common/rspy_pybind.h"
+#include "common/rspy_nanobind.h"
 
 /**
  * @brief Read an RS_Variant field as its held alternative by reference, or None when empty.
  * @param v The variant field.
  */
 template <typename... Alternatives>
-py::object rspyVariantGet(RS_Variant<Alternatives...> &v) {
+nb::object rspyVariantGet(RS_Variant<Alternatives...> &v) {
     if (v.index() == RS_NULL_INDEX) {
-        return py::none();
+        return nb::none();
     }
-    py::object result = py::none();
-    v.visit([&](auto &held) { result = py::cast(&held, py::return_value_policy::reference); });
+    nb::object result = nb::none();
+    v.visit([&](auto &held) { result = nb::cast(&held, nb::rv_policy::reference); });
     return result;
 }
 
@@ -29,9 +29,9 @@ py::object rspyVariantGet(RS_Variant<Alternatives...> &v) {
  * @return True when arg matched Alt and was assigned.
  */
 template <typename Alt, typename... Alternatives>
-bool rspyVariantTryAssign(RS_Variant<Alternatives...> &v, py::object arg) {
-    if (py::isinstance<Alt>(arg)) {
-        v = arg.cast<Alt>();
+bool rspyVariantTryAssign(RS_Variant<Alternatives...> &v, nb::object arg) {
+    if (nb::isinstance<Alt>(arg)) {
+        v = nb::cast<Alt>(arg);
         return true;
     }
     return false;
@@ -43,7 +43,7 @@ bool rspyVariantTryAssign(RS_Variant<Alternatives...> &v, py::object arg) {
  * @param arg The Python value to assign.
  */
 template <typename... Alternatives>
-void rspyVariantSet(RS_Variant<Alternatives...> &v, py::object arg) {
+void rspyVariantSet(RS_Variant<Alternatives...> &v, nb::object arg) {
     bool ok = false;
     ((ok = ok || rspyVariantTryAssign<Alternatives, Alternatives...>(v, arg)), ...);
     if (!ok) {
@@ -57,7 +57,7 @@ void rspyVariantSet(RS_Variant<Alternatives...> &v, py::object arg) {
  */
 template <typename... Alternatives>
 void rspyRegisterVariantConversions(const RS_Variant<Alternatives...> *) {
-    (py::implicitly_convertible<Alternatives, RS_Variant<Alternatives...>>(), ...);
+    (nb::implicitly_convertible<Alternatives, RS_Variant<Alternatives...>>(), ...);
 }
 
 #endif  // RSPY_VARIANT_H

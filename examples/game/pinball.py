@@ -504,11 +504,11 @@ def control(time, controllers):
 
     for signal in controller.signals():
         if isinstance(signal, RS_WorldStructureVoxelSignal):
-            hinge = signal.hinge_signals().hinge()
+            hinge = signal.hinge_signals().hinge().numpy()
             if hinge.shape[0] > RIGHT_SIG:
                 hinge[LEFT_SIG] = FLIP_L if _state["left"] else REST_L
                 hinge[RIGHT_SIG] = FLIP_R if _state["right"] else REST_R
-            prismatic = signal.prismatic_signals().prismatic()
+            prismatic = signal.prismatic_signals().prismatic().numpy()
             if prismatic.shape[0] > PLUNGER_SIG:
                 prismatic[PLUNGER_SIG] = 1.0 if _state["fire"] else 0.0
 

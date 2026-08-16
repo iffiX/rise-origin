@@ -4,6 +4,9 @@
 #ifndef RS_WORLD_DEF_H
 #define RS_WORLD_DEF_H
 
+#include <string>
+#include <vector>
+
 #include "rise_origin/utils/rs_def.h"
 
 namespace rise {
@@ -20,7 +23,7 @@ RS_ENUM(
     (RSE_WORLD_END_TERMINATED, 1),
     (RSE_WORLD_END_FAILED_WITH_INVALID_CONFIG, 100),
     (RSE_WORLD_END_FAILED_WITH_SIMULATION_EXCEPTION, 101),
-    (RSE_WORLD_END_FAILED_WITH_SIMULATION_MANAGER_EXCEPTION, 102),
+    (RSE_WORLD_END_FAILED_WITH_WORLD_COORDINATOR_EXCEPTION, 102),
     (RSE_WORLD_UNINITIALIZED, 10),
     (RSE_WORLD_INITIALIZING, 11),
     (RSE_WORLD_RUNNING, 12),
@@ -40,10 +43,47 @@ RS_ENUM(
     (RSE_WORLD_ENTITY_TYPE_STRUCTURE_VOXEL, 2)
 )
 
-inline bool isWorldEnd(const RSE_WorldStatus &status) {
+inline bool isWorldEnd(const RSE_WorldStatus& status) {
     return status == RSE_WORLD_END_SUCCESS || status == RSE_WORLD_END_TERMINATED ||
            status > RSE_WORLD_MAX_NORMAL_STATE;
 }
+
+/**
+ * @brief Names of everything standing in a world, one list per kind.
+ */
+struct RS_WorldCharacterizationNames {
+    /// Names of the resources.
+    std::vector<std::string> resources;
+
+    /// Names of the essences.
+    std::vector<std::string> essences;
+
+    /// Names of the entities.
+    std::vector<std::string> entities;
+
+    /// Names of the records.
+    std::vector<std::string> records;
+
+    /// Names of the signals.
+    std::vector<std::string> signals;
+
+    /// Names of the recorders.
+    std::vector<std::string> recorders;
+
+    /// Names of the controllers.
+    std::vector<std::string> controllers;
+
+    template <typename Serializer>
+    void serialize(Serializer& s) {
+        s("resources", resources);
+        s("essences", essences);
+        s("entities", entities);
+        s("records", records);
+        s("signals", signals);
+        s("recorders", recorders);
+        s("controllers", controllers);
+    }
+};
 
 }  // namespace rise
 

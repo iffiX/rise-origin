@@ -96,9 +96,7 @@ class RS_MemoryCPUProvider final : public RS_MemoryProvider {
         void *ptr = std::malloc(size);
 
         if (!ptr)
-            RS_THROW(
-                RS_DeviceMemoryException("Failed to allocate device memory on the CPU provider")
-            );
+            RS_THROW(RS_MemoryException("Failed to allocate device memory on the CPU provider"));
 
         if (isExecLogging())
             execTracePrint(__FILE__, __LINE__, format("malloc(size={})", size), &exec_timer);
@@ -118,7 +116,7 @@ class RS_MemoryCPUProvider final : public RS_MemoryProvider {
         RS_Timer exec_timer;
         void *ptr = std::malloc(size);
         if (!ptr)
-            RS_THROW(RS_HostMemoryException("Failed to allocate host memory on the CPU provider"));
+            RS_THROW(RS_MemoryException("Failed to allocate host memory on the CPU provider"));
 
         if (isExecLogging())
             execTracePrint(__FILE__, __LINE__, format("malloc(size={})", size), &exec_timer);
@@ -132,7 +130,7 @@ class RS_MemoryCPUProvider final : public RS_MemoryProvider {
         if (ptr.empty()) return;
 
         if (ptr.provider() != this)
-            RS_THROW(RS_HostExecutionException("Cannot free memory allocated by another provider"));
+            RS_THROW(RS_ExecutionException("Cannot free memory allocated by another provider"));
 
         std::lock_guard<std::recursive_mutex> lock(*mutex);
         // Make sure free task is executed after all previous tasks
@@ -161,7 +159,7 @@ class RS_MemoryCPUProvider final : public RS_MemoryProvider {
         if (size == 0) return;
 
         if (ptr.provider() != this)
-            RS_THROW(RS_HostExecutionException("Cannot set memory allocated by another provider"));
+            RS_THROW(RS_ExecutionException("Cannot set memory allocated by another provider"));
 
         std::lock_guard<std::recursive_mutex> lock(*mutex);
         // Make sure memset task is executed after all previous tasks
@@ -196,11 +194,11 @@ class RS_MemoryCPUProvider final : public RS_MemoryProvider {
 
         if (dst.provider() != this && src.provider() != this)
             RS_THROW(
-                RS_HostExecutionException("One end of the copy must be allocated by this provider")
+                RS_ExecutionException("One end of the copy must be allocated by this provider")
             );
 
         if (dst.device().type != RSE_DEVICE_TYPE_CPU || src.device().type != RSE_DEVICE_TYPE_CPU)
-            RS_THROW(RS_HostExecutionException(
+            RS_THROW(RS_ExecutionException(
                 "Cannot perform copy between dst device type {} index {} and src device type "
                 "{} "
                 "index {}",
@@ -262,7 +260,7 @@ class RS_MemoryCPUProvider final : public RS_MemoryProvider {
 
         if constexpr (!ComputeFunction::isCPUSupported()) {
             RS_THROW(
-                RS_DeviceExecutionException("Compute function is not supported by the CPU provider")
+                RS_ExecutionException("Compute function is not supported by the CPU provider")
             );
         } else {
             RSize block_num = RS_CEIL_DIV(config.thread_num, config.block_size);
@@ -339,8 +337,7 @@ class RS_MemoryCPUProvider final : public RS_MemoryProvider {
                 },
                 RS_DEVICE_CPU_THREAD_POOL_TASK_TO_THREAD_RATIO * pool->size()
             );
-            if (config.sync || RS_EnvironmentVariables::isExecForceSync())
-                pool->wait();
+            if (config.sync || RS_EnvironmentVariables::isExecForceSync()) pool->wait();
 
             if (isExecLogging()) execTraceEnd(exec_timer);
         }
@@ -368,7 +365,7 @@ class RS_MemoryCPUProvider final : public RS_MemoryProvider {
 
         if constexpr (!ComputeFunction::isCPUSupported()) {
             RS_THROW(
-                RS_DeviceExecutionException("Compute function is not supported by the CPU provider")
+                RS_ExecutionException("Compute function is not supported by the CPU provider")
             );
         } else {
             std::lock_guard<std::recursive_mutex> lock(*mutex);
@@ -466,8 +463,7 @@ class RS_MemoryCPUProvider final : public RS_MemoryProvider {
                 },
                 RS_DEVICE_CPU_THREAD_POOL_TASK_TO_THREAD_RATIO * pool->size()
             );
-            if (config.sync || RS_EnvironmentVariables::isExecForceSync())
-                pool->wait();
+            if (config.sync || RS_EnvironmentVariables::isExecForceSync()) pool->wait();
 
             if (isExecLogging()) execTraceEnd(exec_timer);
         }

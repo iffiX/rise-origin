@@ -496,6 +496,227 @@ class RSC_SimulationRecord : public RSC_Base {
 };
 
 /**
+ * @brief What an account may reach in the world.
+ */
+RS_ENUM(
+    RSE_SimulationUserType,
+    RIndex,
+    (RSE_SIMULATION_USER_TYPE_REGULAR, 0),
+    (RSE_SIMULATION_USER_TYPE_ADMINISTRATOR, 1)
+);
+
+/**
+ * @brief Accounts written into the world, checked as they stand.
+ */
+class RSC_SimulationUserAuthenticationConstant : public RSC_Base {
+   public:
+    /**
+     * @brief One account the world admits.
+     */
+    struct Account {
+        /// Name the client connects under, also the prefix of everything it makes.
+        std::string name;
+
+        /// Token checked at connect, held as written.
+        std::string password;
+
+        /// What the account may reach.
+        RSE_SimulationUserType type = RSE_SIMULATION_USER_TYPE_REGULAR;
+
+        bool operator==(const Account& other) const {
+            return name == other.name && password == other.password && type == other.type;
+        }
+
+        template <typename Serializer>
+        void serialize(Serializer& s) {
+            s("name", name);
+            s("password", password);
+            s("type", type);
+        }
+    };
+
+    /// Accounts the world admits. Empty admits nobody.
+    std::vector<Account> accounts;
+
+    bool operator==(const RSC_SimulationUserAuthenticationConstant& other) const;
+
+   protected:
+    void _validate(RS_RSCValidator& validator) const override;
+    void _read(const RS_RSCFileTreeReader& tree) override;
+    void _write(RS_RSCFileTreeWriter& tree) const override;
+    void _deserialize(RS_RSCArchive& archive) override;
+    void _serialize(RS_RSCArchive& archive) const override;
+    RSCRef<RSC_Base> _shallowCopy() const override { return RSCRef<RSC_Base>::fromThis(this); }
+};
+
+using RSC_SimulationUserAuthenticationVariant =
+    RS_Variant<RSC_SimulationUserAuthenticationConstant>;
+
+/**
+ * @brief Who may reach the world, and what each of them may reach.
+ */
+class RSC_SimulationUser : public RSC_Base {
+   public:
+    /// Accounts the world admits, checked once a channel is up.
+    RSC_SimulationUserAuthenticationVariant authentication;
+
+    bool operator==(const RSC_SimulationUser& other) const;
+
+   protected:
+    void _validate(RS_RSCValidator& validator) const override;
+    void _read(const RS_RSCFileTreeReader& tree) override;
+    void _write(RS_RSCFileTreeWriter& tree) const override;
+    void _deserialize(RS_RSCArchive& archive) override;
+    void _serialize(RS_RSCArchive& archive) const override;
+    RSCRef<RSC_Base> _shallowCopy() const override { return RSCRef<RSC_Base>::fromThis(this); }
+};
+
+/**
+ * @brief Optional channel encryption for the remote endpoint.
+ */
+class RSC_SimulationRemoteSecurity : public RSC_Base {
+   public:
+    /// Whether the channel runs TLS 1.3 over TCP. False is plain TCP for a trusted network.
+    bool is_tls_enabled = false;
+
+    /// With TLS on, whether the server makes its own throwaway certificate.
+    bool is_self_signed = true;
+
+    /// PEM certificate chain, required when TLS is on and not self signed.
+    std::string cert_path;
+
+    /// PEM private key, required when TLS is on and not self signed.
+    std::string key_path;
+
+    bool operator==(const RSC_SimulationRemoteSecurity& other) const;
+
+   protected:
+    void _validate(RS_RSCValidator& validator) const override;
+    void _read(const RS_RSCFileTreeReader& tree) override;
+    void _write(RS_RSCFileTreeWriter& tree) const override;
+    void _deserialize(RS_RSCArchive& archive) override;
+    void _serialize(RS_RSCArchive& archive) const override;
+    RSCRef<RSC_Base> _shallowCopy() const override { return RSCRef<RSC_Base>::fromThis(this); }
+};
+
+/**
+ * @brief Per-field zstd compression for the remote endpoint.
+ */
+class RSC_SimulationRemoteBasicEncoderZstd : public RSC_Base {
+   public:
+    /// Threads the fields are compressed and decompressed on.
+    RSize thread_num = 4;
+
+    bool operator==(const RSC_SimulationRemoteBasicEncoderZstd& other) const;
+
+   protected:
+    void _validate(RS_RSCValidator& validator) const override;
+    void _read(const RS_RSCFileTreeReader& tree) override;
+    void _write(RS_RSCFileTreeWriter& tree) const override;
+    void _deserialize(RS_RSCArchive& archive) override;
+    void _serialize(RS_RSCArchive& archive) const override;
+    RSCRef<RSC_Base> _shallowCopy() const override { return RSCRef<RSC_Base>::fromThis(this); }
+};
+
+using RSC_SimulationRemoteBasicEncoderVariant = RS_Variant<RSC_SimulationRemoteBasicEncoderZstd>;
+
+/**
+ * @brief Software AV1 camera-color encoder, run on the CPU.
+ */
+class RSC_SimulationRemoteVideoEncoderSoftwareAv1 : public RSC_Base {
+   public:
+    /// Whether the color stream is encoded without loss.
+    bool is_lossless = false;
+
+    /// Target bit rate for the camera color stream (unit: bps).
+    RSize bitrate = 20000000;
+
+    /// Speed level from 0 to 13, higher is faster and lower quality.
+    RSize preset = 8;
+
+    /// Threads the encoder runs on, and the most machine it is allowed to assume.
+    RSize thread_num = 4;
+
+    bool operator==(const RSC_SimulationRemoteVideoEncoderSoftwareAv1& other) const;
+
+   protected:
+    void _validate(RS_RSCValidator& validator) const override;
+    void _read(const RS_RSCFileTreeReader& tree) override;
+    void _write(RS_RSCFileTreeWriter& tree) const override;
+    void _deserialize(RS_RSCArchive& archive) override;
+    void _serialize(RS_RSCArchive& archive) const override;
+    RSCRef<RSC_Base> _shallowCopy() const override { return RSCRef<RSC_Base>::fromThis(this); }
+};
+
+using RSC_SimulationRemoteVideoEncoderVariant =
+    RS_Variant<RSC_SimulationRemoteVideoEncoderSoftwareAv1>;
+
+/**
+ * @brief How the records and signals of a step are turned into bytes.
+ */
+class RSC_SimulationRemoteCodec : public RSC_Base {
+   public:
+    /// Whether records are compressed and camera color is video encoded. False sends raw bytes.
+    bool is_encoding_enabled = false;
+
+    /// Cameras whose width times height is at or below this pack color as a field, not video.
+    RSize video_encode_min_pixel_num = 128 * 128;
+
+    /// Per-field compression, used only when encoding is on.
+    RSC_SimulationRemoteBasicEncoderVariant basic_encoder;
+
+    /// Camera color codec, used only when encoding is on.
+    RSC_SimulationRemoteVideoEncoderVariant video_encoder;
+
+    bool operator==(const RSC_SimulationRemoteCodec& other) const;
+
+   protected:
+    void _validate(RS_RSCValidator& validator) const override;
+    void _read(const RS_RSCFileTreeReader& tree) override;
+    void _write(RS_RSCFileTreeWriter& tree) const override;
+    void _deserialize(RS_RSCArchive& archive) override;
+    void _serialize(RS_RSCArchive& archive) const override;
+    RSCRef<RSC_Base> _shallowCopy() const override { return RSCRef<RSC_Base>::fromThis(this); }
+};
+
+/**
+ * @brief The single remote endpoint that serves one connecting client.
+ */
+class RSC_SimulationRemote : public RSC_Base {
+   public:
+    /// Whether the world serves one remote client.
+    bool is_enabled = false;
+
+    /// Whether each step blocks for the client's control. False sends the latest and never waits.
+    bool is_synchronous = true;
+
+    /// Network address the server listens on.
+    std::string bind_address = "0.0.0.0";
+
+    /// Network port the server listens on.
+    RSize port = 5800;
+
+    /// Seconds a synchronous step waits before treating the client as dead and dropping it.
+    RFloat client_timeout_seconds = 5.0;
+
+    /// Channel encryption.
+    RSC_SimulationRemoteSecurity security;
+
+    /// How records and signals are turned into bytes.
+    RSC_SimulationRemoteCodec codec;
+
+    bool operator==(const RSC_SimulationRemote& other) const;
+
+   protected:
+    void _validate(RS_RSCValidator& validator) const override;
+    void _read(const RS_RSCFileTreeReader& tree) override;
+    void _write(RS_RSCFileTreeWriter& tree) const override;
+    void _deserialize(RS_RSCArchive& archive) override;
+    void _serialize(RS_RSCArchive& archive) const override;
+    RSCRef<RSC_Base> _shallowCopy() const override { return RSCRef<RSC_Base>::fromThis(this); }
+};
+
+/**
  * @brief Runtime settings such as buffers, accuracy, logging.
  */
 class RSC_SimulationRuntime : public RSC_Base {
@@ -553,6 +774,8 @@ class RSC_Simulation : public RSC_Base {
     RSC_SimulationSentinel sentinel;
     RSC_SimulationControl control;
     RSC_SimulationRecord record;
+    RSC_SimulationUser user;
+    RSC_SimulationRemote remote;
     RSC_SimulationRuntime runtime;
 
     bool operator==(const RSC_Simulation& other) const;

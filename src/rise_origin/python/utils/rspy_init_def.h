@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind module-level constants, the float-type enum, and the opaque primitive vector types.
-void initRSPYDef(py::module &m);
+void initRSPYDef(nb::module_ &m);
 
 #endif  // RSPY_INIT_DEF_H

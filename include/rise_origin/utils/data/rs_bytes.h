@@ -867,7 +867,7 @@ class RS_Bytes {
      * @param input Pointer to the first byte to write
      * @param num Number of bytes to write
      * @param offset Position at which writing starts
-     * @throw RS_OutOfBoundsException if offset + num > size()
+     * @throws RS_OutOfBoundsException if offset + num > size()
      */
     void writeSlice(const RByte* input, RBigSize num, RBigSize offset) {
         if (offset + num > elem_num) {
@@ -885,7 +885,7 @@ class RS_Bytes {
      * @param output Pointer to the destination buffer
      * @param num Number of bytes to read
      * @param offset Position at which reading starts
-     * @throw RS_OutOfBoundsException if offset + num > size()
+     * @throws RS_OutOfBoundsException if offset + num > size()
      */
     void readSlice(RByte* output, RBigSize num, RBigSize offset) const {
         if (offset + num > elem_num) {
@@ -944,7 +944,7 @@ class RS_Bytes {
      * @param begin Starting position
      * @param end Ending position (RS_NULL_BIG_INDEX means to the end)
      * @return A new RS_Bytes containing the sliced bytes
-     * @throw RS_OutOfBoundsException if begin > size()
+     * @throws RS_OutOfBoundsException if begin > size()
      */
     [[nodiscard]] RS_Bytes slice(RBigIndex begin, RBigIndex end = RS_NULL_BIG_INDEX) const {
         if (begin > elem_num) {
@@ -971,7 +971,7 @@ class RS_Bytes {
      * @param begin Starting position
      * @param end Ending position (RS_NULL_BIG_INDEX means to the end)
      * @return A RS_BytesView of the sliced portion
-     * @throw RS_OutOfBoundsException if begin > size()
+     * @throws RS_OutOfBoundsException if begin > size()
      */
     [[nodiscard]] RS_BytesView
     sliceToView(RBigIndex begin, RBigIndex end = RS_NULL_BIG_INDEX) const {

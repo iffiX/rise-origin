@@ -20,11 +20,6 @@
 namespace rise {
 
 /*****************************************************************
- * Exceptions
- *****************************************************************/
-RS_MAKE_EXCEPTION(RS_JSONSerializationException, RS_DataException)
-
-/*****************************************************************
  * Class Definitions
  *****************************************************************/
 /**
@@ -47,7 +42,7 @@ class RS_JSONSerializerBase {
         static_assert(RS_IsSerializable<T>::value, "Value type is not serializable");
         _is_data_valid = false;
         if (!_is_serializing) {
-            RS_THROW(RS_JSONSerializationException(
+            RS_THROW(RS_SerializationException(
                 "Serializer is not initialized, use .serialize(value) to initialize it."
             ));
         }
@@ -185,7 +180,7 @@ class RS_JSONSerializerBase {
             return std::move(sub_serializer._json);
         } else {
             // Should not happen
-            RS_THROW(RS_JSONSerializationException("Unknown complex serialize value type"));
+            RS_THROW(RS_SerializationException("Unknown complex serialize value type"));
         }
     }
 
@@ -268,7 +263,7 @@ class RS_JSONDeserializerBase {
      * @param key The key to deserialize.
      * @param value The value to deserialize.
      * @param optional Whether the key is optional. if true, the key is not required to be present.
-     * @throws RS_JSONSerializationException if the key is not found and optional is false.
+     * @throws RS_SerializationException if the key is not found and optional is false.
      */
     template <typename T>
     void operator()(const std::string_view &key, T &value, bool optional = false) {
@@ -277,14 +272,14 @@ class RS_JSONDeserializerBase {
         if (it != _current->end()) {
             _self()._unpack(*it, value);
         } else if (!optional) {
-            RS_THROW(RS_JSONSerializationException("Unable to find key '{}'", key));
+            RS_THROW(RS_SerializationException("Unable to find key '{}'", key));
         }
     }
 
     /**
      * @brief Deserialize the root value using the deserializer.
      * @param value The root value to deserialize.
-     * @throws RS_JSONSerializationException if the data is not a valid JSON.
+     * @throws RS_SerializationException if the data is not a valid JSON.
      */
     template <typename T>
     void deserialize(T &value) {
@@ -295,14 +290,14 @@ class RS_JSONDeserializerBase {
     /**
      * @brief Set the data to the deserializer.
      * @param data The data to load.
-     * @throws RS_JSONSerializationException if the data is not a valid JSON.
+     * @throws RS_SerializationException if the data is not a valid JSON.
      */
     void setData(RS_BytesView data) {
         std::string_view json_str(reinterpret_cast<const char *>(data.ptr()), data.size());
         try {
             _json = RS_JSON::parse(json_str);
         } catch (const std::exception &e) {
-            RS_THROW(RS_JSONSerializationException("Failed to parse JSON: {}", e.what()));
+            RS_THROW(RS_SerializationException("Failed to parse JSON: {}", e.what()));
         }
         _current = &_json;
     }
@@ -334,84 +329,84 @@ class RS_JSONDeserializerBase {
 
     void _unpack(const RS_JSON &json_node, int8_t &value) {
         if (!json_node.is_number_integer()) {
-            RS_THROW(RS_JSONSerializationException("JSON node is not an integer"));
+            RS_THROW(RS_SerializationException("JSON node is not an integer"));
         }
         value = static_cast<int8_t>(json_node.get<int>());
     }
 
     void _unpack(const RS_JSON &json_node, int16_t &value) {
         if (!json_node.is_number_integer()) {
-            RS_THROW(RS_JSONSerializationException("JSON node is not an integer"));
+            RS_THROW(RS_SerializationException("JSON node is not an integer"));
         }
         value = static_cast<int16_t>(json_node.get<int>());
     }
 
     void _unpack(const RS_JSON &json_node, int32_t &value) {
         if (!json_node.is_number_integer()) {
-            RS_THROW(RS_JSONSerializationException("JSON node is not an integer"));
+            RS_THROW(RS_SerializationException("JSON node is not an integer"));
         }
         value = json_node.get<int32_t>();
     }
 
     void _unpack(const RS_JSON &json_node, int64_t &value) {
         if (!json_node.is_number_integer()) {
-            RS_THROW(RS_JSONSerializationException("JSON node is not an integer"));
+            RS_THROW(RS_SerializationException("JSON node is not an integer"));
         }
         value = json_node.get<int64_t>();
     }
 
     void _unpack(const RS_JSON &json_node, uint8_t &value) {
         if (!json_node.is_number_unsigned()) {
-            RS_THROW(RS_JSONSerializationException("JSON node is not an unsigned integer"));
+            RS_THROW(RS_SerializationException("JSON node is not an unsigned integer"));
         }
         value = static_cast<uint8_t>(json_node.get<unsigned int>());
     }
 
     void _unpack(const RS_JSON &json_node, uint16_t &value) {
         if (!json_node.is_number_unsigned()) {
-            RS_THROW(RS_JSONSerializationException("JSON node is not an unsigned integer"));
+            RS_THROW(RS_SerializationException("JSON node is not an unsigned integer"));
         }
         value = static_cast<uint16_t>(json_node.get<unsigned int>());
     }
 
     void _unpack(const RS_JSON &json_node, uint32_t &value) {
         if (!json_node.is_number_unsigned()) {
-            RS_THROW(RS_JSONSerializationException("JSON node is not an unsigned integer"));
+            RS_THROW(RS_SerializationException("JSON node is not an unsigned integer"));
         }
         value = json_node.get<uint32_t>();
     }
 
     void _unpack(const RS_JSON &json_node, uint64_t &value) {
         if (!json_node.is_number_unsigned()) {
-            RS_THROW(RS_JSONSerializationException("JSON node is not an unsigned integer"));
+            RS_THROW(RS_SerializationException("JSON node is not an unsigned integer"));
         }
         value = json_node.get<uint64_t>();
     }
 
     void _unpack(const RS_JSON &json_node, std::nullptr_t & /*value*/) {
         if (!json_node.is_null()) {
-            RS_THROW(RS_JSONSerializationException("JSON node is not null"));
+            RS_THROW(RS_SerializationException("JSON node is not null"));
         }
         // No need to assign anything
     }
 
     void _unpack(const RS_JSON &json_node, bool &value) {
         if (!json_node.is_boolean()) {
-            RS_THROW(RS_JSONSerializationException("JSON node is not a boolean"));
+            RS_THROW(RS_SerializationException("JSON node is not a boolean"));
         }
         value = json_node.get<bool>();
     }
 
     void _unpack(const RS_JSON &json_node, float &value) {
         if (!json_node.is_number()) {
-            RS_THROW(RS_JSONSerializationException("JSON node is not a number"));
+            RS_THROW(RS_SerializationException("JSON node is not a number"));
         }
         value = json_node.get<float>();
     }
 
     void _unpack(const RS_JSON &json_node, double &value) {
         if (!json_node.is_number()) {
-            RS_THROW(RS_JSONSerializationException("JSON node is not a number"));
+            RS_THROW(RS_SerializationException("JSON node is not a number"));
         }
         value = json_node.get<double>();
     }
@@ -443,7 +438,7 @@ class RS_JSONDeserializerBase {
             value = static_cast<T>(val);
         } else if constexpr (std::is_same_v<T, RS_NoneType>) {
             if (!json_node.is_null()) {
-                RS_THROW(RS_JSONSerializationException("JSON node is not null"));
+                RS_THROW(RS_SerializationException("JSON node is not null"));
             }
         } else if constexpr (RS_IsStringLike<T>::value) {
             value = json_node.get<T>();
@@ -455,7 +450,7 @@ class RS_JSONDeserializerBase {
             if constexpr (RS_IsSerializableBinary<T>::value) {
                 if (!json_node.is_string()) {
                     RS_THROW(
-                        RS_JSONSerializationException("JSON node is not a string (expected Base64)")
+                        RS_SerializationException("JSON node is not a string (expected Base64)")
                     );
                 }
                 _base64Decode(json_node.get<std::string_view>(), value);
@@ -476,7 +471,7 @@ class RS_JSONDeserializerBase {
             _current = saved;
         } else {
             // Should not happen
-            RS_THROW(RS_JSONSerializationException("Unknown complex deserialize value type"));
+            RS_THROW(RS_SerializationException("Unknown complex deserialize value type"));
         }
     }
 
@@ -488,9 +483,9 @@ class RS_JSONDeserializerBase {
         );
 
         if (!json_node.is_object()) {
-            RS_THROW(RS_JSONSerializationException(
-                "JSON node is not an object, cannot unpack to map type"
-            ));
+            RS_THROW(
+                RS_SerializationException("JSON node is not an object, cannot unpack to map type")
+            );
         }
         using KeyType = typename T::key_type;
         using MappedType = typename T::mapped_type;
@@ -506,9 +501,9 @@ class RS_JSONDeserializerBase {
     template <typename T>
     void _unpackSetLike(const RS_JSON &json_node, T &set_like) {
         if (!json_node.is_array()) {
-            RS_THROW(RS_JSONSerializationException(
-                "JSON node is not an array, cannot unpack to set type"
-            ));
+            RS_THROW(
+                RS_SerializationException("JSON node is not an array, cannot unpack to set type")
+            );
         }
 
         using ValueType = typename T::value_type;
@@ -522,12 +517,12 @@ class RS_JSONDeserializerBase {
     template <typename T>
     void _unpackArray(const RS_JSON &json_node, T &array) {
         if (!json_node.is_array()) {
-            RS_THROW(RS_JSONSerializationException(
-                "JSON node is not an array, cannot unpack to array type"
-            ));
+            RS_THROW(
+                RS_SerializationException("JSON node is not an array, cannot unpack to array type")
+            );
         }
         if (json_node.size() != array.size()) {
-            RS_THROW(RS_JSONSerializationException(
+            RS_THROW(RS_SerializationException(
                 "Array size mismatch, expected {} elements, but found {}",
                 array.size(),
                 json_node.size()
@@ -541,7 +536,7 @@ class RS_JSONDeserializerBase {
     template <typename T>
     void _unpackLinearLike(const RS_JSON &json_node, T &linear_like) {
         if (!json_node.is_array()) {
-            RS_THROW(RS_JSONSerializationException(
+            RS_THROW(RS_SerializationException(
                 "JSON node is not an array, cannot unpack to linear or set like type"
             ));
         }
@@ -582,7 +577,7 @@ class RS_JSONDeserializerBase {
                     } else {
                         int val = lookup[static_cast<unsigned char>(c)];
                         if (val == -1) {
-                            RS_THROW(RS_JSONSerializationException("Invalid Base64 character"));
+                            RS_THROW(RS_SerializationException("Invalid Base64 character"));
                         }
                         triple = (triple << 6) | val;
                     }

@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind the RSC variant wrappers, RSC_World, and the validator.
-void initRSPYWorld(py::module &m);
+void initRSPYWorld(nb::module_ &m);
 
 #endif  // RSPY_INIT_WORLD_H

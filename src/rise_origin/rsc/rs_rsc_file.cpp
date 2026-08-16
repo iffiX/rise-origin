@@ -112,7 +112,7 @@ void RS_RSCFile::_commit(
 RS_JSON RS_RSCFile::_readTextFile(const std::string &path) {
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) {
-        RS_THROW(RS_DataException("Cannot open RSC file {}", path));
+        RS_THROW(RS_IOException("Cannot open RSC file {}", path));
     }
     return RS_JSON::parse(file);
 }
@@ -120,7 +120,7 @@ RS_JSON RS_RSCFile::_readTextFile(const std::string &path) {
 void RS_RSCFile::_writeTextFile(const std::string &path, const RS_JSON &root) {
     std::ofstream file(path, std::ios::binary);
     if (!file.is_open()) {
-        RS_THROW(RS_DataException("Cannot write RSC file {}", path));
+        RS_THROW(RS_IOException("Cannot write RSC file {}", path));
     }
     file << root.dump(2);
 }

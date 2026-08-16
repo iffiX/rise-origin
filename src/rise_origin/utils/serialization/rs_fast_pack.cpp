@@ -89,7 +89,7 @@ class RS_FastPackingZstdCompression {
         const RByte* in = static_cast<const RByte*>(src.ptr());
         ZSTD_CCtx* context = ZSTD_createCCtx();
         if (context == nullptr) {
-            RS_THROW(RS_FastPackingException("Failed to create zstd compression context"));
+            RS_THROW(RS_SerializationException("Failed to create zstd compression context"));
         }
         ZSTD_CCtx_setParameter(context, ZSTD_c_compressionLevel, LEVEL);
 
@@ -107,7 +107,7 @@ class RS_FastPackingZstdCompression {
                 size_t result = ZSTD_compressStream2(context, &output, &input, ZSTD_e_continue);
                 if (ZSTD_isError(result)) {
                     ZSTD_freeCCtx(context);
-                    RS_THROW(RS_FastPackingException(
+                    RS_THROW(RS_SerializationException(
                         "Zstd stream compression failed: {}", ZSTD_getErrorName(result)
                     ));
                 }
@@ -119,7 +119,7 @@ class RS_FastPackingZstdCompression {
             size_t remaining = ZSTD_compressStream2(context, &output, &input, ZSTD_e_end);
             if (ZSTD_isError(remaining)) {
                 ZSTD_freeCCtx(context);
-                RS_THROW(RS_FastPackingException(
+                RS_THROW(RS_SerializationException(
                     "Zstd stream flush failed: {}", ZSTD_getErrorName(remaining)
                 ));
             }
@@ -154,7 +154,7 @@ class RS_FastPackingZstdCompression {
                 ZSTD_decompress(dst.ptr(), size_t(raw_size), src.ptr(), size_t(stored_size));
             _check(result, "decompression");
             if (RBigSize(result) != raw_size) {
-                RS_THROW(RS_FastPackingException(
+                RS_THROW(RS_SerializationException(
                     "Zstd decompression size mismatch: expected {}, got {}",
                     raw_size,
                     RBigSize(result)
@@ -167,7 +167,7 @@ class RS_FastPackingZstdCompression {
         RByte* out = dst.as<RByte>();
         ZSTD_DCtx* context = ZSTD_createDCtx();
         if (context == nullptr) {
-            RS_THROW(RS_FastPackingException("Failed to create zstd decompression context"));
+            RS_THROW(RS_SerializationException("Failed to create zstd decompression context"));
         }
 
         auto scratch_memory = RS_NdMemory<RByte>(
@@ -183,14 +183,14 @@ class RS_FastPackingZstdCompression {
                 size_t result = ZSTD_decompressStream(context, &output, &input);
                 if (ZSTD_isError(result)) {
                     ZSTD_freeDCtx(context);
-                    RS_THROW(RS_FastPackingException(
+                    RS_THROW(RS_SerializationException(
                         "Zstd stream decompression failed: {}", ZSTD_getErrorName(result)
                     ));
                 }
                 if (output.pos < output.size && input.pos == input.size) {
                     ZSTD_freeDCtx(context);
                     RS_THROW(
-                        RS_FastPackingException("Zstd stream ended before the field was complete")
+                        RS_SerializationException("Zstd stream ended before the field was complete")
                     );
                 }
             }
@@ -215,7 +215,7 @@ class RS_FastPackingZstdCompression {
     static void _check(size_t result, const char* action) {
         if (ZSTD_isError(result)) {
             RS_THROW(
-                RS_FastPackingException("Zstd {} failed: {}", action, ZSTD_getErrorName(result))
+                RS_SerializationException("Zstd {} failed: {}", action, ZSTD_getErrorName(result))
             );
         }
     }
@@ -230,7 +230,7 @@ RS_FastPackingCompressor::RS_FastPackingCompressor(
     : _method(method), _filter(filter) {
     if (_filter != RSE_FAST_PACKING_COMPRESSION_FILTER_NONE &&
         _method == RSE_FAST_PACKING_COMPRESSION_METHOD_NONE) {
-        RS_THROW(RS_FastPackingException(
+        RS_THROW(RS_SerializationException(
             "A fast packing filter requires a compression method, filter [{}] was set with method "
             "none",
             int(_filter)

@@ -139,8 +139,8 @@ def _drive_sensor(controller, position, quaternion):
     """Write the orbit pose into the sensor's position and orientation signals."""
     for signal in controller.signals():
         if isinstance(signal, rs.RS_WorldRaySensorSignal):
-            positions = signal.position_signals().position()
-            orientations = signal.orientation_signals().orientation()
+            positions = signal.position_signals().position().numpy()
+            orientations = signal.orientation_signals().orientation().numpy()
             if len(positions) > 0:
                 positions[0, :] = position
             if len(orientations) > 0:
@@ -156,11 +156,11 @@ def _capture(controller, frame):
             continue
         shape = (GRID_HEIGHT, GRID_WIDTH)
         frame.set(
-            is_hit=np.array(record.hit.is_hit(), copy=True).reshape(shape),
-            distance=np.array(record.hit.distance(), copy=True).reshape(shape),
-            normal=np.array(record.normal.normal(), copy=True).reshape(GRID_HEIGHT, GRID_WIDTH, 3),
-            entity=np.array(record.entity_info.entity_type(), copy=True).reshape(shape),
-            radial=np.array(record.velocity.v_radial(), copy=True).reshape(shape),
+            is_hit=np.array(record.hit.is_hit().numpy(), copy=True).reshape(shape),
+            distance=np.array(record.hit.distance().numpy(), copy=True).reshape(shape),
+            normal=np.array(record.normal.normal().numpy(), copy=True).reshape(GRID_HEIGHT, GRID_WIDTH, 3),
+            entity=np.array(record.entity_info.entity_type().numpy(), copy=True).reshape(shape),
+            radial=np.array(record.velocity.v_radial().numpy(), copy=True).reshape(shape),
         )
 
 

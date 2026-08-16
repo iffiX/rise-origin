@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind the RSC controller types.
-void initRSPYController(py::module &m);
+void initRSPYController(nb::module_ &m);
 
 #endif  // RSPY_INIT_CONTROLLER_H

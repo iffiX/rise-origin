@@ -160,29 +160,29 @@
         return;                                     \
     }
 
-#define RS_ENUM(name, type, ...)                                                  \
-    enum name : type { RS_MACRO_FOREACH(RS_ENUM_ENTRY, __VA_ARGS__) };            \
-                                                                                  \
-    inline const char *enumToString(name value) {                                 \
-        switch (value) {                                                          \
-            RS_MACRO_FOREACH(RS_ENUM_CASE_ENTRY, __VA_ARGS__)                      \
-            default:                                                              \
-                return "Unknown";                                                 \
-        }                                                                         \
-    }                                                                             \
-    inline bool isValidEnum(name value) {                                         \
-        switch (value) {                                                          \
-            RS_MACRO_FOREACH(RS_ENUM_CASE_ENTRY, __VA_ARGS__)                      \
-            default:                                                              \
-                return false;                                                     \
-        }                                                                         \
-    }                                                                             \
-    template <typename String>                                                    \
-    inline void stringToEnum(const String &str, name &out_value) {                \
-        RS_MACRO_FOREACH(RS_ENUM_FROM_STRING_CASE_ENTRY, __VA_ARGS__)             \
-        throw std::invalid_argument(                                              \
-            std::string("Invalid " #name " enum string: ") + std::string(str)     \
-        );                                                                        \
+#define RS_ENUM(name, type, ...)                                              \
+    enum name : type { RS_MACRO_FOREACH(RS_ENUM_ENTRY, __VA_ARGS__) };        \
+                                                                              \
+    inline const char *enumToString(name value) {                             \
+        switch (value) {                                                      \
+            RS_MACRO_FOREACH(RS_ENUM_CASE_ENTRY, __VA_ARGS__)                 \
+            default:                                                          \
+                return "Unknown";                                             \
+        }                                                                     \
+    }                                                                         \
+    inline bool isValidEnum(name value) {                                     \
+        switch (value) {                                                      \
+            RS_MACRO_FOREACH(RS_ENUM_CASE_ENTRY, __VA_ARGS__)                 \
+            default:                                                          \
+                return false;                                                 \
+        }                                                                     \
+    }                                                                         \
+    template <typename String>                                                \
+    inline void stringToEnum(const String &str, name &out_value) {            \
+        RS_MACRO_FOREACH(RS_ENUM_FROM_STRING_CASE_ENTRY, __VA_ARGS__)         \
+        throw std::invalid_argument(                                          \
+            std::string("Invalid " #name " enum string: ") + std::string(str) \
+        );                                                                    \
     }
 
 #define RFLOAT(x) static_cast<RFloat>(x)
@@ -223,15 +223,15 @@ namespace rise {
 //! Used for general float input/output, not used for computation
 using RFloat = float;
 //! Used for representing non-negative continuous index, companion of RSize
-using RIndex = unsigned int;
+using RIndex = uint32_t;
 //! Used for representing non-negative size, companion of RIndex
 using RSize = RIndex;
 //! Used for representing a positive/negative index, usually for coordinate
-using RSignedIndex = int;
+using RSignedIndex = int32_t;
 //! Used for representing a positive/negative size, usually for offset
 using RSignedSize = RSignedIndex;
 //! Used for representing a handle to an object, in array, SoA, etc
-using RHandle = unsigned int;
+using RHandle = uint32_t;
 
 /**
  * Note: big data formats are usually not used in simulation memory units.
@@ -240,17 +240,17 @@ using RHandle = unsigned int;
 //! Used for representing a big float, like time point
 using RBigFloat = double;
 //! Used for representing a big non-negative continuous index, companion of RBigSize
-using RBigIndex = unsigned long long;
+using RBigIndex = uint64_t;
 //! Used for representing a big non-negative size, companion of RBigIndex
 using RBigSize = RBigIndex;
 //! Used for representing a big positive/negative index, usually for coordinate
-using RBigSignedIndex = long long;
+using RBigSignedIndex = int64_t;
 //! Used for representing a big positive/negative size, usually for offset
 using RBigSignedSize = RBigSignedIndex;
 //! Used for representing a big handle to an object, in array, SoA, etc
-using RBigHandle = unsigned long long;
+using RBigHandle = uint64_t;
 
-/** 
+/**
  * Special data types
  */
 //! Used for representing a byte, usually for binary data

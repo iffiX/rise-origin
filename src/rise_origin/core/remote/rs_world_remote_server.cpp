@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Muhan Li (iffi/iffiX)
+
+#include "rs_world_remote_server.h"
+
+#include <boost/asio/ip/address.hpp>
+#include <chrono>
+#include <future>
+#include <utility>
+
+#include "../handle/rs_world_raw_handle.h"
+#include "rise_origin/utils/string/rs_format.h"
+#include "rs_world_remote_data.h"
+
+namespace rise {
+
+RS_WorldRemoteServer::RS_WorldRemoteServer(
+    const rsc::RSC_SimulationRemote &config,
+    RS_MemoryProvider *host_provider
+)
+    : _config(config), _host_provider(host_provider), _acceptor(_io_context) {}
+
+void RS_WorldRemoteServer::init() {
+    if (logging::get("root")) {
+        _logger = logging::get("root")->clone("world remote server");
+    }
+
+    if (_config.security.is_tls_enabled) {
+        _tls_context =
+            std::make_unique<boost::asio::ssl::context>(boost::asio::ssl::context::tlsv13_server);
+        if (!_config.security.is_self_signed) {
+            boost::system::error_code error;
+            _tls_context->use_certificate_chain_file(_config.security.cert_path, error);
+            if (error) {
+                RS_THROW(RS_InvalidArgumentException(
+                    "Cannot read the certificate [{}]: {}",
+                    _config.security.cert_path,
+                    error.message()
+                ));
+            }
+            _tls_context->use_private_key_file(
+                _config.security.key_path, boost::asio::ssl::context::pem, error
+            );
+            if (error) {
+                RS_THROW(RS_InvalidArgumentException(
+                    "Cannot read the key [{}]: {}", _config.security.key_path, error.message()
+                ));
+            }
+        }
+    }
+
+    _cleanup_queue = std::make_unique<RS_ThreadQueue>();
+}
+
+void RS_WorldRemoteServer::start(std::shared_ptr<RS_World> world) {
+    _world = std::move(world);
+    _handle = std::make_shared<RS_WorldRawHandle>(_world);
+
+    boost::system::error_code error;
+    boost::asio::ip::address address = boost::asio::ip::make_address(_config.bind_address, error);
+    if (error) {
+        RS_THROW(RS_InvalidArgumentException(
+            "Cannot serve on address [{}]: {}", _config.bind_address, error.message()
+        ));
+    }
+
+    boost::asio::ip::tcp::endpoint endpoint(address, uint16_t(_config.port));
+    _acceptor.open(endpoint.protocol(), error);
+    if (!error) _acceptor.set_option(boost::asio::ip::tcp::acceptor::reuse_address(true), error);
+    if (!error) _acceptor.bind(endpoint, error);
+    if (!error) _acceptor.listen(boost::asio::socket_base::max_listen_connections, error);
+    if (error) {
+        RS_THROW(RS_InvalidArgumentException(
+            "Cannot serve on {}:{}: {}", _config.bind_address, RIndex(_config.port), error.message()
+        ));
+    }
+
+    _is_running = true;
+    _accept_thread = std::thread(&RS_WorldRemoteServer::_acceptThreadFunc, this);
+    _status_thread = std::thread(&RS_WorldRemoteServer::_statusThreadFunc, this);
+    _message_thread = std::thread(&RS_WorldRemoteServer::_messageThreadFunc, this);
+    RS_LOG(_logger, info, "Serving on {}:{}.", _config.bind_address, RIndex(_config.port));
+}
+
+void RS_WorldRemoteServer::stop() {
+    _is_running = false;
+
+    // The acceptor waits inside the io context rather than inside a read of its own, so stopping
+    // that context is what ends the wait.
+    _io_context.stop();
+
+    // Both watchers wait on the world, so they are woken through the world they wait on.
+    if (_world) {
+        _world->status_cv.notify_all();
+        _world->message_cv.notify_all();
+    }
+
+    std::lock_guard lock(_session_mutex);
+    for (auto &s : _session) s->stop();
+}
+
+void RS_WorldRemoteServer::free() {
+    if (_accept_thread.joinable()) _accept_thread.join();
+    if (_status_thread.joinable()) _status_thread.join();
+    if (_message_thread.joinable()) _message_thread.join();
+
+    boost::system::error_code error;
+    _acceptor.close(error);
+
+    std::vector<std::unique_ptr<RS_WorldRemoteServerSession>> session;
+    {
+        std::lock_guard lock(_session_mutex);
+        session.swap(_session);
+    }
+    for (auto &s : session) {
+        s->stop();
+        s->free();
+    }
+    session.clear();
+
+    // Whatever the step handed over is finished here, and the lock is not held while it is, since a
+    // client being freed still reaches into the world.
+    _cleanup_queue.reset();
+
+    _tls_context.reset();
+    _handle.reset();
+    _world.reset();
+}
+
+void RS_WorldRemoteServer::exchange(RBigFloat time, std::vector<RS_WorldController> &controllers) {
+    std::vector<RS_WorldRemoteServerSession *> session;
+    {
+        std::lock_guard lock(_session_mutex);
+        for (auto &s : _session) {
+            if (s->isConnected()) session.push_back(s.get());
+        }
+    }
+    if (session.empty()) return;
+
+    // Every client packs its own step at once, and the step waits for all of them after, so it
+    // costs the slowest encode rather than the sum of them.
+    std::vector<std::future<bool>> packed;
+    packed.reserve(session.size());
+    for (RS_WorldRemoteServerSession *s : session)
+        packed.push_back(s->sendControl(time, controllers));
+
+    std::vector<RS_WorldRemoteServerSession *> sent;
+    for (RSize i = 0; i < session.size(); i++) {
+        if (packed[i].get()) sent.push_back(session[i]);
+    }
+
+    if (_config.is_synchronous) {
+        // One deadline for the whole step, so waiting on each client in turn costs no more than
+        // waiting on the slowest.
+        auto deadline = std::chrono::steady_clock::now() +
+                        std::chrono::duration<RFloat>(_config.client_timeout_seconds);
+        for (RS_WorldRemoteServerSession *s : sent) {
+            std::chrono::duration<RFloat> remaining = deadline - std::chrono::steady_clock::now();
+            if (s->waitControl(RS_MAX(remaining.count(), RFloat(0)))) continue;
+
+            // Ending a client only closes its connection, and the freeing is left to the cleanup
+            // queue, so this thread never waits on a thread that is waiting on this thread.
+            RS_LOG(_logger, warn, "Client {} did not answer in time.", s->getId());
+            s->stop();
+        }
+    }
+
+    for (RS_WorldRemoteServerSession *s : sent) {
+        if (s->isConnected()) s->recvControl(controllers);
+    }
+}
+
+RSize RS_WorldRemoteServer::getClientNum() const {
+    std::lock_guard lock(_session_mutex);
+    return RSize(_session.size());
+}
+
+void RS_WorldRemoteServer::_acceptThreadFunc() {
+    _acceptOneClient();
+    _io_context.run();
+}
+
+void RS_WorldRemoteServer::_statusThreadFunc() {
+    // The wait is written here rather than taken from the world, so that the endpoint stopping is
+    // part of what it waits for and the thread leaves on its own.
+    RSE_WorldStatus status = _world->getStatusAndStatusInfo().first;
+    while (_is_running) {
+        {
+            std::unique_lock lock(_world->status_mutex);
+            _world->status_cv.wait(lock, [this, status] {
+                return _world->status != status || !_is_running;
+            });
+            if (!_is_running) break;
+            status = _world->status;
+        }
+
+        RS_LOG(_logger, info, "World reached status {}.", enumToString(status));
+        {
+            std::lock_guard lock(_session_mutex);
+            for (auto &s : _session) {
+                if (s->isConnected()) s->sendStatus(status);
+            }
+        }
+        // An ended world reports nothing further, so waiting again would never return.
+        if (isWorldEnd(status)) break;
+    }
+}
+
+void RS_WorldRemoteServer::_messageThreadFunc() {
+    RBigIndex next_index = 0;
+    while (_is_running) {
+        std::vector<RS_WorldMessage> messages;
+        {
+            std::unique_lock lock(_world->message_mutex);
+            _world->message_cv.wait(lock, [this, next_index] {
+                return !_is_running || _world->is_message_log_closed ||
+                       (!_world->messages.empty() && _world->messages.back().index >= next_index);
+            });
+            if (!_is_running || _world->is_message_log_closed) break;
+            for (const RS_WorldMessage &message : _world->messages) {
+                if (message.index >= next_index) messages.push_back(message);
+            }
+        }
+        if (messages.empty()) continue;
+
+        next_index = messages.back().index + 1;
+        {
+            std::lock_guard lock(_session_mutex);
+            for (auto &s : _session) {
+                if (s->isConnected()) s->sendMessages(messages);
+            }
+        }
+    }
+}
+
+void RS_WorldRemoteServer::_acceptOneClient() {
+    auto socket = std::make_shared<boost::asio::ip::tcp::socket>(_io_context);
+    _acceptor.async_accept(*socket, [this, socket](const boost::system::error_code &error) {
+        if (!_is_running) return;
+        if (!error) _admitClient(std::move(*socket));
+        _acceptOneClient();
+    });
+}
+
+void RS_WorldRemoteServer::_admitClient(boost::asio::ip::tcp::socket socket) {
+    RBigIndex id = _next_session_id++;
+    RS_WorldUserDatabase &database = *_world->user_database;
+    auto session = std::make_unique<RS_WorldRemoteServerSession>(
+        id, std::move(socket), _tls_context.get(), _config, _host_provider, &database
+    );
+    // A client whose connection, version or account does not check out is simply not admitted.
+    try {
+        session->init();
+        RS_WorldRemoteClientHello hello = session->readHello();
+        RSE_WorldSessionScope scope = database.authenticate(hello.username, hello.password) ==
+                                              rsc::RSE_SIMULATION_USER_TYPE_ADMINISTRATOR
+                                          ? RSE_WORLD_SESSION_SCOPE_FULL
+                                          : RSE_WORLD_SESSION_SCOPE_OWNED;
+        _waitForAccount(hello.username);
+        session->start(_handle, hello.username, scope, [this, id] { _stopAndFreeSession(id); });
+
+        bool is_gone = false;
+        {
+            std::lock_guard lock(_session_mutex);
+            _session.push_back(std::move(session));
+            is_gone = !_session.back()->isConnected();
+        }
+        RS_LOG(_logger, info, "Client {} was admitted as '{}'.", id, hello.username);
+
+        // The reader may have found the client gone before the session was listed, so it is
+        // stopped here instead.
+        if (is_gone) _stopAndFreeSession(id);
+    } catch (const std::exception &error) {
+        RS_LOG(_logger, warn, "Client {} was refused: {}.", id, error.what());
+        session->stop();
+        session->free();
+    }
+}
+
+void RS_WorldRemoteServer::_waitForAccount(const std::string &user_name) {
+    std::unique_lock lock(_session_mutex);
+    while (true) {
+        // A client that has gone but is not reaped yet is waited for rather than refused, since the
+        // step drops it and its cleanup then says the account is free.
+        bool is_leaving = false;
+        for (auto &s : _session) {
+            if (s->getUserName() != user_name) continue;
+            if (s->isConnected()) {
+                RS_THROW(
+                    RS_CommunicationException("Account '{}' already has a session", user_name)
+                );
+            }
+            is_leaving = true;
+        }
+        if (!is_leaving && _closing_user.count(user_name) == 0) return;
+        _closing_ready.wait(lock);
+    }
+}
+
+void RS_WorldRemoteServer::_stopAndFreeSession(RBigIndex session_id) {
+    std::shared_ptr<RS_WorldRemoteServerSession> dropped;
+    std::string user_name;
+    {
+        std::lock_guard lock(_session_mutex);
+        for (auto it = _session.begin(); it != _session.end(); ++it) {
+            if ((*it)->getId() != session_id) continue;
+            dropped = std::move(*it);
+            _session.erase(it);
+            break;
+        }
+        if (!dropped) return;
+
+        // The account stays taken until its client is freed, so a client connecting under it waits
+        // rather than racing the freeze the free runs.
+        user_name = dropped->getUserName();
+        _closing_user.insert(user_name);
+    }
+
+    dropped->stop();
+    _cleanup_queue->detachTask([this, user_name, dropped] {
+        dropped->free();
+        {
+            std::lock_guard lock(_session_mutex);
+            _closing_user.erase(user_name);
+        }
+        _closing_ready.notify_all();
+    });
+}
+
+}  // namespace rise

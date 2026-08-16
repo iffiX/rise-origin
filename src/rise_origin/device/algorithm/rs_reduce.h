@@ -409,7 +409,7 @@ class RS_Reduce {
             block_size /= 2;
             if (block_size < 1) {
                 // Unlikely to happen
-                RS_THROW(RS_HostExecutionException("Shared memory limit exceeded"));
+                RS_THROW(RS_ExecutionException("Shared memory limit exceeded"));
             }
         }
 
@@ -735,7 +735,7 @@ class RS_ReduceByGroup {
                 block_size /= 2;
                 if (block_size < 1) {
                     // Unlikely to happen
-                    RS_THROW(RS_HostExecutionException("Shared memory limit exceeded"));
+                    RS_THROW(RS_ExecutionException("Shared memory limit exceeded"));
                 }
             }
         }
@@ -816,7 +816,7 @@ class RS_ReduceByGroup {
                 block_size /= 2;
                 if (block_size < 1) {
                     // Unlikely to happen
-                    RS_THROW(RS_HostExecutionException("Shared memory limit exceeded"));
+                    RS_THROW(RS_ExecutionException("Shared memory limit exceeded"));
                 }
             }
         }
@@ -932,7 +932,7 @@ class RS_ReduceByGroup {
             level_num = 0;
             group_num = 0;
             group_block_size = 0;
-            RS_THROW(RS_HostExecutionException("Not all elements are reduced"));
+            RS_THROW(RS_ExecutionException("Not all elements are reduced"));
         } else
             sizes_buffer.copyFrom(host_sizes_buffer, host_sizes_buffer.size(), true);
     }

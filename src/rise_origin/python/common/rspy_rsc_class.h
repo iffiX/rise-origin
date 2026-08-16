@@ -7,55 +7,38 @@
 #include <memory>
 #include <string>
 
-#include "common/rspy_pybind.h"
+#include "common/rspy_nanobind.h"
 #include "common/rspy_rsc_serialize.h"
 
 /**
- * @brief Create a py::class_ for an RSC type with a shared holder, attaching pickle, copy, and file
+ * @brief Create a nb::class_ for an RSC type with a shared holder, attaching pickle, copy, and file
  * methods. Abstract bases and non RSC types skip the extra methods, so it is safe for every
  * binding.
  * @param m The module to register into.
  * @param name The Python type name.
  */
 template <typename T, typename... Options>
-py::class_<T, std::shared_ptr<T>, Options...> rspyRSC(py::module &m, const char *name) {
-    py::class_<T, std::shared_ptr<T>, Options...> cls(m, name);
+nb::class_<T, Options...> rspyRSC(nb::module_ &m, const char *name) {
+    nb::class_<T, Options...> cls(m, name);
     if constexpr (!std::is_abstract_v<T>) {
+        cls.def("__getstate__", [](const T &self) { return rspySerializeRSC(self); });
         cls.def(
-            py::pickle(
-                [](const T &self) { return rspySerializeRSC(self); },
-                [](const py::object &buffer) { return rspyDeserializeRSC<T>(buffer); }
-            )
-        );
-        // Protocol 5 carries the archive bytes as a zero-copy PickleBuffer, so pickling a large
-        // scene skips the extra bytes copy and can go out of band; older protocols keep the plain
-        // bytes state. Both reconstruct through the __setstate__ defined above.
-        cls.def(
-            "__reduce_ex__",
-            [](py::object self, int protocol) {
-                py::object state = protocol >= 5 ? rspySerializeRSCZeroCopy(self.cast<const T &>())
-                                                 : self.attr("__getstate__")();
-                return py::make_tuple(
-                    py::module_::import("copyreg").attr("__newobj__"),
-                    py::make_tuple(self.attr("__class__")),
-                    state
-                );
-            },
-            py::arg("protocol")
+            "__setstate__",
+            [](T &self, nb::ndarray<const uint8_t, nb::ndim<1>, nb::c_contig> state) {
+                new (&self) T(rspyDeserializeRSC<T>(state));
+            }
         );
         if constexpr (std::is_base_of_v<RSC_Base, T>) {
             cls.def(
                 "shallow_copy",
-                [](py::object self, const py::kwargs &overrides) {
-                    py::object copy = py::cast(T(self.cast<T &>()));
+                [](nb::object self, const nb::kwargs &overrides) {
+                    nb::object copy = nb::cast(T(nb::cast<T &>(self)));
                     for (auto item : overrides) {
-                        std::string key = item.first.cast<std::string>();
-                        if (!py::hasattr(copy, key.c_str())) {
-                            throw py::type_error("unknown field '" + key + "'");
+                        std::string key = nb::cast<std::string>(item.first);
+                        if (!nb::hasattr(copy, key.c_str())) {
+                            throw nb::type_error(("unknown field '" + key + "'").c_str());
                         }
-                        py::setattr(
-                            copy, key.c_str(), py::reinterpret_borrow<py::object>(item.second)
-                        );
+                        nb::setattr(copy, key.c_str(), nb::borrow<nb::object>(item.second));
                     }
                     return copy;
                 },
@@ -68,17 +51,15 @@ py::class_<T, std::shared_ptr<T>, Options...> rspyRSC(py::module &m, const char 
             );
             cls.def(
                 "deep_copy",
-                [](py::object self, const py::kwargs &overrides) {
-                    auto deep = self.cast<T &>().deepCopy();
-                    py::object copy = py::cast(T(*std::static_pointer_cast<T>(deep.shared())));
+                [](nb::object self, const nb::kwargs &overrides) {
+                    auto deep = nb::cast<T &>(self).deepCopy();
+                    nb::object copy = nb::cast(T(*std::static_pointer_cast<T>(deep.shared())));
                     for (auto item : overrides) {
-                        std::string key = item.first.cast<std::string>();
-                        if (!py::hasattr(copy, key.c_str())) {
-                            throw py::type_error("unknown field '" + key + "'");
+                        std::string key = nb::cast<std::string>(item.first);
+                        if (!nb::hasattr(copy, key.c_str())) {
+                            throw nb::type_error(("unknown field '" + key + "'").c_str());
                         }
-                        py::setattr(
-                            copy, key.c_str(), py::reinterpret_borrow<py::object>(item.second)
-                        );
+                        nb::setattr(copy, key.c_str(), nb::borrow<nb::object>(item.second));
                     }
                     return copy;
                 },
@@ -94,8 +75,8 @@ py::class_<T, std::shared_ptr<T>, Options...> rspyRSC(py::module &m, const char 
                 [](const T &self, const std::string &path, bool is_compressing) {
                     RS_RSCFile::save(self, path, is_compressing);
                 },
-                py::arg("path"),
-                py::arg("is_compressing") = true,
+                nb::arg("path"),
+                nb::arg("is_compressing") = true,
                 R"doc(
             Save to a durable file, the format chosen by the path extension.
 
@@ -110,7 +91,7 @@ py::class_<T, std::shared_ptr<T>, Options...> rspyRSC(py::module &m, const char 
             cls.def_static(
                 "load",
                 [](const std::string &path) { return RS_RSCFile::load<T>(path); },
-                py::arg("path"),
+                nb::arg("path"),
                 R"doc(
             Load from a durable file, the format chosen by the path extension.
 
@@ -122,7 +103,7 @@ py::class_<T, std::shared_ptr<T>, Options...> rspyRSC(py::module &m, const char 
     return cls;
 }
 
-namespace pybind11 {
+namespace nanobind {
 
 namespace detail {
 
@@ -133,31 +114,33 @@ namespace detail {
 template <typename T>
 struct type_caster<rise::rsc::RSC_Base::RSCRef<T>> {
     using RefType = rise::rsc::RSC_Base::RSCRef<T>;
-    PYBIND11_TYPE_CASTER(RefType, const_name("Optional[") + make_caster<T>::name + const_name("]"));
+    using Caster = make_caster<std::shared_ptr<T>>;
+    NB_TYPE_CASTER(RefType, const_name("Optional[") + make_caster<T>::Name + const_name("]"))
 
-    bool load(handle src, bool convert) {
+    bool from_python(handle src, uint8_t flags, cleanup_list *cleanup) noexcept {
         if (src.is_none()) {
             value = RefType();
             return true;
         }
-        make_caster<std::shared_ptr<T>> caster;
-        if (!caster.load(src, convert)) {
+        Caster caster;
+        if (!caster.from_python(src, flags_for_local_caster<std::shared_ptr<T>>(flags), cleanup) ||
+            !caster.template can_cast<std::shared_ptr<T>>()) {
             return false;
         }
-        value = RefType(cast_op<std::shared_ptr<T>>(caster));
+        value = RefType(caster.operator cast_t<std::shared_ptr<T>>());
         return true;
     }
 
-    static handle cast(const RefType &src, return_value_policy, handle) {
+    static handle from_cpp(const RefType &src, rv_policy policy, cleanup_list *cleanup) noexcept {
         if (src.isNull()) {
             return none().release();
         }
-        return pybind11::cast(src.shared()).release();
+        return Caster::from_cpp(src.shared(), policy, cleanup);
     }
 };
 
 }  // namespace detail
 
-}  // namespace pybind11
+}  // namespace nanobind
 
 #endif  // RSPY_RSC_CLASS_H

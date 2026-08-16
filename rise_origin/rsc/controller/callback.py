@@ -18,8 +18,11 @@ class ControllerCallback(RSC_ControllerCallback):
 
     Args:
         name: Unique controller name referenced by records and signals.
+        is_host: Whether records and signals are read on the host (True) or kept
+            on the device (False).
     """
 
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, *, is_host: bool = True) -> None:
         super().__init__()
         self.name = name
+        self.is_host = is_host

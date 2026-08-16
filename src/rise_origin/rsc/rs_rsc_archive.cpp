@@ -122,7 +122,7 @@ void RS_RSCArchive::_serializeIndex(std::string_view key, RIndex index) {
 std::shared_ptr<RSC_Base> RS_RSCArchive::getSharedAt(RIndex index) const {
     auto found = _index_to_shared_map.find(index);
     if (found == _index_to_shared_map.end()) {
-        RS_THROW(RS_RSCArchiveException("RSC archive references unknown shared index {}", index));
+        RS_THROW(RS_NotFoundException("RSC archive references unknown shared index {}", index));
     }
     return found->second;
 }
@@ -130,7 +130,7 @@ std::shared_ptr<RSC_Base> RS_RSCArchive::getSharedAt(RIndex index) const {
 RS_JSON &RS_RSCArchive::_getChild(RS_JSON &node, std::string_view key) {
     auto found = node.find(std::string(key));
     if (found == node.end()) {
-        RS_THROW(RS_RSCArchiveException("RSC archive is missing key {}", std::string(key)));
+        RS_THROW(RS_NotFoundException("RSC archive is missing key {}", std::string(key)));
     }
     return *found;
 }

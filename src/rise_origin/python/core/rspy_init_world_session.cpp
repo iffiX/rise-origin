@@ -3,26 +3,26 @@
 
 #include "core/rspy_init_world_session.h"
 
-void initRSPYWorldSession(py::module &m) {
-    /*****************************************************************
-     * World session
-     *****************************************************************/
-    py::enum_<RSE_WorldSessionScope>(
-        m, "RSE_WorldSessionScope", "Access scope a session grants to a component."
+void initRSPYWorldSession(nb::module_ &m) {
+    nb::enum_<RSE_WorldSessionScope>(
+        m,
+        "RSE_WorldSessionScope",
+        nb::is_arithmetic(),
+        "Access scope a session grants to a component."
     )
         .value("RSE_WORLD_SESSION_SCOPE_OWNED", RSE_WORLD_SESSION_SCOPE_OWNED)
         .value("RSE_WORLD_SESSION_SCOPE_FULL", RSE_WORLD_SESSION_SCOPE_FULL)
         .export_values();
 
-    py::class_<RS_WorldSession>(
+    nb::class_<RS_WorldSession>(
         m, "RS_WorldSession", "A session over a running world's handle and callback."
     )
         .def(
-            py::init([](RSPY_WorldHandle &handle, RSPY_WorldCallback &callback) {
+            nb::new_([](RSPY_WorldHandle &handle, RSPY_WorldCallback &callback) {
                 return std::make_unique<RS_WorldSession>(handle.handle, callback.callback);
             }),
-            py::arg("handle"),
-            py::arg("callback"),
+            nb::arg("handle"),
+            nb::arg("callback"),
             R"doc(
             Build a session over a running world's handle and callback.
         )doc"
@@ -30,7 +30,7 @@ void initRSPYWorldSession(py::module &m) {
         .def(
             "has_component",
             &RS_WorldSession::hasComponent,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
             Whether a component is registered under the given name.
         )doc"
@@ -38,21 +38,35 @@ void initRSPYWorldSession(py::module &m) {
         .def(
             "add_component",
             &RS_WorldSession::addComponent,
-            py::arg("name"),
-            py::arg("component"),
-            py::arg("scope") = RSE_WORLD_SESSION_SCOPE_OWNED,
+            nb::arg("component"),
+            nb::arg("scope") = RSE_WORLD_SESSION_SCOPE_OWNED,
             R"doc(
-            Attach a component under a name, giving it its own scoped access. The scope decides the
-            component's power over the world: OWNED is the default sandbox, FULL grants read and
-            write over the whole world.
+            Attach a component under its own name, giving it its own scoped access. The scope
+            decides the component's power over the world: OWNED is the default sandbox, FULL grants
+            read and write over the whole world.
+
+            Args:
+                component: The component to attach.
+                scope: The component's power over the world.
+
+            Raises:
+                RS_InvalidArgumentException: When the name is empty or carries anything outside
+                    a-z, A-Z and _.
+                RS_DuplicateException: When the name is the session's own or is already attached.
         )doc"
         )
         .def(
             "remove_component",
             &RS_WorldSession::removeComponent,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
             Detach and remove the named component.
+
+            Args:
+                name: The name the component was attached under.
+
+            Raises:
+                RS_NotFoundException: When no component is attached under the name.
         )doc"
         )
         .def(
@@ -72,8 +86,8 @@ void initRSPYWorldSession(py::module &m) {
         .def(
             "run",
             &RS_WorldSession::run,
-            py::arg("is_blocking") = true,
-            py::call_guard<py::gil_scoped_release>(),
+            nb::arg("is_blocking") = true,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             When blocking, wait until the world ends and then detach all components; otherwise
             return at once and leave teardown to the destructor.

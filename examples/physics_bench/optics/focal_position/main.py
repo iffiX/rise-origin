@@ -336,7 +336,7 @@ def main():
             return
         for record in controller.records():
             if record.is_valid() and record.width() > 1:
-                frames.append(np.array(record.rgb.pixel(), copy=True))
+                frames.append(np.array(record.rgb.pixel().numpy(), copy=True))
 
     _common.launch(build(), control)
 

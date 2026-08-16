@@ -9,6 +9,6 @@
 #include "core/rspy_init_world_handle.h"
 
 /// Bind the session component base and its Generic/Camera/VR/MCP variants.
-void initRSPYWorldSessionComponent(py::module &m);
+void initRSPYWorldSessionComponent(nb::module_ &m);
 
 #endif  // RSPY_INIT_WORLD_SESSION_COMPONENT_H

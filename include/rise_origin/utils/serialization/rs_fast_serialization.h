@@ -24,11 +24,6 @@
 namespace rise {
 
 /*****************************************************************
- * Exceptions
- *****************************************************************/
-RS_MAKE_EXCEPTION(RS_FastSerializationException, RS_DataException)
-
-/*****************************************************************
  * Class Definitions
  *****************************************************************/
 /**
@@ -114,7 +109,7 @@ class RS_FastSerializationContainer {
             nd->resize(offset + size);
             nd->writeSlice(reinterpret_cast<const char*>(ptr), size, offset);
         } else {
-            RS_THROW(RS_FastSerializationException(
+            RS_THROW(RS_SerializationException(
                 "RS_FastSerializationContainer: backing storage not initialised"
             ));
         }
@@ -225,7 +220,7 @@ class RS_FastSerializerBase {
         : _container(std::move(container)), _is_big_endian_compatible(is_big_endian_compatible) {
         if (RS_System::getSystemEndianness() == RSE_SYSTEM_ENDIANNESS_BIG &&
             !is_big_endian_compatible) {
-            RS_THROW(RS_FastSerializationException(
+            RS_THROW(RS_SerializationException(
                 "RS_FastSerializer: big-endian system requires big-endian compatible mode"
             ));
         }
@@ -379,7 +374,7 @@ class RS_FastSerializerBase {
             RS_Serialize<T>{}(value, _self());
 
         } else {
-            RS_THROW(RS_FastSerializationException(
+            RS_THROW(RS_SerializationException(
                 "RS_FastSerializer: value type {} is not serializable", typeid(T).name()
             ));
         }
@@ -395,10 +390,10 @@ class RS_FastSerializerBase {
     template <typename T>
     void _packBinaryLike(const T& bin) {
         _write(static_cast<uint64_t>(bin.size()));
-        if constexpr (RS_IsVectorView<T>::value) {
-            _writeRaw(reinterpret_cast<const RByte*>(bin.ptr()), bin.size());
-        } else {
+        if constexpr (RS_IsStdVector<T>::value) {
             _writeRaw(reinterpret_cast<const RByte*>(bin.data()), bin.size());
+        } else {
+            _writeRaw(reinterpret_cast<const RByte*>(bin.ptr()), bin.size());
         }
     }
 
@@ -491,7 +486,7 @@ class RS_FastDeserializerBase {
         : _is_big_endian_compatible(is_big_endian_compatible) {
         if (RS_System::getSystemEndianness() == RSE_SYSTEM_ENDIANNESS_BIG &&
             !is_big_endian_compatible) {
-            RS_THROW(RS_FastSerializationException(
+            RS_THROW(RS_SerializationException(
                 "RS_FastDeserializer: big-endian system requires big-endian compatible mode"
             ));
         }
@@ -540,7 +535,7 @@ class RS_FastDeserializerBase {
 
     void _checkAvailable(RBigSize needed) const {
         if (remaining() < needed) {
-            RS_THROW(RS_FastSerializationException(
+            RS_THROW(RS_SerializationException(
                 "RS_FastDeserializer: unexpected end of data — need {} bytes, {} available",
                 needed,
                 remaining()
@@ -674,7 +669,7 @@ class RS_FastDeserializerBase {
             RS_Serialize<T>{}(value, _self());
 
         } else {
-            RS_THROW(RS_FastSerializationException(
+            RS_THROW(RS_SerializationException(
                 "RS_FastDeserializer: value type {} is not deserializable", typeid(T).name()
             ));
         }
@@ -692,10 +687,15 @@ class RS_FastDeserializerBase {
     void _unpackBinaryLike(T& bin) {
         uint64_t sz = _read<uint64_t>();
         _checkAvailable(static_cast<RBigSize>(sz));
-        // RS_VectorView specialisations are never deserialised (non-owning), so
-        // only owning types (std::vector<uint8_t/char>) reach here.
-        bin.resize(static_cast<std::size_t>(sz));
-        std::memcpy(bin.data(), _ptr, static_cast<std::size_t>(sz));
+        // View specialisations are never deserialised (non-owning), so only owning types
+        // (RS_Bytes, std::vector<uint8_t/char>) reach here.
+        if constexpr (RS_IsStdVector<T>::value) {
+            bin.resize(static_cast<std::size_t>(sz));
+            std::memcpy(bin.data(), _ptr, static_cast<std::size_t>(sz));
+        } else {
+            bin.resize(sz);
+            std::memcpy(bin.ptr(), _ptr, sz);
+        }
         _ptr += sz;
     }
 

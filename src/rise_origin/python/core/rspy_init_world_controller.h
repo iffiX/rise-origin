@@ -7,6 +7,7 @@
 #include "common/rspy_common.h"
 #include "core/rspy_init_world_record.h"
 #include "core/rspy_init_world_signal.h"
+#include "core/rspy_world_view_base.h"
 
 /*****************************************************************
  * Controller wrapper.
@@ -15,50 +16,77 @@
 class RSPY_WorldController {
    public:
     RS_WorldController controller;
-    explicit RSPY_WorldController(const RS_WorldController &ctrl) : controller(ctrl) {}
+    std::shared_ptr<RSPY_WorldCallbackScope> scope;
+    RSPY_WorldController(
+        const RS_WorldController &ctrl,
+        std::shared_ptr<RSPY_WorldCallbackScope> scope
+    )
+        : controller(ctrl), scope(std::move(scope)) {}
 
     [[nodiscard]] std::string name() const { return controller.name; }
 
-    [[nodiscard]] py::list records() const {
-        py::list result;
+    [[nodiscard]] nb::list records() const {
+        nb::list result;
         for (const auto &record : controller.records) {
             record.visit([&](const auto &held) {
                 using T = std::decay_t<decltype(held)>;
                 if constexpr (std::is_same_v<T, RS_WorldStructureVoxelRecord>) {
-                    result.append(py::cast(RSPY_WorldStructureVoxelRecord(held)));
+                    result.append(
+                        nb::cast(RSPY_WorldStructureVoxelRecord(held, held.root.device(), scope))
+                    );
                 } else if constexpr (std::is_same_v<T, RS_WorldCameraPerspectiveRecord>) {
-                    result.append(py::cast(RSPY_WorldCameraPerspectiveRecord(held)));
+                    result.append(
+                        nb::cast(RSPY_WorldCameraPerspectiveRecord(held, held.root.device(), scope))
+                    );
                 } else if constexpr (std::is_same_v<T, RS_WorldCameraStereoRecord>) {
-                    result.append(py::cast(RSPY_WorldCameraStereoRecord(held)));
+                    result.append(
+                        nb::cast(RSPY_WorldCameraStereoRecord(held, held.root.device(), scope))
+                    );
                 } else if constexpr (std::is_same_v<T, RS_WorldRaySensorRecord>) {
-                    result.append(py::cast(RSPY_WorldRaySensorRecord(held)));
+                    result.append(
+                        nb::cast(RSPY_WorldRaySensorRecord(held, held.root.device(), scope))
+                    );
                 } else if constexpr (std::is_same_v<T, RS_WorldIntersectRegionRecord>) {
-                    result.append(py::cast(RSPY_WorldIntersectRegionRecord(held)));
+                    result.append(
+                        nb::cast(RSPY_WorldIntersectRegionRecord(held, held.root.device(), scope))
+                    );
                 }
             });
         }
         return result;
     }
 
-    [[nodiscard]] py::list signals() const {
-        py::list result;
+    [[nodiscard]] nb::list signals() const {
+        nb::list result;
         for (const auto &signal : controller.signals) {
             signal.visit([&](const auto &held) {
                 using T = std::decay_t<decltype(held)>;
                 if constexpr (std::is_same_v<T, RS_WorldStructureVoxelSignal>) {
-                    result.append(py::cast(RSPY_WorldStructureVoxelSignal(held)));
+                    result.append(
+                        nb::cast(RSPY_WorldStructureVoxelSignal(held, held.root.device(), scope))
+                    );
                 } else if constexpr (std::is_same_v<T, RS_WorldCameraPerspectiveSignal>) {
-                    result.append(py::cast(RSPY_WorldCameraPerspectiveSignal(held)));
+                    result.append(
+                        nb::cast(RSPY_WorldCameraPerspectiveSignal(held, held.root.device(), scope))
+                    );
                 } else if constexpr (std::is_same_v<T, RS_WorldCameraStereoSignal>) {
-                    result.append(py::cast(RSPY_WorldCameraStereoSignal(held)));
+                    result.append(
+                        nb::cast(RSPY_WorldCameraStereoSignal(held, held.root.device(), scope))
+                    );
                 } else if constexpr (std::is_same_v<T, RS_WorldRaySensorSignal>) {
-                    result.append(py::cast(RSPY_WorldRaySensorSignal(held)));
+                    result.append(
+                        nb::cast(RSPY_WorldRaySensorSignal(held, held.root.device(), scope))
+                    );
                 } else if constexpr (std::is_same_v<T, RS_WorldForceSignal>) {
-                    result.append(py::cast(RSPY_WorldForceSignal(held)));
+                    result.append(nb::cast(RSPY_WorldForceSignal(held, held.root.device(), scope)));
                 } else if constexpr (std::is_same_v<T, RS_WorldTorqueSignal>) {
-                    result.append(py::cast(RSPY_WorldTorqueSignal(held)));
+                    result.append(
+                        nb::cast(RSPY_WorldTorqueSignal(held, held.root.device(), scope))
+                    );
                 } else if constexpr (std::is_same_v<T, RS_WorldTransformSignal>) {
-                    result.append(py::cast(RSPY_WorldTransformSignal(held)));
+                    result.append(
+                        nb::cast(RSPY_WorldTransformSignal(held, held.root.device(), scope))
+                    );
                 }
             });
         }
@@ -67,6 +95,6 @@ class RSPY_WorldController {
 };
 
 /// Bind the runtime world controller view.
-void initRSPYWorldController(py::module &m);
+void initRSPYWorldController(nb::module_ &m);
 
 #endif  // RSPY_INIT_WORLD_CONTROLLER_H

@@ -3,6 +3,8 @@
 
 #include "rise_origin/rsc/rsc_simulation.h"
 
+#include <unordered_set>
+
 #include "rise_origin/rsc/rs_rsc_archive.h"
 #include "rise_origin/rsc/rs_rsc_validator.h"
 #include "rs_rsc_util.h"
@@ -158,7 +160,8 @@ void RSC_SimulationSoftBody::_read(const RS_RSCFileTreeReader &tree) {
     integration_frequency_multiplier =
         tree.get("integration_frequency_multiplier", integration_frequency_multiplier);
     link_max_compression = tree.get("link_max_compression", link_max_compression);
-    friction_max_penetration_ratio = tree.get("friction_max_penetration_ratio", friction_max_penetration_ratio);
+    friction_max_penetration_ratio =
+        tree.get("friction_max_penetration_ratio", friction_max_penetration_ratio);
 }
 
 void RSC_SimulationSoftBody::_write(RS_RSCFileTreeWriter &tree) const {
@@ -761,6 +764,33 @@ void RSC_SimulationVision::_serialize(RS_RSCArchive &archive) const {
     archive.serializeVariant("denoise", denoise);
 }
 
+bool RSC_SimulationSentinel::operator==(const RSC_SimulationSentinel &other) const {
+    return RSC_Base::operator==(other) && is_enabled == other.is_enabled &&
+           degenerate_min_dt == other.degenerate_min_dt;
+}
+
+void RSC_SimulationSentinel::_validate(RS_RSCValidator &) const {}
+
+void RSC_SimulationSentinel::_read(const RS_RSCFileTreeReader &tree) {
+    is_enabled = tree.get("is_enabled", is_enabled);
+    degenerate_min_dt = tree.get<RFloat>("degenerate_min_dt", degenerate_min_dt);
+}
+
+void RSC_SimulationSentinel::_write(RS_RSCFileTreeWriter &tree) const {
+    tree.add("is_enabled", is_enabled);
+    tree.add("degenerate_min_dt", degenerate_min_dt);
+}
+
+void RSC_SimulationSentinel::_deserialize(RS_RSCArchive &archive) {
+    archive.deserialize("is_enabled", is_enabled);
+    archive.deserialize("degenerate_min_dt", degenerate_min_dt);
+}
+
+void RSC_SimulationSentinel::_serialize(RS_RSCArchive &archive) const {
+    archive.serialize("is_enabled", is_enabled);
+    archive.serialize("degenerate_min_dt", degenerate_min_dt);
+}
+
 bool RSC_SimulationControl::operator==(const RSC_SimulationControl &other) const {
     return RSC_Base::operator==(other) && frequency == other.frequency;
 }
@@ -813,31 +843,389 @@ void RSC_SimulationRecord::_serialize(RS_RSCArchive &archive) const {
     archive.serialize("frequency", frequency);
 }
 
-bool RSC_SimulationSentinel::operator==(const RSC_SimulationSentinel &other) const {
+bool RSC_SimulationUserAuthenticationConstant::operator==(
+    const RSC_SimulationUserAuthenticationConstant &other
+) const {
+    return RSC_Base::operator==(other) && accounts == other.accounts;
+}
+
+void RSC_SimulationUserAuthenticationConstant::_validate(RS_RSCValidator &validator) const {
+    validator.submitValidatorIfNotExists(
+        "RSC_SimulationUserAuthenticationConstant::_validate", this, [this] {
+            std::unordered_set<std::string> seen;
+            for (const Account &one : accounts) {
+                if (one.name.empty()) {
+                    RS_THROW(RS_InvalidCharacterizationException(
+                        "RSC_SimulationUserAuthenticationConstant: an account carries no name"
+                    ));
+                }
+                if (one.name == RS_WORLD_LOCAL_ACCOUNT) {
+                    RS_THROW(RS_InvalidCharacterizationException(
+                        "RSC_SimulationUserAuthenticationConstant: account name '{}' is the host's "
+                        "own and cannot be written",
+                        one.name
+                    ));
+                }
+                if (!seen.insert(one.name).second) {
+                    RS_THROW(RS_InvalidCharacterizationException(
+                        "RSC_SimulationUserAuthenticationConstant: account name '{}' appears twice",
+                        one.name
+                    ));
+                }
+            }
+        }
+    );
+}
+
+void RSC_SimulationUserAuthenticationConstant::_read(const RS_RSCFileTreeReader &tree) {
+    accounts.clear();
+    for (const auto &element : tree.getArray("accounts")) {
+        Account one;
+        one.name = element.get<std::string>("name", one.name);
+        one.password = element.get<std::string>("password", one.password);
+        one.type = readEnum<RSE_SimulationUserType>(element, "type", one.type);
+        accounts.push_back(one);
+    }
+}
+
+void RSC_SimulationUserAuthenticationConstant::_write(RS_RSCFileTreeWriter &tree) const {
+    auto array = tree.addArray("accounts");
+    for (const Account &one : accounts) {
+        auto element = array.add();
+        element.add("name", one.name);
+        element.add("password", one.password);
+        writeEnum(element, "type", one.type);
+    }
+}
+
+void RSC_SimulationUserAuthenticationConstant::_deserialize(RS_RSCArchive &archive) {
+    archive.deserialize("accounts", accounts);
+}
+
+void RSC_SimulationUserAuthenticationConstant::_serialize(RS_RSCArchive &archive) const {
+    archive.serialize("accounts", accounts);
+}
+
+bool RSC_SimulationUser::operator==(const RSC_SimulationUser &other) const {
+    return RSC_Base::operator==(other) && authentication == other.authentication;
+}
+
+void RSC_SimulationUser::_validate(RS_RSCValidator &validator) const {
+    authentication.visit([&validator](const auto &a) { a.validate(validator); });
+}
+
+void RSC_SimulationUser::_read(const RS_RSCFileTreeReader &tree) {
+    if (tree.hasChild("authentication")) {
+        auto authentication_tree = tree.getChild("authentication");
+        auto children = authentication_tree.getChildren();
+        if (children.empty()) {
+            authentication = RSC_SimulationUserAuthenticationConstant{};
+        } else if (children.size() != 1) {
+            RS_THROW(RS_InvalidCharacterizationException(
+                "authentication must have exactly one alternative child"
+            ));
+        } else {
+            auto &[tag, body] = children.front();
+            if (tag == "constant") {
+                RSC_SimulationUserAuthenticationConstant a;
+                a.read(body);
+                authentication = a;
+            } else {
+                RS_THROW(
+                    RS_InvalidCharacterizationException("Unknown authentication tag: {}", tag)
+                );
+            }
+        }
+    }
+}
+
+void RSC_SimulationUser::_write(RS_RSCFileTreeWriter &tree) const {
+    auto authentication_tree = tree.addChild("authentication");
+    authentication.visit([&authentication_tree](const auto &a) {
+        using T = std::decay_t<decltype(a)>;
+        if constexpr (std::is_same_v<T, RSC_SimulationUserAuthenticationConstant>) {
+            a.write(authentication_tree.addChild("constant"));
+        }
+    });
+}
+
+void RSC_SimulationUser::_deserialize(RS_RSCArchive &archive) {
+    archive.deserializeVariant("authentication", authentication);
+}
+
+void RSC_SimulationUser::_serialize(RS_RSCArchive &archive) const {
+    archive.serializeVariant("authentication", authentication);
+}
+
+bool RSC_SimulationRemoteSecurity::operator==(const RSC_SimulationRemoteSecurity &other) const {
+    return RSC_Base::operator==(other) && is_tls_enabled == other.is_tls_enabled &&
+           is_self_signed == other.is_self_signed && cert_path == other.cert_path &&
+           key_path == other.key_path;
+}
+
+void RSC_SimulationRemoteSecurity::_validate(RS_RSCValidator &validator) const {
+    validator.submitValidatorIfNotExists("RSC_SimulationRemoteSecurity::_validate", this, [this] {
+        if (is_tls_enabled && !is_self_signed) {
+            RSC_EXPECT_NOT_EMPTY(RSC_SimulationRemoteSecurity, cert_path);
+            RSC_EXPECT_NOT_EMPTY(RSC_SimulationRemoteSecurity, key_path);
+        }
+    });
+}
+
+void RSC_SimulationRemoteSecurity::_read(const RS_RSCFileTreeReader &tree) {
+    is_tls_enabled = tree.get("is_tls_enabled", is_tls_enabled);
+    is_self_signed = tree.get("is_self_signed", is_self_signed);
+    cert_path = tree.get("cert_path", cert_path);
+    key_path = tree.get("key_path", key_path);
+}
+
+void RSC_SimulationRemoteSecurity::_write(RS_RSCFileTreeWriter &tree) const {
+    tree.add("is_tls_enabled", is_tls_enabled);
+    tree.add("is_self_signed", is_self_signed);
+    tree.add("cert_path", cert_path);
+    tree.add("key_path", key_path);
+}
+
+void RSC_SimulationRemoteSecurity::_deserialize(RS_RSCArchive &archive) {
+    archive.deserialize("is_tls_enabled", is_tls_enabled);
+    archive.deserialize("is_self_signed", is_self_signed);
+    archive.deserialize("cert_path", cert_path);
+    archive.deserialize("key_path", key_path);
+}
+
+void RSC_SimulationRemoteSecurity::_serialize(RS_RSCArchive &archive) const {
+    archive.serialize("is_tls_enabled", is_tls_enabled);
+    archive.serialize("is_self_signed", is_self_signed);
+    archive.serialize("cert_path", cert_path);
+    archive.serialize("key_path", key_path);
+}
+
+bool RSC_SimulationRemoteBasicEncoderZstd::operator==(
+    const RSC_SimulationRemoteBasicEncoderZstd &other
+) const {
+    return RSC_Base::operator==(other) && thread_num == other.thread_num;
+}
+
+void RSC_SimulationRemoteBasicEncoderZstd::_validate(RS_RSCValidator &validator) const {
+    validator.submitValidatorIfNotExists(
+        "RSC_SimulationRemoteBasicEncoderZstd::_validate", this, [this] {
+            RSC_EXPECT_GT(RSC_SimulationRemoteBasicEncoderZstd, thread_num, 0);
+        }
+    );
+}
+
+void RSC_SimulationRemoteBasicEncoderZstd::_read(const RS_RSCFileTreeReader &tree) {
+    thread_num = tree.get<RSize>("thread_num", thread_num);
+}
+
+void RSC_SimulationRemoteBasicEncoderZstd::_write(RS_RSCFileTreeWriter &tree) const {
+    tree.add("thread_num", thread_num);
+}
+
+void RSC_SimulationRemoteBasicEncoderZstd::_deserialize(RS_RSCArchive &archive) {
+    archive.deserialize("thread_num", thread_num);
+}
+
+void RSC_SimulationRemoteBasicEncoderZstd::_serialize(RS_RSCArchive &archive) const {
+    archive.serialize("thread_num", thread_num);
+}
+
+bool RSC_SimulationRemoteVideoEncoderSoftwareAv1::operator==(
+    const RSC_SimulationRemoteVideoEncoderSoftwareAv1 &other
+) const {
+    return RSC_Base::operator==(other) && is_lossless == other.is_lossless &&
+           bitrate == other.bitrate && preset == other.preset && thread_num == other.thread_num;
+}
+
+void RSC_SimulationRemoteVideoEncoderSoftwareAv1::_validate(RS_RSCValidator &validator) const {
+    validator.submitValidatorIfNotExists(
+        "RSC_SimulationRemoteVideoEncoderSoftwareAv1::_validate", this, [this] {
+            RSC_EXPECT_GT(RSC_SimulationRemoteVideoEncoderSoftwareAv1, bitrate, 0);
+            RSC_EXPECT_LE(RSC_SimulationRemoteVideoEncoderSoftwareAv1, preset, 13);
+            RSC_EXPECT_GT(RSC_SimulationRemoteVideoEncoderSoftwareAv1, thread_num, 0);
+        }
+    );
+}
+
+void RSC_SimulationRemoteVideoEncoderSoftwareAv1::_read(const RS_RSCFileTreeReader &tree) {
+    is_lossless = tree.get("is_lossless", is_lossless);
+    bitrate = tree.get<RSize>("bitrate", bitrate);
+    preset = tree.get<RSize>("preset", preset);
+    thread_num = tree.get<RSize>("thread_num", thread_num);
+}
+
+void RSC_SimulationRemoteVideoEncoderSoftwareAv1::_write(RS_RSCFileTreeWriter &tree) const {
+    tree.add("is_lossless", is_lossless);
+    tree.add("bitrate", bitrate);
+    tree.add("preset", preset);
+    tree.add("thread_num", thread_num);
+}
+
+void RSC_SimulationRemoteVideoEncoderSoftwareAv1::_deserialize(RS_RSCArchive &archive) {
+    archive.deserialize("is_lossless", is_lossless);
+    archive.deserialize("bitrate", bitrate);
+    archive.deserialize("preset", preset);
+    archive.deserialize("thread_num", thread_num);
+}
+
+void RSC_SimulationRemoteVideoEncoderSoftwareAv1::_serialize(RS_RSCArchive &archive) const {
+    archive.serialize("is_lossless", is_lossless);
+    archive.serialize("bitrate", bitrate);
+    archive.serialize("preset", preset);
+    archive.serialize("thread_num", thread_num);
+}
+
+bool RSC_SimulationRemoteCodec::operator==(const RSC_SimulationRemoteCodec &other) const {
+    return RSC_Base::operator==(other) && is_encoding_enabled == other.is_encoding_enabled &&
+           video_encode_min_pixel_num == other.video_encode_min_pixel_num &&
+           basic_encoder == other.basic_encoder && video_encoder == other.video_encoder;
+}
+
+void RSC_SimulationRemoteCodec::_validate(RS_RSCValidator &validator) const {
+    validator.submitValidatorIfNotExists("RSC_SimulationRemoteCodec::_validate", this, [this] {
+        RSC_EXPECT_GT(RSC_SimulationRemoteCodec, video_encode_min_pixel_num, 0);
+    });
+    basic_encoder.visit([&validator](const auto &e) { e.validate(validator); });
+    video_encoder.visit([&validator](const auto &e) { e.validate(validator); });
+}
+
+void RSC_SimulationRemoteCodec::_read(const RS_RSCFileTreeReader &tree) {
+    is_encoding_enabled = tree.get("is_encoding_enabled", is_encoding_enabled);
+    video_encode_min_pixel_num =
+        tree.get<RSize>("video_encode_min_pixel_num", video_encode_min_pixel_num);
+    if (tree.hasChild("basic_encoder")) {
+        auto basic_encoder_tree = tree.getChild("basic_encoder");
+        auto children = basic_encoder_tree.getChildren();
+        if (children.empty()) {
+            basic_encoder = RSC_SimulationRemoteBasicEncoderZstd{};
+        } else if (children.size() != 1) {
+            RS_THROW(RS_InvalidCharacterizationException(
+                "basic_encoder must have exactly one alternative child"
+            ));
+        } else {
+            auto &[tag, body] = children.front();
+            if (tag == "zstd") {
+                RSC_SimulationRemoteBasicEncoderZstd e;
+                e.read(body);
+                basic_encoder = e;
+            } else {
+                RS_THROW(RS_InvalidCharacterizationException("Unknown basic_encoder tag: {}", tag));
+            }
+        }
+    }
+    if (tree.hasChild("video_encoder")) {
+        auto video_encoder_tree = tree.getChild("video_encoder");
+        auto children = video_encoder_tree.getChildren();
+        if (children.empty()) {
+            video_encoder = RSC_SimulationRemoteVideoEncoderSoftwareAv1{};
+        } else if (children.size() != 1) {
+            RS_THROW(RS_InvalidCharacterizationException(
+                "video_encoder must have exactly one alternative child"
+            ));
+        } else {
+            auto &[tag, body] = children.front();
+            if (tag == "software_av1") {
+                RSC_SimulationRemoteVideoEncoderSoftwareAv1 e;
+                e.read(body);
+                video_encoder = e;
+            } else {
+                RS_THROW(RS_InvalidCharacterizationException("Unknown video_encoder tag: {}", tag));
+            }
+        }
+    }
+}
+
+void RSC_SimulationRemoteCodec::_write(RS_RSCFileTreeWriter &tree) const {
+    tree.add("is_encoding_enabled", is_encoding_enabled);
+    tree.add("video_encode_min_pixel_num", video_encode_min_pixel_num);
+    auto basic_encoder_tree = tree.addChild("basic_encoder");
+    basic_encoder.visit([&basic_encoder_tree](const auto &e) {
+        using T = std::decay_t<decltype(e)>;
+        if constexpr (std::is_same_v<T, RSC_SimulationRemoteBasicEncoderZstd>) {
+            e.write(basic_encoder_tree.addChild("zstd"));
+        }
+    });
+    auto video_encoder_tree = tree.addChild("video_encoder");
+    video_encoder.visit([&video_encoder_tree](const auto &e) {
+        using T = std::decay_t<decltype(e)>;
+        if constexpr (std::is_same_v<T, RSC_SimulationRemoteVideoEncoderSoftwareAv1>) {
+            e.write(video_encoder_tree.addChild("software_av1"));
+        }
+    });
+}
+
+void RSC_SimulationRemoteCodec::_deserialize(RS_RSCArchive &archive) {
+    archive.deserialize("is_encoding_enabled", is_encoding_enabled);
+    archive.deserialize("video_encode_min_pixel_num", video_encode_min_pixel_num);
+    archive.deserializeVariant("basic_encoder", basic_encoder);
+    archive.deserializeVariant("video_encoder", video_encoder);
+}
+
+void RSC_SimulationRemoteCodec::_serialize(RS_RSCArchive &archive) const {
+    archive.serialize("is_encoding_enabled", is_encoding_enabled);
+    archive.serialize("video_encode_min_pixel_num", video_encode_min_pixel_num);
+    archive.serializeVariant("basic_encoder", basic_encoder);
+    archive.serializeVariant("video_encoder", video_encoder);
+}
+
+bool RSC_SimulationRemote::operator==(const RSC_SimulationRemote &other) const {
     return RSC_Base::operator==(other) && is_enabled == other.is_enabled &&
-           degenerate_min_dt == other.degenerate_min_dt;
+           is_synchronous == other.is_synchronous && bind_address == other.bind_address &&
+           port == other.port && client_timeout_seconds == other.client_timeout_seconds &&
+           security == other.security && codec == other.codec;
 }
 
-void RSC_SimulationSentinel::_validate(RS_RSCValidator &) const {}
+void RSC_SimulationRemote::_validate(RS_RSCValidator &validator) const {
+    validator.submitValidatorIfNotExists("RSC_SimulationRemote::_validate", this, [this] {
+        RSC_EXPECT_GT(RSC_SimulationRemote, port, 0);
+        RSC_EXPECT_GT(RSC_SimulationRemote, client_timeout_seconds, 0);
+    });
+    security.validate(validator);
+    codec.validate(validator);
+}
 
-void RSC_SimulationSentinel::_read(const RS_RSCFileTreeReader &tree) {
+void RSC_SimulationRemote::_read(const RS_RSCFileTreeReader &tree) {
     is_enabled = tree.get("is_enabled", is_enabled);
-    degenerate_min_dt = tree.get<RFloat>("degenerate_min_dt", degenerate_min_dt);
+    is_synchronous = tree.get("is_synchronous", is_synchronous);
+    bind_address = tree.get("bind_address", bind_address);
+    port = tree.get<RSize>("port", port);
+    client_timeout_seconds = tree.get<RFloat>("client_timeout_seconds", client_timeout_seconds);
+    if (tree.hasChild("security")) {
+        security.read(tree.getChild("security"));
+    }
+    if (tree.hasChild("codec")) {
+        codec.read(tree.getChild("codec"));
+    }
 }
 
-void RSC_SimulationSentinel::_write(RS_RSCFileTreeWriter &tree) const {
+void RSC_SimulationRemote::_write(RS_RSCFileTreeWriter &tree) const {
     tree.add("is_enabled", is_enabled);
-    tree.add("degenerate_min_dt", degenerate_min_dt);
+    tree.add("is_synchronous", is_synchronous);
+    tree.add("bind_address", bind_address);
+    tree.add("port", port);
+    tree.add("client_timeout_seconds", client_timeout_seconds);
+    security.write(tree.addChild("security"));
+    codec.write(tree.addChild("codec"));
 }
 
-void RSC_SimulationSentinel::_deserialize(RS_RSCArchive &archive) {
+void RSC_SimulationRemote::_deserialize(RS_RSCArchive &archive) {
     archive.deserialize("is_enabled", is_enabled);
-    archive.deserialize("degenerate_min_dt", degenerate_min_dt);
+    archive.deserialize("is_synchronous", is_synchronous);
+    archive.deserialize("bind_address", bind_address);
+    archive.deserialize("port", port);
+    archive.deserialize("client_timeout_seconds", client_timeout_seconds);
+    archive.deserialize("security", security);
+    archive.deserialize("codec", codec);
 }
 
-void RSC_SimulationSentinel::_serialize(RS_RSCArchive &archive) const {
+void RSC_SimulationRemote::_serialize(RS_RSCArchive &archive) const {
     archive.serialize("is_enabled", is_enabled);
-    archive.serialize("degenerate_min_dt", degenerate_min_dt);
+    archive.serialize("is_synchronous", is_synchronous);
+    archive.serialize("bind_address", bind_address);
+    archive.serialize("port", port);
+    archive.serialize("client_timeout_seconds", client_timeout_seconds);
+    archive.serialize("security", security);
+    archive.serialize("codec", codec);
 }
 
 bool RSC_SimulationRuntime::operator==(const RSC_SimulationRuntime &other) const {
@@ -900,7 +1288,8 @@ bool RSC_Simulation::operator==(const RSC_Simulation &other) const {
            stop_condition.expr == other.stop_condition.expr && environment == other.environment &&
            time == other.time && soft_body == other.soft_body && rigid_body == other.rigid_body &&
            contact == other.contact && sentinel == other.sentinel && vision == other.vision &&
-           control == other.control && record == other.record && runtime == other.runtime;
+           control == other.control && record == other.record && user == other.user &&
+           remote == other.remote && runtime == other.runtime;
 }
 
 void RSC_Simulation::_validate(RS_RSCValidator &validator) const {
@@ -913,6 +1302,8 @@ void RSC_Simulation::_validate(RS_RSCValidator &validator) const {
     vision.validate(validator);
     control.validate(validator);
     record.validate(validator);
+    user.validate(validator);
+    remote.validate(validator);
     runtime.validate(validator);
 }
 
@@ -923,7 +1314,7 @@ void RSC_Simulation::_read(const RS_RSCFileTreeReader &tree) {
         auto stop_condition_str = tree.get<string>("stop_condition", "");
         try {
             stop_condition = stop_condition_str;
-        } catch (const RS_InvalidExpressionException &e) {
+        } catch (const RS_InvalidArgumentException &e) {
             RS_THROW(RS_InvalidCharacterizationException("Invalid stop condition: {}", e.what()));
         }
     }
@@ -955,6 +1346,12 @@ void RSC_Simulation::_read(const RS_RSCFileTreeReader &tree) {
     if (tree.hasChild("record")) {
         record.read(tree.getChild("record"));
     }
+    if (tree.hasChild("user")) {
+        user.read(tree.getChild("user"));
+    }
+    if (tree.hasChild("remote")) {
+        remote.read(tree.getChild("remote"));
+    }
     if (tree.hasChild("runtime")) {
         runtime.read(tree.getChild("runtime"));
     }
@@ -971,6 +1368,8 @@ void RSC_Simulation::_write(RS_RSCFileTreeWriter &tree) const {
     vision.write(tree.addChild("vision"));
     control.write(tree.addChild("control"));
     record.write(tree.addChild("record"));
+    user.write(tree.addChild("user"));
+    remote.write(tree.addChild("remote"));
     runtime.write(tree.addChild("runtime"));
 }
 
@@ -986,6 +1385,8 @@ void RSC_Simulation::_deserialize(RS_RSCArchive &archive) {
     archive.deserialize("sentinel", sentinel);
     archive.deserialize("control", control);
     archive.deserialize("record", record);
+    archive.deserialize("user", user);
+    archive.deserialize("remote", remote);
     archive.deserialize("runtime", runtime);
 }
 
@@ -1001,6 +1402,8 @@ void RSC_Simulation::_serialize(RS_RSCArchive &archive) const {
     archive.serialize("sentinel", sentinel);
     archive.serialize("control", control);
     archive.serialize("record", record);
+    archive.serialize("user", user);
+    archive.serialize("remote", remote);
     archive.serialize("runtime", runtime);
 }
 

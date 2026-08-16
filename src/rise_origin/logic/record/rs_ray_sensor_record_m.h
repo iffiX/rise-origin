@@ -60,8 +60,8 @@ class RS_RaySensorRecordMem : public RS_WorldRaySensorRecordBase {
                State::getRequiredMemorySize(sensor_state_object_num);
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(
-        void* memory,
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr initFromMemory(
+        RS_MemoryPtr memory,
         RBigSize hit_object_num,
         RBigSize entity_info_object_num,
         RBigSize entity_detail_object_num,
@@ -70,7 +70,6 @@ class RS_RaySensorRecordMem : public RS_WorldRaySensorRecordBase {
         RBigSize velocity_object_num,
         RBigSize sensor_state_object_num = 1
     ) {
-        is_valid = true;
         memory = RS_WorldRootRecord::initFromMemory(memory);
         memory = hit.initFromMemory(memory, hit_object_num);
         memory = entity_info.initFromMemory(memory, entity_info_object_num);

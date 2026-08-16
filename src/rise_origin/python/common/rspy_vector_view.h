@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <vector>
 
-#include "common/rspy_pybind.h"
+#include "common/rspy_nanobind.h"
 #include "common/rspy_traits.h"
 
 /**
@@ -17,9 +17,9 @@
  */
 struct RSPY_VectorViewOps {
     std::size_t (*size)(void *);
-    py::object (*get)(const py::object &, void *, std::size_t);
-    void (*set)(void *, std::size_t, const py::object &);
-    void (*insert)(void *, std::size_t, const py::object &);
+    nb::object (*get)(const nb::object &, void *, std::size_t);
+    void (*set)(void *, std::size_t, const nb::object &);
+    void (*insert)(void *, std::size_t, const nb::object &);
     void (*erase)(void *, std::size_t);
     void (*clear)(void *);
 };
@@ -29,7 +29,7 @@ struct RSPY_VectorViewOps {
  * nested element yields a recursive subview over the inner vector, sharing the same owner.
  */
 struct RSPY_VectorView {
-    py::object owner;
+    nb::object owner;
     void *target;
     const RSPY_VectorViewOps *ops;
 };
@@ -39,13 +39,13 @@ struct RSPY_VectorView {
  * @param items The Python iterable of elements.
  */
 template <typename E>
-std::vector<E> rspyBuildVector(const py::handle &items) {
+std::vector<E> rspyBuildVector(const nb::handle &items) {
     std::vector<E> out;
-    for (py::handle item : items) {
+    for (nb::handle item : items) {
         if constexpr (RSPY_IsVector<E>::value) {
             out.push_back(rspyBuildVector<typename E::value_type>(item));
         } else {
-            out.push_back(py::reinterpret_borrow<py::object>(item).cast<E>());
+            out.push_back(nb::cast<E>(nb::borrow<nb::object>(item)));
         }
     }
     return out;
@@ -58,32 +58,32 @@ template <typename E>
 const RSPY_VectorViewOps &rspyGetVectorViewOps() {
     static const RSPY_VectorViewOps ops = {
         [](void *t) { return static_cast<std::vector<E> *>(t)->size(); },
-        [](const py::object &owner, void *t, std::size_t i) -> py::object {
+        [](const nb::object &owner, void *t, std::size_t i) -> nb::object {
             auto &v = *static_cast<std::vector<E> *>(t);
             if constexpr (RSPY_IsVector<E>::value) {
-                return py::cast(
+                return nb::cast(
                     RSPY_VectorView{owner, &v[i], &rspyGetVectorViewOps<typename E::value_type>()}
                 );
             } else if constexpr (std::is_same_v<E, std::string>) {
-                return py::cast(v[i]);
+                return nb::cast(v[i]);
             } else {
-                return py::cast(&v[i], py::return_value_policy::reference_internal, owner);
+                return nb::cast(&v[i], nb::rv_policy::reference_internal, owner);
             }
         },
-        [](void *t, std::size_t i, const py::object &value) {
+        [](void *t, std::size_t i, const nb::object &value) {
             auto &v = *static_cast<std::vector<E> *>(t);
             if constexpr (RSPY_IsVector<E>::value) {
                 v[i] = rspyBuildVector<typename E::value_type>(value);
             } else {
-                v[i] = value.cast<E>();
+                v[i] = nb::cast<E>(value);
             }
         },
-        [](void *t, std::size_t i, const py::object &value) {
+        [](void *t, std::size_t i, const nb::object &value) {
             auto &v = *static_cast<std::vector<E> *>(t);
             if constexpr (RSPY_IsVector<E>::value) {
                 v.insert(v.begin() + i, rspyBuildVector<typename E::value_type>(value));
             } else {
-                v.insert(v.begin() + i, value.cast<E>());
+                v.insert(v.begin() + i, nb::cast<E>(value));
             }
         },
         [](void *t, std::size_t i) {
@@ -99,60 +99,58 @@ const RSPY_VectorViewOps &rspyGetVectorViewOps() {
  * @brief Register the single vector view class. Called once during module init.
  * @param m The module to register into.
  */
-inline void rspyRegisterVectorView(py::module &m) {
-    auto norm = [](py::ssize_t i, std::size_t n) -> std::size_t {
-        if (i < 0) i += static_cast<py::ssize_t>(n);
-        if (i < 0 || static_cast<std::size_t>(i) >= n) throw py::index_error();
+inline void rspyRegisterVectorView(nb::module_ &m) {
+    auto norm = [](nb::ssize_t i, std::size_t n) -> std::size_t {
+        if (i < 0) i += static_cast<nb::ssize_t>(n);
+        if (i < 0 || static_cast<std::size_t>(i) >= n) throw nb::index_error();
         return static_cast<std::size_t>(i);
     };
     auto to_list = [](RSPY_VectorView &self) {
-        py::list out;
+        nb::list out;
         std::size_t n = self.ops->size(self.target);
         for (std::size_t i = 0; i < n; i++) out.append(self.ops->get(self.owner, self.target, i));
         return out;
     };
-    py::class_<RSPY_VectorView>(m, "RSVectorView")
+    nb::class_<RSPY_VectorView>(m, "RSVectorView")
         .def("__len__", [](RSPY_VectorView &self) { return self.ops->size(self.target); })
         .def(
             "__getitem__",
-            [norm](RSPY_VectorView &self, py::ssize_t i) {
+            [norm](RSPY_VectorView &self, nb::ssize_t i) {
                 return self.ops->get(self.owner, self.target, norm(i, self.ops->size(self.target)));
             }
         )
         .def(
             "__setitem__",
-            [norm](RSPY_VectorView &self, py::ssize_t i, const py::object &value) {
+            [norm](RSPY_VectorView &self, nb::ssize_t i, const nb::object &value) {
                 self.ops->set(self.target, norm(i, self.ops->size(self.target)), value);
             }
         )
         .def(
             "__delitem__",
-            [norm](RSPY_VectorView &self, py::ssize_t i) {
+            [norm](RSPY_VectorView &self, nb::ssize_t i) {
                 self.ops->erase(self.target, norm(i, self.ops->size(self.target)));
             }
         )
-        .def("__iter__", [to_list](RSPY_VectorView &self) { return py::iter(to_list(self)); })
+        .def("__iter__", [to_list](RSPY_VectorView &self) { return nb::iter(to_list(self)); })
         .def(
             "append",
-            [](RSPY_VectorView &self, const py::object &value) {
+            [](RSPY_VectorView &self, const nb::object &value) {
                 self.ops->insert(self.target, self.ops->size(self.target), value);
             }
         )
         .def(
             "extend",
-            [](RSPY_VectorView &self, const py::iterable &items) {
-                for (py::handle item : items) {
+            [](RSPY_VectorView &self, const nb::iterable &items) {
+                for (nb::handle item : items) {
                     self.ops->insert(
-                        self.target,
-                        self.ops->size(self.target),
-                        py::reinterpret_borrow<py::object>(item)
+                        self.target, self.ops->size(self.target), nb::borrow<nb::object>(item)
                     );
                 }
             }
         )
         .def(
             "insert",
-            [](RSPY_VectorView &self, py::ssize_t i, const py::object &value) {
+            [](RSPY_VectorView &self, nb::ssize_t i, const nb::object &value) {
                 std::size_t n = self.ops->size(self.target);
                 self.ops->insert(self.target, i < 0 ? 0 : std::min<std::size_t>(i, n), value);
             }
@@ -160,11 +158,11 @@ inline void rspyRegisterVectorView(py::module &m) {
         .def("clear", [](RSPY_VectorView &self) { self.ops->clear(self.target); })
         .def(
             "__eq__",
-            [to_list](RSPY_VectorView &self, const py::object &other) {
+            [to_list](RSPY_VectorView &self, const nb::object &other) {
                 return to_list(self).equal(other);
             }
         )
-        .def("__repr__", [to_list](RSPY_VectorView &self) { return py::repr(to_list(self)); });
+        .def("__repr__", [to_list](RSPY_VectorView &self) { return nb::repr(to_list(self)); });
 }
 
 /**
@@ -177,13 +175,48 @@ inline void rspyRegisterVectorView(py::module &m) {
  */
 template <typename PyClass, typename C, typename E>
 void rspyBindVector(PyClass &cls, const char *name, std::vector<E> C::*member) {
-    cls.def_property(
+    cls.def_prop_rw(
         name,
-        [member](py::object self) {
-            std::vector<E> &v = self.cast<C &>().*member;
+        [member](nb::object self) {
+            std::vector<E> &v = nb::cast<C &>(self).*member;
             return RSPY_VectorView{self, &v, &rspyGetVectorViewOps<E>()};
         },
-        [member](C &c, const py::handle &items) { c.*member = rspyBuildVector<E>(items); }
+        [member](C &c, const nb::handle &items) { c.*member = rspyBuildVector<E>(items); }
+    );
+}
+
+/**
+ * @brief Bind a flat std::vector member as a zero-copy writable numpy view, replaced by memcpy on
+ * set. The view pins the owning RSC Python object so the buffer stays valid.
+ * @param cls The class to add the property to.
+ * @param name The property name.
+ * @param member Pointer to the vector member.
+ */
+template <typename PyClass, typename C, typename E>
+void rspyBindVectorAsArrayView(PyClass &cls, const char *name, std::vector<E> C::*member) {
+    using U = typename RSPY_NumpyElement<E>::type;
+    cls.def_prop_rw(
+        name,
+        [member](nb::object self) {
+            std::vector<E> &v = nb::cast<C &>(self).*member;
+            size_t size = v.size();
+            return nb::ndarray<nb::numpy, U, nb::ndim<1>>(
+                reinterpret_cast<U *>(v.data()), {size}, self
+            );
+        },
+        [member](C &c, nb::object value) {
+            std::vector<E> &v = c.*member;
+            nb::ndarray<U, nb::ndim<1>, nb::c_contig> arr;
+            if (nb::try_cast(value, arr)) {
+                v.resize(static_cast<std::size_t>(arr.shape(0)));
+                std::memcpy(v.data(), arr.data(), v.size() * sizeof(E));
+            } else {
+                v.clear();
+                for (nb::handle item : value) {
+                    v.push_back(static_cast<E>(nb::cast<U>(item)));
+                }
+            }
+        }
     );
 }
 

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Muhan Li (iffi/iffiX)
 
-#include <fmt/format.h>
-
 #include <cmath>
 
 #include "rise_origin/utils/rs_exception.h"
 #include "rise_origin/utils/rs_iterators.h"
+#include "rise_origin/utils/string/rs_format.h"
 #include "rs_layout.h"
 
 using namespace std;
@@ -447,10 +446,10 @@ void RS_ReductionLayout::associate(
 ) {
     // Check that we have associated layouts
     if (!_input_pooled_layout && !_input_compact_layout) {
-        RS_THROW(RS_HostExecutionException("No input layout associated"));
+        RS_THROW(RS_ExecutionException("No input layout associated"));
     }
     if (!_output_pooled_layout && !_output_compact_layout) {
-        RS_THROW(RS_HostExecutionException("No output layout associated"));
+        RS_THROW(RS_ExecutionException("No output layout associated"));
     }
 
     // Validate input segment exists using segment_id (not index)

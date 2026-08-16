@@ -2,7 +2,7 @@
 # Copyright 2026 Muhan Li (iffi/iffiX)
 
 [build-system]
-requires = ["scikit-build-core>=0.12.2"]
+requires = ["scikit-build-core>=0.12.2", "meson>=1.0", "ninja"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -39,7 +39,7 @@ manylinux-x86_64-image = "quay.io/pypa/manylinux_2_28_x86_64"
 before-all = """
 dnf -y install dnf-plugins-core epel-release && \
 dnf config-manager --set-enabled powertools && \
-dnf -y install gcc-toolset-11 boost-devel hdf5-devel libxcrypt-devel && \
+dnf -y install gcc-toolset-11 boost-devel hdf5-devel libxcrypt-devel openssl-devel nasm && \
 /opt/python/cp312-cp312/bin/pip install --prefix=/usr/local tbb==2023.0.0 tbb-devel==2023.0.0
 """
 environment = { PATH = "/opt/rh/gcc-toolset-11/root/usr/bin:$PATH", LD_LIBRARY_PATH = "/usr/local/lib:$LD_LIBRARY_PATH", CC = "/opt/rh/gcc-toolset-11/root/usr/bin/gcc", CXX = "/opt/rh/gcc-toolset-11/root/usr/bin/g++" }

@@ -15,12 +15,15 @@ class RSPY_WorldHandle {
     std::shared_ptr<RS_WorldHandle> handle;
     explicit RSPY_WorldHandle(std::shared_ptr<RS_WorldHandle> handle) : handle(std::move(handle)) {}
 
+    // Identity
+    [[nodiscard]] std::string name() const { return handle->name(); }
+
     // Info
     [[nodiscard]] std::string get_info(const std::string &info_name) const {
         return handle->getInfo(info_name);
     }
 
-    // Lifecycle
+    // State
     [[nodiscard]] bool is_pending() const { return handle->isPending(); }
     [[nodiscard]] bool is_running() const { return handle->isRunning(); }
     [[nodiscard]] bool is_paused() const { return handle->isPaused(); }
@@ -32,15 +35,21 @@ class RSPY_WorldHandle {
 
     bool wait_for_running() const {
         // Release the GIL before blocking on the simulation thread.
-        py::gil_scoped_release release;
+        nb::gil_scoped_release release;
         return handle->waitForRunning();
     }
 
     void wait_for_end() const {
-        py::gil_scoped_release release;
+        nb::gil_scoped_release release;
         handle->waitForEnd();
     }
 
+    [[nodiscard]] RSE_WorldStatus wait_for_status_change(RSE_WorldStatus last_status) const {
+        nb::gil_scoped_release release;
+        return handle->waitForStatusChange(last_status);
+    }
+
+    // Messages
     [[nodiscard]] RBigIndex get_newest_message_index() const {
         return handle->getNewestMessageIndex();
     }
@@ -59,7 +68,7 @@ class RSPY_WorldHandle {
     }
 
     RS_WorldMessage wait_for_message(RSE_WorldMessageLevel level = RSE_WORLD_MESSAGE_INFO) const {
-        py::gil_scoped_release release;
+        nb::gil_scoped_release release;
         return handle->waitForMessage(level);
     }
 
@@ -69,10 +78,22 @@ class RSPY_WorldHandle {
         handle->setMessageBufferSize(max_messages);
     }
 
+    // Modification transactions
     void begin_modification_transaction() const { handle->beginModificationTransaction(); }
     void end_modification_transaction() const { handle->endModificationTransaction(); }
 
+    // Root
     [[nodiscard]] rsc::RSC_World get_world() const { return handle->getWorld(); }
+
+    [[nodiscard]] RS_WorldCharacterizationNames get_world_characterization_names() const {
+        return handle->getWorldCharacterizationNames();
+    }
+    [[nodiscard]] RS_WorldCharacterizationNames get_modifiable_characterization_names() const {
+        return handle->getModifiableCharacterizationNames();
+    }
+    [[nodiscard]] RS_WorldCharacterizationNames get_owned_characterization_names() const {
+        return handle->getOwnedCharacterizationNames();
+    }
 
     RS_WorldTask set_simulation(const rsc::RSC_Simulation &simulation) const {
         return handle->setSimulation(simulation);
@@ -87,6 +108,12 @@ class RSPY_WorldHandle {
     }
     [[nodiscard]] rsc::RSC_ResourceVariant find_resource(const std::string &name) const {
         return handle->findResource(name);
+    }
+    [[nodiscard]] RIndex find_resource_gid(const std::string &name) const {
+        return handle->findResourceGID(name);
+    }
+    [[nodiscard]] std::string find_resource_name(RIndex gid) const {
+        return handle->findResourceName(gid);
     }
 
     // Essence
@@ -103,6 +130,12 @@ class RSPY_WorldHandle {
     [[nodiscard]] rsc::RSC_EssenceVariant find_essence(const std::string &name) const {
         return handle->findEssence(name);
     }
+    [[nodiscard]] RIndex find_essence_gid(const std::string &name) const {
+        return handle->findEssenceGID(name);
+    }
+    [[nodiscard]] std::string find_essence_name(RIndex gid) const {
+        return handle->findEssenceName(gid);
+    }
 
     // Entity
     RS_WorldTask add_entity(const rsc::RSC_EntityVariant &entity) const {
@@ -113,11 +146,17 @@ class RSPY_WorldHandle {
     RS_WorldTask unfreeze_entity(const std::string &name) const {
         return handle->unfreezeEntity(name);
     }
+    [[nodiscard]] bool is_entity_frozen(const std::string &name) const {
+        return handle->isEntityFrozen(name);
+    }
     [[nodiscard]] rsc::RSC_EntityVariant find_entity(const std::string &name) const {
         return handle->findEntity(name);
     }
-    [[nodiscard]] bool is_entity_frozen(const std::string &name) const {
-        return handle->isEntityFrozen(name);
+    [[nodiscard]] RIndex find_entity_gid(const std::string &name) const {
+        return handle->findEntityGID(name);
+    }
+    [[nodiscard]] std::string find_entity_name(RIndex gid) const {
+        return handle->findEntityName(gid);
     }
 
     // Record
@@ -128,6 +167,12 @@ class RSPY_WorldHandle {
     [[nodiscard]] rsc::RSC_RecordVariant find_record(const std::string &name) const {
         return handle->findRecord(name);
     }
+    [[nodiscard]] RIndex find_record_gid(const std::string &name) const {
+        return handle->findRecordGID(name);
+    }
+    [[nodiscard]] std::string find_record_name(RIndex gid) const {
+        return handle->findRecordName(gid);
+    }
 
     // Signal
     RS_WorldTask add_signal(const rsc::RSC_SignalVariant &signal) const {
@@ -136,6 +181,12 @@ class RSPY_WorldHandle {
     RS_WorldTask remove_signal(const std::string &name) const { return handle->removeSignal(name); }
     [[nodiscard]] rsc::RSC_SignalVariant find_signal(const std::string &name) const {
         return handle->findSignal(name);
+    }
+    [[nodiscard]] RIndex find_signal_gid(const std::string &name) const {
+        return handle->findSignalGID(name);
+    }
+    [[nodiscard]] std::string find_signal_name(RIndex gid) const {
+        return handle->findSignalName(gid);
     }
 
     // Recorder
@@ -148,6 +199,12 @@ class RSPY_WorldHandle {
     [[nodiscard]] rsc::RSC_RecorderVariant find_recorder(const std::string &name) const {
         return handle->findRecorder(name);
     }
+    [[nodiscard]] RIndex find_recorder_gid(const std::string &name) const {
+        return handle->findRecorderGID(name);
+    }
+    [[nodiscard]] std::string find_recorder_name(RIndex gid) const {
+        return handle->findRecorderName(gid);
+    }
 
     // Controller
     RS_WorldTask add_controller(const rsc::RSC_ControllerVariant &controller) const {
@@ -159,9 +216,15 @@ class RSPY_WorldHandle {
     [[nodiscard]] rsc::RSC_ControllerVariant find_controller(const std::string &name) const {
         return handle->findController(name);
     }
+    [[nodiscard]] RIndex find_controller_gid(const std::string &name) const {
+        return handle->findControllerGID(name);
+    }
+    [[nodiscard]] std::string find_controller_name(RIndex gid) const {
+        return handle->findControllerName(gid);
+    }
 };
 
 /// Bind world messages, tasks, and the world handle.
-void initRSPYWorldHandle(py::module &m);
+void initRSPYWorldHandle(nb::module_ &m);
 
 #endif  // RSPY_INIT_WORLD_HANDLE_H

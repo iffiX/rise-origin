@@ -4,7 +4,7 @@
 #ifndef RS_VOXEL_C_H
 #define RS_VOXEL_C_H
 
-#include "rise_origin/core/rs_kernel.h"
+#include "rise_origin/core/kernel/rs_kernel.h"
 #include "rise_origin/device/rs_static_construct.h"
 #include "rise_origin/logic/soft/rs_link_c.h"
 #include "rise_origin/utils/rs_conf.h"

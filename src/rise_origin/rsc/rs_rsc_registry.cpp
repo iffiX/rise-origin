@@ -3,6 +3,8 @@
 
 #include "rise_origin/rsc/rs_rsc_registry.h"
 
+#include <boost/core/demangle.hpp>
+
 #include "rise_origin/rsc/rsc_world.h"
 
 namespace rise {
@@ -30,7 +32,11 @@ RSC_Base::RSCRef<RSC_Base>
 RS_RSCRegistry::_make(std::string_view type, const RS_RSCFileTreeReader &data) const {
     auto it = _read_map.find(std::string(type));
     if (it == _read_map.end()) {
-        RS_THROW(RS_InvalidCharacterizationException("Unknown RSC type {}", type));
+        RS_THROW(RS_InvalidCharacterizationException(
+            "Type {} is not one of the RSCs that can be read on their own. A part of a larger RSC "
+            "is read with the one that holds it.",
+            type
+        ));
     }
     return it->second(data);
 }
@@ -38,7 +44,11 @@ RS_RSCRegistry::_make(std::string_view type, const RS_RSCFileTreeReader &data) c
 const std::string &RS_RSCRegistry::_getName(const std::type_info &type) const {
     auto it = _name_map.find(std::type_index(type));
     if (it == _name_map.end()) {
-        RS_THROW(RS_InvalidCharacterizationException("Unregistered RSC type {}", type.name()));
+        RS_THROW(RS_InvalidCharacterizationException(
+            "Type {} is not one of the RSCs that can be archived on their own. A part of a larger "
+            "RSC is archived with the one that holds it.",
+            boost::core::demangle(type.name())
+        ));
     }
     return it->second;
 }
@@ -50,7 +60,11 @@ std::map<std::string, std::vector<std::string>> RS_RSCRegistry::_getCategory() c
 RSC_Base::RSCRef<RSC_Base> RS_RSCRegistry::_getExample(std::string_view type) const {
     auto it = _make_map.find(std::string(type));
     if (it == _make_map.end()) {
-        RS_THROW(RS_InvalidCharacterizationException("Unknown RSC type {}", type));
+        RS_THROW(RS_InvalidCharacterizationException(
+            "Type {} is not one of the RSCs that can be built on their own. A part of a larger RSC "
+            "is built with the one that holds it.",
+            type
+        ));
     }
     return it->second();
 }
@@ -124,6 +138,7 @@ void RS_RSCRegistry::_registerAll() {
 
     // Controller
     _register<RSC_ControllerCallback>("RSC_ControllerCallback", "controller");
+    _register<RSC_ControllerRemote>("RSC_ControllerRemote", "controller");
 
     // Simulation and World
     _register<RSC_Simulation>("RSC_Simulation", "simulation");

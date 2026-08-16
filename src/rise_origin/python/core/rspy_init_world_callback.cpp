@@ -3,12 +3,12 @@
 
 #include "core/rspy_init_world_callback.h"
 
-void initRSPYWorldCallback(py::module &m) {
+void initRSPYWorldCallback(nb::module_ &m) {
     /*****************************************************************
      * World callback
      *****************************************************************/
 
-    py::class_<RSPY_WorldCallback>(
+    nb::class_<RSPY_WorldCallback>(
         m, "RS_WorldCallback", "The rebindable per-control-step callback for a world."
     )
         .def(
@@ -21,7 +21,7 @@ void initRSPYWorldCallback(py::module &m) {
         .def(
             "set_callback",
             &RSPY_WorldCallback::set_callback,
-            py::arg("callback"),
+            nb::arg("callback"),
             R"doc(
             Sets the function the engine invokes each control step.
 

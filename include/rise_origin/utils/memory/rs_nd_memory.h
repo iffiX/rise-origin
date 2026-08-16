@@ -4,8 +4,6 @@
 #ifndef RS_ND_MEMORY_H
 #define RS_ND_MEMORY_H
 
-#include <fmt/ranges.h>
-
 #include <memory>
 #include <vector>
 
@@ -182,7 +180,12 @@ class RS_NdMemory {
     /// Shape of the memory.
     std::vector<RBigSize> shape;
 
-    RS_NdMemory() = default;
+    /**
+     * @brief Constructs an empty RS_NdMemory on the default provider.
+     *
+     * Allocating nothing still records the provider, so a resize later has one to allocate from.
+     */
+    RS_NdMemory() : RS_NdMemory(RBigSize(0)) {}
 
     /**
      * @brief Constructs RS_NdMemory with the specified initial 1D size.
@@ -317,7 +320,7 @@ class RS_NdMemory {
      */
     Accessor operator[](RBigSize index) const {
         if (data->ptr.device().type != RSE_DEVICE_TYPE_CPU) {
-            RS_THROW(RS_DeviceMemoryException(
+            RS_THROW(RS_MemoryException(
                 "Cannot directly access memory on device type {}",
                 enumToString(data->ptr.device().type)
             ));

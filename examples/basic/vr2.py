@@ -165,7 +165,7 @@ def control(time, controllers):
     for signal in controller.signals():
         if isinstance(signal, RS_WorldForceSignal):
             force = (
-                signal.force_signals().force()
+                signal.force_signals().force().numpy()
             )  # shape (1, 3): one rigid-body force vector
             if force.shape[0] >= 1:
                 force[0] = (float(_push[0]), float(_push[1]), 0.0)
@@ -218,8 +218,7 @@ def main() -> None:
         def _start_session(self, duration=None) -> None:
             super()._start_session(duration)
             self._session.add_component(
-                "vr",
-                rs.RS_WorldSessionComponentVR("vr-camera"),
+                rs.RS_WorldSessionComponentVR("vr"),
                 scope=rs.RSE_WorldSessionScope.RSE_WORLD_SESSION_SCOPE_FULL,
             )
 

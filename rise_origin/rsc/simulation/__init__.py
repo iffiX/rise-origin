@@ -40,6 +40,18 @@ from rise_origin.rsc.simulation.vision import (
     VisionReSTIR,
     VisionTrace,
 )
+from rise_origin.rsc.simulation.user import (
+    User,
+    UserAuthenticationConstant,
+    UserAuthenticationConstantAccount,
+)
+from rise_origin.rsc.simulation.remote import (
+    Remote,
+    RemoteBasicEncoderZstd,
+    RemoteCodec,
+    RemoteSecurity,
+    RemoteVideoEncoderSoftwareAv1,
+)
 
 __all__ = [
     "Environment",
@@ -57,6 +69,14 @@ __all__ = [
     "Sentinel",
     "Control",
     "Record",
+    "UserAuthenticationConstantAccount",
+    "UserAuthenticationConstant",
+    "User",
+    "RemoteSecurity",
+    "RemoteBasicEncoderZstd",
+    "RemoteVideoEncoderSoftwareAv1",
+    "RemoteCodec",
+    "Remote",
     "Runtime",
     "Simulation",
 ]

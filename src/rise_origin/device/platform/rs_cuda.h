@@ -150,21 +150,20 @@
         cudaMemcpy(dst, src, count, kind);                             \
         CUDA_ERROR_CHECK(cudaGetLastError(), function, &__exec_timer); \
     }
-#define RcudaMemcpyAsync(dst, src, count, kind, stream)                      \
-    {                                                                        \
-        std::string function = fmt::format(                                  \
-            "cudaMemcpyAsync(dst={}, src={}, count={}, kind={}, stream={})", \
-            static_cast<void *>(dst),                                        \
-            static_cast<const void *>(src),                                  \
-            count,                                                           \
-            rise::device::getMemcpyKind(kind),                               \
-            static_cast<void *>(stream)                                      \
-        );                                                                   \
-        rise::RS_Timer __exec_timer;                                         \
-        cudaMemcpyAsync(dst, src, count, kind, stream);                      \
-        if (RS_EnvironmentVariables::isExecForceSync())        \
-            cudaStreamSynchronize(stream);                                   \
-        CUDA_ERROR_CHECK(cudaGetLastError(), function, &__exec_timer);       \
+#define RcudaMemcpyAsync(dst, src, count, kind, stream)                                \
+    {                                                                                  \
+        std::string function = fmt::format(                                            \
+            "cudaMemcpyAsync(dst={}, src={}, count={}, kind={}, stream={})",           \
+            static_cast<void *>(dst),                                                  \
+            static_cast<const void *>(src),                                            \
+            count,                                                                     \
+            rise::device::getMemcpyKind(kind),                                         \
+            static_cast<void *>(stream)                                                \
+        );                                                                             \
+        rise::RS_Timer __exec_timer;                                                   \
+        cudaMemcpyAsync(dst, src, count, kind, stream);                                \
+        if (RS_EnvironmentVariables::isExecForceSync()) cudaStreamSynchronize(stream); \
+        CUDA_ERROR_CHECK(cudaGetLastError(), function, &__exec_timer);                 \
     }
 #define RcudaMemcpyToSymbolAsync(symbol, src, count, offset, stream)                               \
     {                                                                                              \
@@ -179,8 +178,7 @@
         );                                                                                         \
         rise::RS_Timer __exec_timer;                                                               \
         cudaMemcpyToSymbolAsync(symbol, src, count, offset, cudaMemcpyHostToDevice, stream);       \
-        if (RS_EnvironmentVariables::isExecForceSync())                              \
-            cudaStreamSynchronize(stream);                                                         \
+        if (RS_EnvironmentVariables::isExecForceSync()) cudaStreamSynchronize(stream);             \
         CUDA_ERROR_CHECK(cudaGetLastError(), function, &__exec_timer);                             \
     }
 
@@ -200,49 +198,46 @@
         CUDA_ERROR_CHECK(cudaGetLastError(), function, &__exec_timer); \
     }
 
-#define RcudaMemsetAsync(dMem, value, count, stream)                   \
-    {                                                                  \
-        std::string function = fmt::format(                            \
-            "cudaMemsetAsync(dMem={}, value={}, count={}, stream={})", \
-            static_cast<void *>(dMem),                                 \
-            value,                                                     \
-            count,                                                     \
-            static_cast<void *>(stream)                                \
-        );                                                             \
-        rise::RS_Timer __exec_timer;                                   \
-        cudaMemsetAsync(dMem, value, count, stream);                   \
-        if (RS_EnvironmentVariables::isExecForceSync())  \
-            cudaStreamSynchronize(stream);                             \
-        CUDA_ERROR_CHECK(cudaGetLastError(), function, &__exec_timer); \
+#define RcudaMemsetAsync(dMem, value, count, stream)                                   \
+    {                                                                                  \
+        std::string function = fmt::format(                                            \
+            "cudaMemsetAsync(dMem={}, value={}, count={}, stream={})",                 \
+            static_cast<void *>(dMem),                                                 \
+            value,                                                                     \
+            count,                                                                     \
+            static_cast<void *>(stream)                                                \
+        );                                                                             \
+        rise::RS_Timer __exec_timer;                                                   \
+        cudaMemsetAsync(dMem, value, count, stream);                                   \
+        if (RS_EnvironmentVariables::isExecForceSync()) cudaStreamSynchronize(stream); \
+        CUDA_ERROR_CHECK(cudaGetLastError(), function, &__exec_timer);                 \
     }
-#define RcudaMallocAsync(dMemPtr, size, stream)                        \
-    {                                                                  \
-        std::string function = fmt::format(                            \
-            "cudaMallocAsync(dMemPtr={}, size={}, stream={})",         \
-            static_cast<void *>(dMemPtr),                              \
-            size,                                                      \
-            static_cast<void *>(stream)                                \
-        );                                                             \
-        rise::RS_Timer __exec_timer;                                   \
-        cudaMallocAsync(dMemPtr, size, stream);                        \
-        if (RS_EnvironmentVariables::isExecForceSync())  \
-            cudaStreamSynchronize(stream);                             \
-        CUDA_ERROR_CHECK(cudaGetLastError(), function, &__exec_timer); \
+#define RcudaMallocAsync(dMemPtr, size, stream)                                        \
+    {                                                                                  \
+        std::string function = fmt::format(                                            \
+            "cudaMallocAsync(dMemPtr={}, size={}, stream={})",                         \
+            static_cast<void *>(dMemPtr),                                              \
+            size,                                                                      \
+            static_cast<void *>(stream)                                                \
+        );                                                                             \
+        rise::RS_Timer __exec_timer;                                                   \
+        cudaMallocAsync(dMemPtr, size, stream);                                        \
+        if (RS_EnvironmentVariables::isExecForceSync()) cudaStreamSynchronize(stream); \
+        CUDA_ERROR_CHECK(cudaGetLastError(), function, &__exec_timer);                 \
     }
-#define RcudaFreeAsync(dMem, stream)                                       \
-    {                                                                      \
-        std::string function = fmt::format(                                \
-            "cudaFreeAsync(dMem={}, stream={})",                           \
-            static_cast<void *>(dMem),                                     \
-            static_cast<void *>(stream)                                    \
-        );                                                                 \
-        if (dMem != nullptr) {                                             \
-            rise::RS_Timer __exec_timer;                                   \
-            cudaFreeAsync(dMem, stream);                                   \
-            if (RS_EnvironmentVariables::isExecForceSync())  \
-                cudaStreamSynchronize(stream);                             \
-            CUDA_ERROR_CHECK(cudaGetLastError(), function, &__exec_timer); \
-        }                                                                  \
+#define RcudaFreeAsync(dMem, stream)                                                       \
+    {                                                                                      \
+        std::string function = fmt::format(                                                \
+            "cudaFreeAsync(dMem={}, stream={})",                                           \
+            static_cast<void *>(dMem),                                                     \
+            static_cast<void *>(stream)                                                    \
+        );                                                                                 \
+        if (dMem != nullptr) {                                                             \
+            rise::RS_Timer __exec_timer;                                                   \
+            cudaFreeAsync(dMem, stream);                                                   \
+            if (RS_EnvironmentVariables::isExecForceSync()) cudaStreamSynchronize(stream); \
+            CUDA_ERROR_CHECK(cudaGetLastError(), function, &__exec_timer);                 \
+        }                                                                                  \
     }
 #define RcudaMallocArray(arrayPtr, desc, width, height)                                         \
     {                                                                                           \
@@ -317,8 +312,7 @@
         );                                                                               \
         rise::RS_Timer __exec_timer;                                                     \
         cudaMemcpyPeerAsync(dst, dstDevice, src, srcDevice, count, stream);              \
-        if (RS_EnvironmentVariables::isExecForceSync())                    \
-            cudaStreamSynchronize(stream);                                               \
+        if (RS_EnvironmentVariables::isExecForceSync()) cudaStreamSynchronize(stream);   \
         CUDA_ERROR_CHECK(cudaGetLastError(), function, &__exec_timer);                   \
     }
 
@@ -348,18 +342,17 @@
         );                                                                                         \
         CUDA_ERROR_CHECK(cudaGraphInstantiate(execPtr, graph, nullptr, nullptr, flags), function); \
     }
-#define RcudaGraphLaunch(exec, stream)                                 \
-    {                                                                  \
-        std::string function = fmt::format(                            \
-            "cudaGraphLaunch(exec={}, stream={})",                     \
-            static_cast<void *>(exec),                                 \
-            static_cast<void *>(stream)                                \
-        );                                                             \
-        rise::RS_Timer __exec_timer;                                   \
-        cudaGraphLaunch(exec, stream);                                 \
-        if (RS_EnvironmentVariables::isExecForceSync())  \
-            cudaStreamSynchronize(stream);                             \
-        CUDA_ERROR_CHECK(cudaGetLastError(), function, &__exec_timer); \
+#define RcudaGraphLaunch(exec, stream)                                                 \
+    {                                                                                  \
+        std::string function = fmt::format(                                            \
+            "cudaGraphLaunch(exec={}, stream={})",                                     \
+            static_cast<void *>(exec),                                                 \
+            static_cast<void *>(stream)                                                \
+        );                                                                             \
+        rise::RS_Timer __exec_timer;                                                   \
+        cudaGraphLaunch(exec, stream);                                                 \
+        if (RS_EnvironmentVariables::isExecForceSync()) cudaStreamSynchronize(stream); \
+        CUDA_ERROR_CHECK(cudaGetLastError(), function, &__exec_timer);                 \
     }
 
 #define CUDA_CHECK_AFTER_CALL(function, grid_size, block_size, smem, stream, timer) \
@@ -432,7 +425,7 @@ HOST_QUALIFIER inline void cudaCheckCallStatus(
                 line,
                 cudaGetErrorString(code)
             );
-        RS_THROW(RS_DeviceExecutionException(error));
+        RS_THROW(RS_ExecutionException(error));
     }
 }
 
@@ -538,10 +531,10 @@ class RS_MemoryCudaProvider final : public RS_MemoryProvider {
 
         int count;
         RcudaGetDeviceCount(&count);
-        if (count <= 0) RS_THROW(RS_DeviceExecutionException("No GPU found."));
+        if (count <= 0) RS_THROW(RS_ExecutionException("No GPU found."));
 
         if (device.id >= count)
-            RS_THROW(RS_DeviceExecutionException(
+            RS_THROW(RS_ExecutionException(
                 "Invalid GPU index {}, valid range is [0, {})", device.id, count
             ));
 
@@ -635,9 +628,7 @@ class RS_MemoryCudaProvider final : public RS_MemoryProvider {
         ++stream_event_count;
 
         if (!ptr) {
-            RS_THROW(
-                RS_DeviceMemoryException("Failed to allocate device memory on the CUDA provider")
-            );
+            RS_THROW(RS_MemoryException("Failed to allocate device memory on the CUDA provider"));
         }
 
         if (sync) {
@@ -665,19 +656,18 @@ class RS_MemoryCudaProvider final : public RS_MemoryProvider {
         void *ptr = nullptr;
         RcudaMallocHost(&ptr, size);
         if (!ptr) {
-            RS_THROW(RS_HostMemoryException("Failed to allocate host memory on the CUDA provider"));
+            RS_THROW(RS_MemoryException("Failed to allocate host memory on the CUDA provider"));
         }
         return {ptr, size, 0, {RSE_DEVICE_TYPE_CPU, 0}, this};
     }
 
     void deallocate(const RS_MemoryPtr &ptr, bool sync = true) override {
-        if (stream == nullptr)
-            RS_THROW(RS_HostExecutionException("CUDA provider is not initialized"));
+        if (stream == nullptr) RS_THROW(RS_ExecutionException("CUDA provider is not initialized"));
 
         if (ptr.empty()) return;
 
         if (ptr.provider() != this)
-            RS_THROW(RS_HostExecutionException("Cannot free memory allocated by another provider"));
+            RS_THROW(RS_ExecutionException("Cannot free memory allocated by another provider"));
 
         std::lock_guard<std::recursive_mutex> lock(*mutex.get());
         if (ptr.device().type == RSE_DEVICE_TYPE_CPU) {
@@ -710,7 +700,7 @@ class RS_MemoryCudaProvider final : public RS_MemoryProvider {
         if (size == 0) return;
 
         if (ptr.provider() != this)
-            RS_THROW(RS_HostExecutionException("Cannot set memory allocated by another provider"));
+            RS_THROW(RS_ExecutionException("Cannot set memory allocated by another provider"));
 
         std::lock_guard<std::recursive_mutex> lock(*mutex.get());
         if (device.type == RSE_DEVICE_TYPE_CPU) {
@@ -745,13 +735,13 @@ class RS_MemoryCudaProvider final : public RS_MemoryProvider {
 
         if (dst.provider() != this && src.provider() != this)
             RS_THROW(
-                RS_HostExecutionException("One end of the copy must be allocated by this provider")
+                RS_ExecutionException("One end of the copy must be allocated by this provider")
             );
 
         if ((dst.device().type != RSE_DEVICE_TYPE_CPU &&
              dst.device().type != RSE_DEVICE_TYPE_CUDA) ||
             (src.device().type != RSE_DEVICE_TYPE_CPU && src.device().type != RSE_DEVICE_TYPE_CUDA))
-            RS_THROW(RS_HostExecutionException(
+            RS_THROW(RS_ExecutionException(
                 fmt::format(
                     "Cannot perform copy between dst device type {} index {} and src device type "
                     "{} "
@@ -949,10 +939,10 @@ class RS_MemoryCudaProvider final : public RS_MemoryProvider {
                                      : config.shared_mem_size;
 
         if constexpr (!ComputeFunction::isCudaSupported()) {
-            RS_THROW(RS_HostExecutionException("Function is not supported on CUDA"));
+            RS_THROW(RS_ExecutionException("Function is not supported on CUDA"));
         } else {
             if (config.shared_mem_size > 65536) {
-                RS_THROW(RS_HostExecutionException(
+                RS_THROW(RS_ExecutionException(
                     fmt::format(
                         "The block size configuration {} "
                         "and block shared memory size {} "
@@ -1020,10 +1010,10 @@ class RS_MemoryCudaProvider final : public RS_MemoryProvider {
                 : config.shared_mem_size;
 
         if constexpr (!ComputeFunction::isCudaSupported()) {
-            RS_THROW(RS_HostExecutionException("Function is not supported on CUDA"));
+            RS_THROW(RS_ExecutionException("Function is not supported on CUDA"));
         } else {
             if (config.shared_mem_size > 65536) {
-                RS_THROW(RS_HostExecutionException(
+                RS_THROW(RS_ExecutionException(
                     fmt::format(
                         "The block dimension configuration ({}, {}, {}) "
                         "and block shared memory size {} "

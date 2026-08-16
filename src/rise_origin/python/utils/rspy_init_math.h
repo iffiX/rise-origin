@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind the math value types (vectors, quaternion, matrix, colors, bounds) and math expressions.
-void initRSPYMath(py::module &m);
+void initRSPYMath(nb::module_ &m);
 
 #endif  // RSPY_INIT_MATH_H

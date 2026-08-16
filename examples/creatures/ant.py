@@ -205,7 +205,7 @@ def control(time, controllers):
     for signal in controller.signals():
         if not isinstance(signal, RS_WorldStructureVoxelSignal):
             continue
-        hinge = signal.hinge_signals().hinge()
+        hinge = signal.hinge_signals().hinge().numpy()
         if len(hinge) < 8:
             continue
         for leg in range(4):

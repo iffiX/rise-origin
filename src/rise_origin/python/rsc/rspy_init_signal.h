@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind the RSC signal types (force, torque, transform).
-void initRSPYSignal(py::module &m);
+void initRSPYSignal(nb::module_ &m);
 
 #endif  // RSPY_INIT_SIGNAL_H

@@ -119,10 +119,12 @@ def _make_capture(captured):
                     continue
                 captured.append(
                     {
-                        "is_hit": np.array(record.hit.is_hit(), copy=True),
-                        "distance": np.array(record.hit.distance(), copy=True),
-                        "hit_position": np.array(record.hit.hit_position(), copy=True),
-                        "entity_type": np.array(record.entity_info.entity_type(), copy=True),
+                        "is_hit": np.array(record.hit.is_hit().numpy(), copy=True),
+                        "distance": np.array(record.hit.distance().numpy(), copy=True),
+                        "hit_position": np.array(record.hit.hit_position().numpy(), copy=True),
+                        "entity_type": np.array(
+                            record.entity_info.entity_type().numpy(), copy=True
+                        ),
                     }
                 )
 

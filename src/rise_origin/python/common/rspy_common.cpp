@@ -3,7 +3,7 @@
 
 #include "common/rspy_common.h"
 
-void initRSPYCommon(py::module &m) {
+void initRSPYCommon(nb::module_ &m) {
     rspyRegisterVectorView(m);
-    rspyRegisterArchiveBytes(m);
+    rspyRegisterNdArray(m);
 }

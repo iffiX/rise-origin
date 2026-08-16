@@ -3,12 +3,12 @@
 
 #include "core/rspy_init_world_controller.h"
 
-void initRSPYWorldController(py::module &m) {
+void initRSPYWorldController(nb::module_ &m) {
     /*****************************************************************
      * Controller
      *****************************************************************/
 
-    py::class_<RSPY_WorldController>(
+    nb::class_<RSPY_WorldController>(
         m,
         "RS_WorldController",
         "A controller: a general, named I/O container reading records and driving signals."

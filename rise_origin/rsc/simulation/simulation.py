@@ -23,6 +23,8 @@ from rise_origin import (
 )
 
 from rise_origin.rsc._utils import _apply
+from rise_origin.rsc.simulation.remote import Remote
+from rise_origin.rsc.simulation.user import User
 from rise_origin.rsc.simulation.vision import Vision
 
 __all__ = [
@@ -322,6 +324,8 @@ class Simulation(RSC_Simulation):
         sentinel: Instability-watchdog config.
         control: Controller-cadence config.
         record: Record-cadence config.
+        user: Account config.
+        remote: Remote-endpoint config.
         runtime: Run-level limits config.
     """
 
@@ -339,6 +343,8 @@ class Simulation(RSC_Simulation):
         sentinel: Optional[Sentinel] = None,
         control: Optional[Control] = None,
         record: Optional[Record] = None,
+        user: Optional[User] = None,
+        remote: Optional[Remote] = None,
         runtime: Optional[Runtime] = None,
     ) -> None:
         super().__init__()
@@ -355,5 +361,7 @@ class Simulation(RSC_Simulation):
             sentinel=sentinel,
             control=control,
             record=record,
+            user=user,
+            remote=remote,
             runtime=runtime,
         )

@@ -23,11 +23,11 @@ class RSPY_DeviceLocation {
         } else if (startsWith(device_str, "cuda:")) {
             loc.type = RSE_DEVICE_TYPE_CUDA;
             if (!isNumber(device_str.substr(5))) {
-                throw RS_InvalidArgumentException("Invalid device str: {}", device_str);
+                RS_THROW(RS_InvalidArgumentException("Invalid device str: {}", device_str));
             }
             loc.id = std::stoi(device_str.substr(5));
         } else {
-            throw RS_InvalidArgumentException("Invalid device str: {}", device_str);
+            RS_THROW(RS_InvalidArgumentException("Invalid device str: {}", device_str));
         }
     }
 
@@ -48,6 +48,6 @@ class RSPY_DeviceLocation {
 };
 
 /// Bind the device type enum and the RS_DeviceLocation wrapper.
-void initRSPYDevice(py::module &m);
+void initRSPYDevice(nb::module_ &m);
 
 #endif  // RSPY_INIT_DEVICE_H

@@ -3,36 +3,34 @@
 
 #include "utils/rspy_init_math.h"
 
-#include <pybind11/operators.h>
-
 #include <string>
 
 namespace {
 
 /// Bind the operators and member functions shared by every RS_VecND<RFloat> dimension.
 template <typename V>
-void rspyBindVecCommon(py::class_<V> &c, int dim) {
+void rspyBindVecCommon(nb::class_<V> &c, int dim) {
     c.def_static("zero", &V::zero, "Return a vector of all zeros.")
         .def_static("one", &V::one, "Return a vector of all ones.")
         .def_static(
-            "full", &V::full, py::arg("value"), "Return a vector filled with the given value."
+            "full", &V::full, nb::arg("value"), "Return a vector filled with the given value."
         )
         .def_static("highest", &V::highest, "Return a vector of the highest possible values.")
         .def_static("lowest", &V::lowest, "Return a vector of the lowest possible values.");
 
-    c.def(py::self + py::self)
-        .def(py::self - py::self)
-        .def(-py::self)
-        .def(py::self * py::self)
-        .def(py::self * RFloat())
-        .def(RFloat() * py::self)
-        .def(py::self / RFloat())
-        .def(py::self += py::self)
-        .def(py::self -= py::self)
-        .def(py::self *= RFloat())
-        .def(py::self /= RFloat())
-        .def(py::self == py::self)
-        .def(py::self != py::self);
+    c.def(nb::self + nb::self)
+        .def(nb::self - nb::self)
+        .def(-nb::self)
+        .def(nb::self * nb::self)
+        .def(nb::self * RFloat())
+        .def(RFloat() * nb::self)
+        .def(nb::self / RFloat())
+        .def(nb::self += nb::self)
+        .def(nb::self -= nb::self)
+        .def(nb::self *= RFloat())
+        .def(nb::self /= RFloat())
+        .def(nb::self == nb::self)
+        .def(nb::self != nb::self);
 
     c.def(
          "__len__", [dim](const V &) { return dim; }, "Number of components."
@@ -41,7 +39,7 @@ void rspyBindVecCommon(py::class_<V> &c, int dim) {
             "__getitem__",
             [dim](V &v, int i) {
                 if (i < 0) i += dim;
-                if (i < 0 || i >= dim) throw py::index_error();
+                if (i < 0 || i >= dim) throw nb::index_error();
                 return v[i];
             },
             "Return the component at the given index."
@@ -50,7 +48,7 @@ void rspyBindVecCommon(py::class_<V> &c, int dim) {
             "__setitem__",
             [dim](V &v, int i, RFloat value) {
                 if (i < 0) i += dim;
-                if (i < 0 || i >= dim) throw py::index_error();
+                if (i < 0 || i >= dim) throw nb::index_error();
                 v[i] = value;
             },
             "Set the component at the given index."
@@ -59,7 +57,7 @@ void rspyBindVecCommon(py::class_<V> &c, int dim) {
     c.def(
          "dot",
          [](const V &a, const V &b) { return a.dot(b); },
-         py::arg("other"),
+         nb::arg("other"),
          "Dot product with another vector."
     )
         .def(
@@ -90,8 +88,8 @@ void rspyBindVecCommon(py::class_<V> &c, int dim) {
         .def(
             "clip",
             [](V &v, RFloat low, RFloat high) { return v.clip(low, high); },
-            py::arg("low"),
-            py::arg("high"),
+            nb::arg("low"),
+            nb::arg("high"),
             "Return the vector with each component clamped to [low, high]."
         )
         .def(
@@ -109,7 +107,7 @@ void rspyBindVecCommon(py::class_<V> &c, int dim) {
         .def(
             "min",
             [](const V &a, const V &b) { return a.min(b); },
-            py::arg("other"),
+            nb::arg("other"),
             "Component-wise minimum with another vector."
         )
         .def(
@@ -118,7 +116,7 @@ void rspyBindVecCommon(py::class_<V> &c, int dim) {
         .def(
             "max",
             [](const V &a, const V &b) { return a.max(b); },
-            py::arg("other"),
+            nb::arg("other"),
             "Component-wise maximum with another vector."
         )
         .def(
@@ -130,19 +128,19 @@ void rspyBindVecCommon(py::class_<V> &c, int dim) {
         .def(
             "elem_mul",
             [](const V &a, const V &b) { return a.elemMul(b); },
-            py::arg("other"),
+            nb::arg("other"),
             "Component-wise multiplication with another vector."
         )
         .def(
             "elem_div",
             [](const V &a, const V &b) { return a.elemDiv(b); },
-            py::arg("other"),
+            nb::arg("other"),
             "Component-wise division by another vector."
         )
         .def(
             "elem_div_fast",
             [](const V &a, const V &b) { return a.elemDivFast(b); },
-            py::arg("other"),
+            nb::arg("other"),
             "Fast component-wise division by another vector."
         )
         .def(
@@ -156,19 +154,19 @@ void rspyBindVecCommon(py::class_<V> &c, int dim) {
         .def(
             "dist",
             [](const V &a, const V &b) { return a.dist(b); },
-            py::arg("other"),
+            nb::arg("other"),
             "Euclidean distance to another vector."
         )
         .def(
             "dist2",
             [](const V &a, const V &b) { return a.dist2(b); },
-            py::arg("other"),
+            nb::arg("other"),
             "Squared euclidean distance to another vector."
         )
         .def(
             "project",
             [](const V &a, const V &b) { return a.project(b); },
-            py::arg("other"),
+            nb::arg("other"),
             "Project this vector onto another vector."
         )
         .def(
@@ -179,90 +177,93 @@ void rspyBindVecCommon(py::class_<V> &c, int dim) {
         .def(
             "is_in_bound",
             [](const V &v, RFloat low, RFloat high) { return v.isInBound(low, high); },
-            py::arg("low"),
-            py::arg("high"),
+            nb::arg("low"),
+            nb::arg("high"),
             "Whether every component lies within [low, high]."
         );
 }
 
 }  // namespace
 
-void initRSPYMath(py::module &m) {
-    py::class_<RVec2rf> vec2(m, "RVec2rf", "2D float vector");
-    vec2.def(py::init<>(), "Create a zero vector.")
+void initRSPYMath(nb::module_ &m) {
+    nb::class_<RVec2rf> vec2(m, "RVec2rf", "2D float vector");
+    vec2.def(nb::init<>(), "Create a zero vector.")
         .def(
-            py::init<RFloat, RFloat>(),
-            py::arg("x"),
-            py::arg("y"),
+            nb::init<RFloat, RFloat>(),
+            nb::arg("x"),
+            nb::arg("y"),
             "Construct from individual components."
         )
         .def(
-            py::init([](const py::sequence &s) {
-                if (py::len(s) != 2) {
+            "__init__",
+            [](RVec2rf *self, const nb::sequence &s) {
+                if (nb::len(s) != 2) {
                     throw std::runtime_error("RVec2rf expects a sequence of 2 values");
                 }
-                return RVec2rf(s[0].cast<RFloat>(), s[1].cast<RFloat>());
-            }),
+                new (self) RVec2rf(nb::cast<RFloat>(s[0]), nb::cast<RFloat>(s[1]));
+            },
             "Construct from a length-2 sequence."
         )
-        .def_readwrite("x", &RVec2rf::x, "X component.")
-        .def_readwrite("y", &RVec2rf::y, "Y component.")
+        .def_rw("x", &RVec2rf::x, "X component.")
+        .def_rw("y", &RVec2rf::y, "Y component.")
         .def("__repr__", [](const RVec2rf &v) {
             return "RVec2rf(" + std::to_string(v.x) + ", " + std::to_string(v.y) + ")";
         });
     rspyBindVecCommon(vec2, 2);
-    py::implicitly_convertible<py::sequence, RVec2rf>();
+    nb::implicitly_convertible<nb::sequence, RVec2rf>();
 
-    py::class_<RVec3rf> vec3(m, "RVec3rf", "3D float vector");
-    vec3.def(py::init<>(), "Create a zero vector.")
+    nb::class_<RVec3rf> vec3(m, "RVec3rf", "3D float vector");
+    vec3.def(nb::init<>(), "Create a zero vector.")
         .def(
-            py::init<RFloat, RFloat, RFloat>(),
-            py::arg("x"),
-            py::arg("y"),
-            py::arg("z"),
+            nb::init<RFloat, RFloat, RFloat>(),
+            nb::arg("x"),
+            nb::arg("y"),
+            nb::arg("z"),
             "Construct from individual components."
         )
         .def(
-            py::init([](const py::sequence &s) {
-                if (py::len(s) != 3) {
+            "__init__",
+            [](RVec3rf *self, const nb::sequence &s) {
+                if (nb::len(s) != 3) {
                     throw std::runtime_error("RVec3rf expects a sequence of 3 values");
                 }
-                return RVec3rf(s[0].cast<RFloat>(), s[1].cast<RFloat>(), s[2].cast<RFloat>());
-            }),
+                new (self)
+                    RVec3rf(nb::cast<RFloat>(s[0]), nb::cast<RFloat>(s[1]), nb::cast<RFloat>(s[2]));
+            },
             "Construct from a length-3 sequence."
         )
-        .def_readwrite("x", &RVec3rf::x, "X component.")
-        .def_readwrite("y", &RVec3rf::y, "Y component.")
-        .def_readwrite("z", &RVec3rf::z, "Z component.")
+        .def_rw("x", &RVec3rf::x, "X component.")
+        .def_rw("y", &RVec3rf::y, "Y component.")
+        .def_rw("z", &RVec3rf::z, "Z component.")
         .def(
             "cross",
             [](const RVec3rf &a, const RVec3rf &b) { return a.cross(b); },
-            py::arg("other"),
+            nb::arg("other"),
             "Cross product with another vector."
         )
         .def(
             "rotate",
             [](RVec3rf &v, const RVec3rf &axis, RFloat angle) { return v.rotate(axis, angle); },
-            py::arg("axis"),
-            py::arg("angle"),
+            nb::arg("axis"),
+            nb::arg("angle"),
             "Rotate this vector about an axis by an angle in radians."
         )
         .def(
             "rotate_x",
             [](RVec3rf &v, RFloat angle) { return v.rotateX(angle); },
-            py::arg("angle"),
+            nb::arg("angle"),
             "Rotate this vector about the X axis by an angle in radians."
         )
         .def(
             "rotate_y",
             [](RVec3rf &v, RFloat angle) { return v.rotateY(angle); },
-            py::arg("angle"),
+            nb::arg("angle"),
             "Rotate this vector about the Y axis by an angle in radians."
         )
         .def(
             "rotate_z",
             [](RVec3rf &v, RFloat angle) { return v.rotateZ(angle); },
-            py::arg("angle"),
+            nb::arg("angle"),
             "Rotate this vector about the Z axis by an angle in radians."
         )
         .def(
@@ -280,97 +281,99 @@ void initRSPYMath(py::module &m) {
                    std::to_string(v.z) + ")";
         });
     rspyBindVecCommon(vec3, 3);
-    py::implicitly_convertible<py::sequence, RVec3rf>();
+    nb::implicitly_convertible<nb::sequence, RVec3rf>();
 
-    py::class_<RVec4rf> vec4(m, "RVec4rf", "4D float vector");
-    vec4.def(py::init<>(), "Create a zero vector.")
+    nb::class_<RVec4rf> vec4(m, "RVec4rf", "4D float vector");
+    vec4.def(nb::init<>(), "Create a zero vector.")
         .def(
-            py::init<RFloat, RFloat, RFloat, RFloat>(),
-            py::arg("x"),
-            py::arg("y"),
-            py::arg("z"),
-            py::arg("w"),
+            nb::init<RFloat, RFloat, RFloat, RFloat>(),
+            nb::arg("x"),
+            nb::arg("y"),
+            nb::arg("z"),
+            nb::arg("w"),
             "Construct from individual components."
         )
         .def(
-            py::init([](const py::sequence &s) {
-                if (py::len(s) != 4) {
+            "__init__",
+            [](RVec4rf *self, const nb::sequence &s) {
+                if (nb::len(s) != 4) {
                     throw std::runtime_error("RVec4rf expects a sequence of 4 values");
                 }
-                return RVec4rf(
-                    s[0].cast<RFloat>(),
-                    s[1].cast<RFloat>(),
-                    s[2].cast<RFloat>(),
-                    s[3].cast<RFloat>()
+                new (self) RVec4rf(
+                    nb::cast<RFloat>(s[0]),
+                    nb::cast<RFloat>(s[1]),
+                    nb::cast<RFloat>(s[2]),
+                    nb::cast<RFloat>(s[3])
                 );
-            }),
+            },
             "Construct from a length-4 sequence."
         )
-        .def_readwrite("x", &RVec4rf::x, "X component.")
-        .def_readwrite("y", &RVec4rf::y, "Y component.")
-        .def_readwrite("z", &RVec4rf::z, "Z component.")
-        .def_readwrite("w", &RVec4rf::w, "W component.")
+        .def_rw("x", &RVec4rf::x, "X component.")
+        .def_rw("y", &RVec4rf::y, "Y component.")
+        .def_rw("z", &RVec4rf::z, "Z component.")
+        .def_rw("w", &RVec4rf::w, "W component.")
         .def("__repr__", [](const RVec4rf &v) {
             return "RVec4rf(" + std::to_string(v.x) + ", " + std::to_string(v.y) + ", " +
                    std::to_string(v.z) + ", " + std::to_string(v.w) + ")";
         });
     rspyBindVecCommon(vec4, 4);
-    py::implicitly_convertible<py::sequence, RVec4rf>();
+    nb::implicitly_convertible<nb::sequence, RVec4rf>();
 
-    py::class_<RQuat3rf>(m, "RQuat3rf", "3D float quaternion")
-        .def(py::init<>(), "Create a zero quaternion.")
+    nb::class_<RQuat3rf>(m, "RQuat3rf", "3D float quaternion")
+        .def(nb::init<>(), "Create a zero quaternion.")
         .def(
-            py::init<RFloat, RFloat, RFloat, RFloat>(),
-            py::arg("x"),
-            py::arg("y"),
-            py::arg("z"),
-            py::arg("w"),
+            nb::init<RFloat, RFloat, RFloat, RFloat>(),
+            nb::arg("x"),
+            nb::arg("y"),
+            nb::arg("z"),
+            nb::arg("w"),
             "Construct from individual components."
         )
         .def(
-            py::init<RFloat, const RVec3rf &>(),
-            py::arg("angle"),
-            py::arg("axis"),
+            nb::init<RFloat, const RVec3rf &>(),
+            nb::arg("angle"),
+            nb::arg("axis"),
             "Construct a rotation of angle radians about the given axis."
         )
         .def(
-            py::init<const RVec3rf &, const RVec3rf &>(),
-            py::arg("from_direction"),
-            py::arg("to_direction"),
+            nb::init<const RVec3rf &, const RVec3rf &>(),
+            nb::arg("from_direction"),
+            nb::arg("to_direction"),
             "Construct the rotation that maps one direction onto another."
         )
         .def(
-            py::init([](const py::sequence &s) {
-                if (py::len(s) != 4) {
+            "__init__",
+            [](RQuat3rf *self, const nb::sequence &s) {
+                if (nb::len(s) != 4) {
                     throw std::runtime_error("RQuat3rf expects a sequence of 4 values");
                 }
-                return RQuat3rf(
-                    s[0].cast<RFloat>(),
-                    s[1].cast<RFloat>(),
-                    s[2].cast<RFloat>(),
-                    s[3].cast<RFloat>()
+                new (self) RQuat3rf(
+                    nb::cast<RFloat>(s[0]),
+                    nb::cast<RFloat>(s[1]),
+                    nb::cast<RFloat>(s[2]),
+                    nb::cast<RFloat>(s[3])
                 );
-            }),
+            },
             "Construct from a length-4 sequence."
         )
         .def_static("unit", &RQuat3rf::unit, "Return the identity quaternion.")
-        .def_readwrite("x", &RQuat3rf::x, "X component.")
-        .def_readwrite("y", &RQuat3rf::y, "Y component.")
-        .def_readwrite("z", &RQuat3rf::z, "Z component.")
-        .def_readwrite("w", &RQuat3rf::w, "W (scalar) component.")
+        .def_rw("x", &RQuat3rf::x, "X component.")
+        .def_rw("y", &RQuat3rf::y, "Y component.")
+        .def_rw("z", &RQuat3rf::z, "Z component.")
+        .def_rw("w", &RQuat3rf::w, "W (scalar) component.")
         .def(
-            "__add__", [](RQuat3rf a, const RQuat3rf &b) { return a + b; }, py::is_operator()
+            "__add__", [](RQuat3rf a, const RQuat3rf &b) { return a + b; }, nb::is_operator()
         )
         .def(
-            "__sub__", [](RQuat3rf a, const RQuat3rf &b) { return a - b; }, py::is_operator()
+            "__sub__", [](RQuat3rf a, const RQuat3rf &b) { return a - b; }, nb::is_operator()
         )
-        .def(py::self * py::self)
-        .def(py::self * RFloat())
-        .def(RFloat() * py::self)
-        .def(py::self += py::self)
-        .def(py::self -= py::self)
-        .def(py::self == py::self)
-        .def(py::self != py::self)
+        .def(nb::self * nb::self)
+        .def(nb::self * RFloat())
+        .def(RFloat() * nb::self)
+        .def(nb::self += nb::self)
+        .def(nb::self -= nb::self)
+        .def(nb::self == nb::self)
+        .def(nb::self != nb::self)
         .def(
             "to_vec",
             [](const RQuat3rf &q) { return q.toVec(); },
@@ -400,8 +403,8 @@ void initRSPYMath(py::module &m) {
         .def(
             "slerp",
             [](const RQuat3rf &q, const RQuat3rf &to, RFloat t) { return q.slerp(to, t); },
-            py::arg("to"),
-            py::arg("t"),
+            nb::arg("to"),
+            nb::arg("t"),
             "Spherical linear interpolation toward another quaternion by t."
         )
         .def(
@@ -443,13 +446,13 @@ void initRSPYMath(py::module &m) {
         .def(
             "rotate_vec3d",
             [](const RQuat3rf &q, const RVec3rf &v) { return q.rotateVec3D(v); },
-            py::arg("vector"),
+            nb::arg("vector"),
             "Rotate a vector by this quaternion."
         )
         .def(
             "rotate_vec3d_inv",
             [](const RQuat3rf &q, const RVec3rf &v) { return q.rotateVec3DInv(v); },
-            py::arg("vector"),
+            nb::arg("vector"),
             "Rotate a vector by the inverse of this quaternion."
         )
         .def(
@@ -475,89 +478,91 @@ void initRSPYMath(py::module &m) {
         .def(
             "from_rotation_matrix",
             [](RQuat3rf &q, const RMat3rf &mat) { return q.fromRotationMatrix(mat); },
-            py::arg("matrix"),
+            nb::arg("matrix"),
             "Set this quaternion from a rotation matrix."
         )
         .def(
             "from_rotation_vector",
             [](RQuat3rf &q, const RVec3rf &vec) { return q.fromRotationVector(vec); },
-            py::arg("vector"),
+            nb::arg("vector"),
             "Set this quaternion from an axis-angle rotation vector."
         )
         .def(
             "from_angle_to_pos_x",
             [](RQuat3rf &q, const RVec3rf &vec) { return q.fromAngleToPosX(vec); },
-            py::arg("rotate_from"),
+            nb::arg("rotate_from"),
             "Set this quaternion to the rotation from the given direction to +X."
         )
         .def("__repr__", [](const RQuat3rf &q) {
             return "RQuat3rf(" + std::to_string(q.x) + ", " + std::to_string(q.y) + ", " +
                    std::to_string(q.z) + ", " + std::to_string(q.w) + ")";
         });
-    py::implicitly_convertible<py::sequence, RQuat3rf>();
+    nb::implicitly_convertible<nb::sequence, RQuat3rf>();
 
-    py::class_<RMat3rf>(m, "RMat3rf", "3x3 float matrix (row-major)")
-        .def(py::init<>(), "Create a zero matrix.")
+    nb::class_<RMat3rf>(m, "RMat3rf", "3x3 float matrix (row-major)")
+        .def(nb::init<>(), "Create a zero matrix.")
         .def(
-            py::init<RFloat, RFloat, RFloat, RFloat, RFloat, RFloat, RFloat, RFloat, RFloat>(),
-            py::arg("m00"),
-            py::arg("m01"),
-            py::arg("m02"),
-            py::arg("m10"),
-            py::arg("m11"),
-            py::arg("m12"),
-            py::arg("m20"),
-            py::arg("m21"),
-            py::arg("m22"),
+            nb::init<RFloat, RFloat, RFloat, RFloat, RFloat, RFloat, RFloat, RFloat, RFloat>(),
+            nb::arg("m00"),
+            nb::arg("m01"),
+            nb::arg("m02"),
+            nb::arg("m10"),
+            nb::arg("m11"),
+            nb::arg("m12"),
+            nb::arg("m20"),
+            nb::arg("m21"),
+            nb::arg("m22"),
             "Construct from individual elements in row-major order."
         )
         .def(
-            py::init([](const RVec3rf &r0, const RVec3rf &r1, const RVec3rf &r2) {
-                return RMat3rf(r0, r1, r2);
-            }),
-            py::arg("row0"),
-            py::arg("row1"),
-            py::arg("row2"),
+            "__init__",
+            [](RMat3rf *self, const RVec3rf &r0, const RVec3rf &r1, const RVec3rf &r2) {
+                new (self) RMat3rf(r0, r1, r2);
+            },
+            nb::arg("row0"),
+            nb::arg("row1"),
+            nb::arg("row2"),
             "Construct from three row vectors."
         )
         .def(
-            py::init([](const py::sequence &s) {
+            "__init__",
+            [](RMat3rf *self, const nb::sequence &s) {
                 RFloat e[9];
-                if (py::len(s) == 9) {
-                    for (int i = 0; i < 9; ++i) e[i] = s[i].cast<RFloat>();
-                } else if (py::len(s) == 3) {
+                if (nb::len(s) == 9) {
+                    for (int i = 0; i < 9; ++i) e[i] = nb::cast<RFloat>(s[i]);
+                } else if (nb::len(s) == 3) {
                     for (int r = 0; r < 3; ++r) {
-                        py::sequence row = py::reinterpret_borrow<py::sequence>(s[r]);
-                        if (py::len(row) != 3) {
+                        nb::sequence row = nb::borrow<nb::sequence>(s[r]);
+                        if (nb::len(row) != 3) {
                             throw std::runtime_error("RMat3rf rows must each have 3 values");
                         }
-                        for (int c = 0; c < 3; ++c) e[r * 3 + c] = row[c].cast<RFloat>();
+                        for (int c = 0; c < 3; ++c) e[r * 3 + c] = nb::cast<RFloat>(row[c]);
                     }
                 } else {
                     throw std::runtime_error("RMat3rf expects 9 values or 3 rows of 3 values");
                 }
-                return RMat3rf(e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8]);
-            }),
+                new (self) RMat3rf(e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8]);
+            },
             "Construct from a flat 9-element sequence or three rows of 3 values."
         )
         .def_static("zero", &RMat3rf::zero, "Create a zero matrix.")
         .def_static("eye", &RMat3rf::eye, "Create an identity matrix.")
         .def_static(
-            "full", &RMat3rf::full, py::arg("value"), "Create a matrix filled with the given value."
+            "full", &RMat3rf::full, nb::arg("value"), "Create a matrix filled with the given value."
         )
         .def_static(
             "diagonal",
             &RMat3rf::diagonal,
-            py::arg("m00"),
-            py::arg("m11"),
-            py::arg("m22"),
+            nb::arg("m00"),
+            nb::arg("m11"),
+            nb::arg("m22"),
             "Create a diagonal matrix from three elements."
         )
         .def(
             "__getitem__",
             [](const RMat3rf &self, std::pair<int, int> idx) {
                 if (idx.first < 0 || idx.first >= 3 || idx.second < 0 || idx.second >= 3) {
-                    throw py::index_error("RMat3rf index out of range");
+                    throw nb::index_error("RMat3rf index out of range");
                 }
                 return self[idx.first][idx.second];
             },
@@ -568,9 +573,9 @@ void initRSPYMath(py::module &m) {
             [](const RMat3rf &self, int row) {
                 if (row < 0) row += 3;
                 if (row < 0 || row >= 3) {
-                    throw py::index_error("RMat3rf row index out of range");
+                    throw nb::index_error("RMat3rf row index out of range");
                 }
-                py::list out;
+                nb::list out;
                 for (int c = 0; c < 3; ++c) out.append(self(row, c));
                 return out;
             },
@@ -580,7 +585,7 @@ void initRSPYMath(py::module &m) {
             "__setitem__",
             [](RMat3rf &self, std::pair<int, int> idx, RFloat v) {
                 if (idx.first < 0 || idx.first >= 3 || idx.second < 0 || idx.second >= 3) {
-                    throw py::index_error("RMat3rf index out of range");
+                    throw nb::index_error("RMat3rf index out of range");
                 }
                 self[idx.first][idx.second] = v;
             },
@@ -590,20 +595,20 @@ void initRSPYMath(py::module &m) {
             "__call__",
             [](const RMat3rf &self, int row, int col) {
                 if (row < 0 || row >= 3 || col < 0 || col >= 3) {
-                    throw py::index_error("RMat3rf index out of range");
+                    throw nb::index_error("RMat3rf index out of range");
                 }
                 return self(row, col);
             },
-            py::arg("row"),
-            py::arg("col"),
+            nb::arg("row"),
+            nb::arg("col"),
             "Return the element at (row, col)."
         )
         .def(
             "to_list",
             [](const RMat3rf &self) {
-                py::list rows;
+                nb::list rows;
                 for (int r = 0; r < 3; ++r) {
-                    py::list row;
+                    nb::list row;
                     for (int c = 0; c < 3; ++c) row.append(self(r, c));
                     rows.append(row);
                 }
@@ -613,35 +618,35 @@ void initRSPYMath(py::module &m) {
         )
         .def(
             "from_list",
-            [](RMat3rf &self, const py::sequence &rows) {
-                if (py::len(rows) != 3) {
-                    throw py::value_error("RMat3rf.from_list expects 3 rows");
+            [](RMat3rf &self, const nb::sequence &rows) {
+                if (nb::len(rows) != 3) {
+                    throw nb::value_error("RMat3rf.from_list expects 3 rows");
                 }
                 for (int r = 0; r < 3; ++r) {
-                    py::sequence row = py::reinterpret_borrow<py::sequence>(rows[r]);
-                    if (py::len(row) != 3) {
-                        throw py::value_error("RMat3rf.from_list expects 3 columns per row");
+                    nb::sequence row = nb::borrow<nb::sequence>(rows[r]);
+                    if (nb::len(row) != 3) {
+                        throw nb::value_error("RMat3rf.from_list expects 3 columns per row");
                     }
-                    for (int c = 0; c < 3; ++c) self[r][c] = row[c].cast<RFloat>();
+                    for (int c = 0; c < 3; ++c) self[r][c] = nb::cast<RFloat>(row[c]);
                 }
             },
             "Set the matrix from three rows of three values (plain lists, tuples, or RVec3rf)."
         )
-        .def(py::self + py::self)
-        .def(py::self - py::self)
-        .def(-py::self)
-        .def(py::self * py::self)
-        .def(py::self * RVec3rf())
-        .def(RVec3rf() * py::self)
-        .def(py::self * RFloat())
-        .def(RFloat() * py::self)
-        .def(py::self / RFloat())
-        .def(py::self += py::self)
-        .def(py::self -= py::self)
-        .def(py::self *= RFloat())
-        .def(py::self /= RFloat())
-        .def(py::self == py::self)
-        .def(py::self != py::self)
+        .def(nb::self + nb::self)
+        .def(nb::self - nb::self)
+        .def(-nb::self)
+        .def(nb::self * nb::self)
+        .def(nb::self * RVec3rf())
+        .def(RVec3rf() * nb::self)
+        .def(nb::self * RFloat())
+        .def(RFloat() * nb::self)
+        .def(nb::self / RFloat())
+        .def(nb::self += nb::self)
+        .def(nb::self -= nb::self)
+        .def(nb::self *= RFloat())
+        .def(nb::self /= RFloat())
+        .def(nb::self == nb::self)
+        .def(nb::self != nb::self)
         .def(
             "transpose",
             [](const RMat3rf &self) { return self.transpose(); },
@@ -672,7 +677,7 @@ void initRSPYMath(py::module &m) {
             [](const RMat3rf &self, RFloat eigen_value) {
                 return self.symmetricEigenVector(eigen_value);
             },
-            py::arg("eigen_value"),
+            nb::arg("eigen_value"),
             "Eigenvector for the given eigenvalue of this symmetric matrix."
         )
         .def(
@@ -687,43 +692,45 @@ void initRSPYMath(py::module &m) {
                    std::to_string(m(2, 0)) + ", " + std::to_string(m(2, 1)) + ", " +
                    std::to_string(m(2, 2)) + "]])";
         });
-    py::implicitly_convertible<py::sequence, RMat3rf>();
+    nb::implicitly_convertible<nb::sequence, RMat3rf>();
 
-    py::class_<RColor3b>(m, "RColor3b", "24-bit RGB color")
-        .def(py::init<>(), "Create a zero color.")
+    nb::class_<RColor3b>(m, "RColor3b", "24-bit RGB color")
+        .def(nb::init<>(), "Create a zero color.")
         .def(
-            py::init<RByte, RByte, RByte>(),
-            py::arg("r"),
-            py::arg("g"),
-            py::arg("b"),
+            nb::init<RByte, RByte, RByte>(),
+            nb::arg("r"),
+            nb::arg("g"),
+            nb::arg("b"),
             "Construct from individual channels."
         )
         .def(
-            py::init([](const py::sequence &s) {
-                if (py::len(s) != 3) {
+            "__init__",
+            [](RColor3b *self, const nb::sequence &s) {
+                if (nb::len(s) != 3) {
                     throw std::runtime_error("RColor3b expects a sequence of 3 values");
                 }
-                return RColor3b(s[0].cast<RByte>(), s[1].cast<RByte>(), s[2].cast<RByte>());
-            }),
+                new (self)
+                    RColor3b(nb::cast<RByte>(s[0]), nb::cast<RByte>(s[1]), nb::cast<RByte>(s[2]));
+            },
             "Construct from a length-3 sequence."
         )
         .def_static("zero", &RColor3b::zero, "Return a color of all zeros.")
-        .def_readwrite("r", &RColor3b::r, "Red channel.")
-        .def_readwrite("g", &RColor3b::g, "Green channel.")
-        .def_readwrite("b", &RColor3b::b, "Blue channel.")
-        .def(py::self + py::self)
-        .def(py::self - py::self)
-        .def(-py::self)
-        .def(py::self * py::self)
-        .def(py::self * RByte())
-        .def(RByte() * py::self)
-        .def(py::self / RByte())
-        .def(py::self += py::self)
-        .def(py::self -= py::self)
-        .def(py::self *= RByte())
-        .def(py::self /= RByte())
-        .def(py::self == py::self)
-        .def(py::self != py::self)
+        .def_rw("r", &RColor3b::r, "Red channel.")
+        .def_rw("g", &RColor3b::g, "Green channel.")
+        .def_rw("b", &RColor3b::b, "Blue channel.")
+        .def(nb::self + nb::self)
+        .def(nb::self - nb::self)
+        .def(-nb::self)
+        .def(nb::self * nb::self)
+        .def(nb::self * RByte())
+        .def(RByte() * nb::self)
+        .def(nb::self / RByte())
+        .def(nb::self += nb::self)
+        .def(nb::self -= nb::self)
+        .def(nb::self *= RByte())
+        .def(nb::self /= RByte())
+        .def(nb::self == nb::self)
+        .def(nb::self != nb::self)
         .def(
             "__getitem__",
             [](const RColor3b &c, int i) { return c[i]; },
@@ -748,43 +755,45 @@ void initRSPYMath(py::module &m) {
             return "RColor3b(" + std::to_string(c.r) + ", " + std::to_string(c.g) + ", " +
                    std::to_string(c.b) + ")";
         });
-    py::implicitly_convertible<py::sequence, RColor3b>();
+    nb::implicitly_convertible<nb::sequence, RColor3b>();
 
-    py::class_<RColor3f>(m, "RColor3f", "float RGB color")
-        .def(py::init<>(), "Create a zero color.")
+    nb::class_<RColor3f>(m, "RColor3f", "float RGB color")
+        .def(nb::init<>(), "Create a zero color.")
         .def(
-            py::init<float, float, float>(),
-            py::arg("r"),
-            py::arg("g"),
-            py::arg("b"),
+            nb::init<float, float, float>(),
+            nb::arg("r"),
+            nb::arg("g"),
+            nb::arg("b"),
             "Construct from individual channels."
         )
         .def(
-            py::init([](const py::sequence &s) {
-                if (py::len(s) != 3) {
+            "__init__",
+            [](RColor3f *self, const nb::sequence &s) {
+                if (nb::len(s) != 3) {
                     throw std::runtime_error("RColor3f expects a sequence of 3 values");
                 }
-                return RColor3f(s[0].cast<float>(), s[1].cast<float>(), s[2].cast<float>());
-            }),
+                new (self)
+                    RColor3f(nb::cast<float>(s[0]), nb::cast<float>(s[1]), nb::cast<float>(s[2]));
+            },
             "Construct from a length-3 sequence."
         )
         .def_static("zero", &RColor3f::zero, "Return a color of all zeros.")
-        .def_readwrite("r", &RColor3f::r, "Red channel.")
-        .def_readwrite("g", &RColor3f::g, "Green channel.")
-        .def_readwrite("b", &RColor3f::b, "Blue channel.")
-        .def(py::self + py::self)
-        .def(py::self - py::self)
-        .def(-py::self)
-        .def(py::self * py::self)
-        .def(py::self * float())
-        .def(float() * py::self)
-        .def(py::self / float())
-        .def(py::self += py::self)
-        .def(py::self -= py::self)
-        .def(py::self *= float())
-        .def(py::self /= float())
-        .def(py::self == py::self)
-        .def(py::self != py::self)
+        .def_rw("r", &RColor3f::r, "Red channel.")
+        .def_rw("g", &RColor3f::g, "Green channel.")
+        .def_rw("b", &RColor3f::b, "Blue channel.")
+        .def(nb::self + nb::self)
+        .def(nb::self - nb::self)
+        .def(-nb::self)
+        .def(nb::self * nb::self)
+        .def(nb::self * float())
+        .def(float() * nb::self)
+        .def(nb::self / float())
+        .def(nb::self += nb::self)
+        .def(nb::self -= nb::self)
+        .def(nb::self *= float())
+        .def(nb::self /= float())
+        .def(nb::self == nb::self)
+        .def(nb::self != nb::self)
         .def(
             "__getitem__",
             [](const RColor3f &c, int i) { return c[i]; },
@@ -824,34 +833,35 @@ void initRSPYMath(py::module &m) {
             return "RColor3f(" + std::to_string(c.r) + ", " + std::to_string(c.g) + ", " +
                    std::to_string(c.b) + ")";
         });
-    py::implicitly_convertible<py::sequence, RColor3f>();
+    nb::implicitly_convertible<nb::sequence, RColor3f>();
 
-    auto bound_rf = py::class_<RBound3rf>(m, "RBound3rf", "3D float bounding box");
-    bound_rf.def(py::init<>(), "Default constructor.")
+    auto bound_rf = nb::class_<RBound3rf>(m, "RBound3rf", "3D float bounding box");
+    bound_rf.def(nb::init<>(), "Default constructor.")
         .def(
-            py::init<RFloat, RFloat, RFloat, RFloat, RFloat, RFloat>(),
-            py::arg("min_x"),
-            py::arg("min_y"),
-            py::arg("min_z"),
-            py::arg("max_x"),
-            py::arg("max_y"),
-            py::arg("max_z"),
+            nb::init<RFloat, RFloat, RFloat, RFloat, RFloat, RFloat>(),
+            nb::arg("min_x"),
+            nb::arg("min_y"),
+            nb::arg("min_z"),
+            nb::arg("max_x"),
+            nb::arg("max_y"),
+            nb::arg("max_z"),
             "Construct from individual min and max values."
         )
         .def(
-            py::init([](const py::sequence &s) {
-                if (py::len(s) != 6) {
+            "__init__",
+            [](RBound3rf *self, const nb::sequence &s) {
+                if (nb::len(s) != 6) {
                     throw std::runtime_error("RBound3rf expects a sequence of 6 values");
                 }
-                return RBound3rf(
-                    s[0].cast<RFloat>(),
-                    s[1].cast<RFloat>(),
-                    s[2].cast<RFloat>(),
-                    s[3].cast<RFloat>(),
-                    s[4].cast<RFloat>(),
-                    s[5].cast<RFloat>()
+                new (self) RBound3rf(
+                    nb::cast<RFloat>(s[0]),
+                    nb::cast<RFloat>(s[1]),
+                    nb::cast<RFloat>(s[2]),
+                    nb::cast<RFloat>(s[3]),
+                    nb::cast<RFloat>(s[4]),
+                    nb::cast<RFloat>(s[5])
                 );
-            }),
+            },
             "Construct from a length-6 sequence."
         )
         .def_static("zero", &RBound3rf::zero, "Return a bound with all dimensions set to zero.")
@@ -859,12 +869,12 @@ void initRSPYMath(py::module &m) {
         .def_static(
             "highest", &RBound3rf::highest, "Return a bound of the highest possible values."
         )
-        .def_readwrite("min_x", &RBound3rf::min_x, "Minimum X.")
-        .def_readwrite("max_x", &RBound3rf::max_x, "Maximum X.")
-        .def_readwrite("min_y", &RBound3rf::min_y, "Minimum Y.")
-        .def_readwrite("max_y", &RBound3rf::max_y, "Maximum Y.")
-        .def_readwrite("min_z", &RBound3rf::min_z, "Minimum Z.")
-        .def_readwrite("max_z", &RBound3rf::max_z, "Maximum Z.")
+        .def_rw("min_x", &RBound3rf::min_x, "Minimum X.")
+        .def_rw("max_x", &RBound3rf::max_x, "Maximum X.")
+        .def_rw("min_y", &RBound3rf::min_y, "Minimum Y.")
+        .def_rw("max_y", &RBound3rf::max_y, "Maximum Y.")
+        .def_rw("min_z", &RBound3rf::min_z, "Minimum Z.")
+        .def_rw("max_z", &RBound3rf::max_z, "Maximum Z.")
         .def(
             "is_valid",
             [](const RBound3rf &b) { return b.isValid(); },
@@ -876,57 +886,57 @@ void initRSPYMath(py::module &m) {
         .def(
             "is_containing",
             [](const RBound3rf &b, const RBound3rf &other) { return b.isContaining(other); },
-            py::arg("bound"),
+            nb::arg("bound"),
             "Whether this bound contains another bound."
         )
         .def(
             "is_containing",
             [](const RBound3rf &b, const RVec3rf &point) { return b.isContaining(point); },
-            py::arg("point"),
+            nb::arg("point"),
             "Whether this bound contains a point."
         )
         .def(
             "is_intersecting",
             [](const RBound3rf &b, const RBound3rf &other) { return b.isIntersecting(other); },
-            py::arg("bound"),
+            nb::arg("bound"),
             "Whether this bound intersects another bound."
         )
         .def(
             "union_with",
             [](const RBound3rf &b, const RBound3rf &other) { return b.unionWith(other); },
-            py::arg("bound"),
+            nb::arg("bound"),
             "Return the union of this bound and another bound."
         )
         .def(
             "intersection_with",
             [](const RBound3rf &b, const RBound3rf &other) { return b.intersectionWith(other); },
-            py::arg("bound"),
+            nb::arg("bound"),
             "Return the intersection of this bound and another bound."
         )
-        .def(py::self == py::self)
-        .def(py::self != py::self)
+        .def(nb::self == nb::self)
+        .def(nb::self != nb::self)
         .def(
             "expand",
             [](RBound3rf &b, RFloat amount) { return b.expand(amount); },
-            py::arg("amount"),
+            nb::arg("amount"),
             "Expand the bound by a fixed amount in all directions."
         )
         .def(
             "expand",
             [](RBound3rf &b, const RVec3rf &amount) { return b.expand(amount); },
-            py::arg("amount"),
+            nb::arg("amount"),
             "Expand the bound by per-axis amounts."
         )
         .def(
             "shift",
             [](RBound3rf &b, const RVec3rf &vector) { return b.shift(vector); },
-            py::arg("vector"),
+            nb::arg("vector"),
             "Shift the bound by a vector."
         )
         .def(
             "extend",
             [](RBound3rf &b, const RVec3rf &point) { return b.extend(point); },
-            py::arg("point"),
+            nb::arg("point"),
             "Extend the bound to include a point."
         )
         .def(
@@ -952,7 +962,7 @@ void initRSPYMath(py::module &m) {
         .def(
             "closest_point",
             [](const RBound3rf &b, const RVec3rf &point) { return b.closestPoint(point); },
-            py::arg("point"),
+            nb::arg("point"),
             "Return the closest point on the bound to a point."
         )
         .def("__repr__", [](const RBound3rf &b) {
@@ -960,34 +970,35 @@ void initRSPYMath(py::module &m) {
                    std::to_string(b.min_z) + ", " + std::to_string(b.max_x) + ", " +
                    std::to_string(b.max_y) + ", " + std::to_string(b.max_z) + ")";
         });
-    py::implicitly_convertible<py::sequence, RBound3rf>();
+    nb::implicitly_convertible<nb::sequence, RBound3rf>();
 
-    auto bound_rui = py::class_<RBound3rui>(m, "RBound3rui", "3D unsigned-integer bounding box");
-    bound_rui.def(py::init<>(), "Default constructor.")
+    auto bound_rui = nb::class_<RBound3rui>(m, "RBound3rui", "3D unsigned-integer bounding box");
+    bound_rui.def(nb::init<>(), "Default constructor.")
         .def(
-            py::init<RIndex, RIndex, RIndex, RIndex, RIndex, RIndex>(),
-            py::arg("min_x"),
-            py::arg("min_y"),
-            py::arg("min_z"),
-            py::arg("max_x"),
-            py::arg("max_y"),
-            py::arg("max_z"),
+            nb::init<RIndex, RIndex, RIndex, RIndex, RIndex, RIndex>(),
+            nb::arg("min_x"),
+            nb::arg("min_y"),
+            nb::arg("min_z"),
+            nb::arg("max_x"),
+            nb::arg("max_y"),
+            nb::arg("max_z"),
             "Construct from individual min and max values."
         )
         .def(
-            py::init([](const py::sequence &s) {
-                if (py::len(s) != 6) {
+            "__init__",
+            [](RBound3rui *self, const nb::sequence &s) {
+                if (nb::len(s) != 6) {
                     throw std::runtime_error("RBound3rui expects a sequence of 6 values");
                 }
-                return RBound3rui(
-                    s[0].cast<RIndex>(),
-                    s[1].cast<RIndex>(),
-                    s[2].cast<RIndex>(),
-                    s[3].cast<RIndex>(),
-                    s[4].cast<RIndex>(),
-                    s[5].cast<RIndex>()
+                new (self) RBound3rui(
+                    nb::cast<RIndex>(s[0]),
+                    nb::cast<RIndex>(s[1]),
+                    nb::cast<RIndex>(s[2]),
+                    nb::cast<RIndex>(s[3]),
+                    nb::cast<RIndex>(s[4]),
+                    nb::cast<RIndex>(s[5])
                 );
-            }),
+            },
             "Construct from a length-6 sequence."
         )
         .def_static("zero", &RBound3rui::zero, "Return a bound with all dimensions set to zero.")
@@ -995,12 +1006,12 @@ void initRSPYMath(py::module &m) {
         .def_static(
             "highest", &RBound3rui::highest, "Return a bound of the highest possible values."
         )
-        .def_readwrite("min_x", &RBound3rui::min_x, "Minimum X.")
-        .def_readwrite("max_x", &RBound3rui::max_x, "Maximum X.")
-        .def_readwrite("min_y", &RBound3rui::min_y, "Minimum Y.")
-        .def_readwrite("max_y", &RBound3rui::max_y, "Maximum Y.")
-        .def_readwrite("min_z", &RBound3rui::min_z, "Minimum Z.")
-        .def_readwrite("max_z", &RBound3rui::max_z, "Maximum Z.")
+        .def_rw("min_x", &RBound3rui::min_x, "Minimum X.")
+        .def_rw("max_x", &RBound3rui::max_x, "Maximum X.")
+        .def_rw("min_y", &RBound3rui::min_y, "Minimum Y.")
+        .def_rw("max_y", &RBound3rui::max_y, "Maximum Y.")
+        .def_rw("min_z", &RBound3rui::min_z, "Minimum Z.")
+        .def_rw("max_z", &RBound3rui::max_z, "Maximum Z.")
         .def(
             "is_valid",
             [](const RBound3rui &b) { return b.isValid(); },
@@ -1012,33 +1023,33 @@ void initRSPYMath(py::module &m) {
         .def(
             "is_containing",
             [](const RBound3rui &b, const RBound3rui &other) { return b.isContaining(other); },
-            py::arg("bound"),
+            nb::arg("bound"),
             "Whether this bound contains another bound."
         )
         .def(
             "is_intersecting",
             [](const RBound3rui &b, const RBound3rui &other) { return b.isIntersecting(other); },
-            py::arg("bound"),
+            nb::arg("bound"),
             "Whether this bound intersects another bound."
         )
         .def(
             "union_with",
             [](const RBound3rui &b, const RBound3rui &other) { return b.unionWith(other); },
-            py::arg("bound"),
+            nb::arg("bound"),
             "Return the union of this bound and another bound."
         )
         .def(
             "intersection_with",
             [](const RBound3rui &b, const RBound3rui &other) { return b.intersectionWith(other); },
-            py::arg("bound"),
+            nb::arg("bound"),
             "Return the intersection of this bound and another bound."
         )
-        .def(py::self == py::self)
-        .def(py::self != py::self)
+        .def(nb::self == nb::self)
+        .def(nb::self != nb::self)
         .def(
             "expand",
             [](RBound3rui &b, RIndex amount) { return b.expand(amount); },
-            py::arg("amount"),
+            nb::arg("amount"),
             "Expand the bound by a fixed amount in all directions."
         )
         .def("__repr__", [](const RBound3rui &b) {
@@ -1046,40 +1057,41 @@ void initRSPYMath(py::module &m) {
                    std::to_string(b.min_z) + ", " + std::to_string(b.max_x) + ", " +
                    std::to_string(b.max_y) + ", " + std::to_string(b.max_z) + ")";
         });
-    py::implicitly_convertible<py::sequence, RBound3rui>();
+    nb::implicitly_convertible<nb::sequence, RBound3rui>();
 
-    auto bound_ri = py::class_<RBound3ri>(m, "RBound3ri", "3D signed-integer bounding box");
-    bound_ri.def(py::init<>(), "Default constructor.")
+    auto bound_ri = nb::class_<RBound3ri>(m, "RBound3ri", "3D signed-integer bounding box");
+    bound_ri.def(nb::init<>(), "Default constructor.")
         .def(
-            py::init<
+            nb::init<
                 RSignedIndex,
                 RSignedIndex,
                 RSignedIndex,
                 RSignedIndex,
                 RSignedIndex,
                 RSignedIndex>(),
-            py::arg("min_x"),
-            py::arg("min_y"),
-            py::arg("min_z"),
-            py::arg("max_x"),
-            py::arg("max_y"),
-            py::arg("max_z"),
+            nb::arg("min_x"),
+            nb::arg("min_y"),
+            nb::arg("min_z"),
+            nb::arg("max_x"),
+            nb::arg("max_y"),
+            nb::arg("max_z"),
             "Construct from individual min and max values."
         )
         .def(
-            py::init([](const py::sequence &s) {
-                if (py::len(s) != 6) {
+            "__init__",
+            [](RBound3ri *self, const nb::sequence &s) {
+                if (nb::len(s) != 6) {
                     throw std::runtime_error("RBound3ri expects a sequence of 6 values");
                 }
-                return RBound3ri(
-                    s[0].cast<RSignedIndex>(),
-                    s[1].cast<RSignedIndex>(),
-                    s[2].cast<RSignedIndex>(),
-                    s[3].cast<RSignedIndex>(),
-                    s[4].cast<RSignedIndex>(),
-                    s[5].cast<RSignedIndex>()
+                new (self) RBound3ri(
+                    nb::cast<RSignedIndex>(s[0]),
+                    nb::cast<RSignedIndex>(s[1]),
+                    nb::cast<RSignedIndex>(s[2]),
+                    nb::cast<RSignedIndex>(s[3]),
+                    nb::cast<RSignedIndex>(s[4]),
+                    nb::cast<RSignedIndex>(s[5])
                 );
-            }),
+            },
             "Construct from a length-6 sequence."
         )
         .def_static("zero", &RBound3ri::zero, "Return a bound with all dimensions set to zero.")
@@ -1087,12 +1099,12 @@ void initRSPYMath(py::module &m) {
         .def_static(
             "highest", &RBound3ri::highest, "Return a bound of the highest possible values."
         )
-        .def_readwrite("min_x", &RBound3ri::min_x, "Minimum X.")
-        .def_readwrite("max_x", &RBound3ri::max_x, "Maximum X.")
-        .def_readwrite("min_y", &RBound3ri::min_y, "Minimum Y.")
-        .def_readwrite("max_y", &RBound3ri::max_y, "Maximum Y.")
-        .def_readwrite("min_z", &RBound3ri::min_z, "Minimum Z.")
-        .def_readwrite("max_z", &RBound3ri::max_z, "Maximum Z.")
+        .def_rw("min_x", &RBound3ri::min_x, "Minimum X.")
+        .def_rw("max_x", &RBound3ri::max_x, "Maximum X.")
+        .def_rw("min_y", &RBound3ri::min_y, "Minimum Y.")
+        .def_rw("max_y", &RBound3ri::max_y, "Maximum Y.")
+        .def_rw("min_z", &RBound3ri::min_z, "Minimum Z.")
+        .def_rw("max_z", &RBound3ri::max_z, "Maximum Z.")
         .def(
             "is_valid",
             [](const RBound3ri &b) { return b.isValid(); },
@@ -1104,33 +1116,33 @@ void initRSPYMath(py::module &m) {
         .def(
             "is_containing",
             [](const RBound3ri &b, const RBound3ri &other) { return b.isContaining(other); },
-            py::arg("bound"),
+            nb::arg("bound"),
             "Whether this bound contains another bound."
         )
         .def(
             "is_intersecting",
             [](const RBound3ri &b, const RBound3ri &other) { return b.isIntersecting(other); },
-            py::arg("bound"),
+            nb::arg("bound"),
             "Whether this bound intersects another bound."
         )
         .def(
             "union_with",
             [](const RBound3ri &b, const RBound3ri &other) { return b.unionWith(other); },
-            py::arg("bound"),
+            nb::arg("bound"),
             "Return the union of this bound and another bound."
         )
         .def(
             "intersection_with",
             [](const RBound3ri &b, const RBound3ri &other) { return b.intersectionWith(other); },
-            py::arg("bound"),
+            nb::arg("bound"),
             "Return the intersection of this bound and another bound."
         )
-        .def(py::self == py::self)
-        .def(py::self != py::self)
+        .def(nb::self == nb::self)
+        .def(nb::self != nb::self)
         .def(
             "expand",
             [](RBound3ri &b, RSignedIndex amount) { return b.expand(amount); },
-            py::arg("amount"),
+            nb::arg("amount"),
             "Expand the bound by a fixed amount in all directions."
         )
         .def("__repr__", [](const RBound3ri &b) {
@@ -1138,9 +1150,9 @@ void initRSPYMath(py::module &m) {
                    std::to_string(b.min_z) + ", " + std::to_string(b.max_x) + ", " +
                    std::to_string(b.max_y) + ", " + std::to_string(b.max_z) + ")";
         });
-    py::implicitly_convertible<py::sequence, RBound3ri>();
+    nb::implicitly_convertible<nb::sequence, RBound3ri>();
 
-    py::enum_<RSE_MathExprOperator>(
+    nb::enum_<RSE_MathExprOperator>(
         m, "RSE_MathExprOperator", "Operator or token kind in a math expression."
     )
         .value("RSE_ME_END", RSE_ME_END)
@@ -1172,54 +1184,55 @@ void initRSPYMath(py::module &m) {
         .value("RSE_ME_OR", RSE_ME_OR)
         .export_values();
 
-    py::class_<RS_MathExprToken>(m, "RS_MathExprToken", "A single token in a math expression.")
-        .def(py::init<>(), "Create an empty token.")
-        .def(py::init<RSE_MathExprOperator>(), "Create a token for the given operator.")
+    nb::class_<RS_MathExprToken>(m, "RS_MathExprToken", "A single token in a math expression.")
+        .def(nb::init<>(), "Create an empty token.")
+        .def(nb::init<RSE_MathExprOperator>(), "Create a token for the given operator.")
         .def(
-            py::init([](RSE_MathExprOperator op, py::object val) {
+            "__init__",
+            [](RS_MathExprToken *self, RSE_MathExprOperator op, nb::object val) {
                 RS_MathExprToken token(op);
                 if (op == RSE_ME_CONST) {
-                    token.value = val.cast<RFloat>();
+                    token.value = nb::cast<RFloat>(val);
                 } else if (op == RSE_ME_VAR) {
-                    token.value = val.cast<std::vector<std::string>>();
+                    token.value = nb::cast<std::vector<std::string>>(val);
                 }
-                return token;
-            }),
+                new (self) RS_MathExprToken(token);
+            },
             "Create a token with a value (a constant for CONST, a name path for VAR)."
         )
-        .def_readwrite("op", &RS_MathExprToken::op, "The operator or token kind.")
-        .def_property(
+        .def_rw("op", &RS_MathExprToken::op, "The operator or token kind.")
+        .def_prop_rw(
             "value",
             // Getter
-            [](const RS_MathExprToken &token) -> py::object {
+            [](const RS_MathExprToken &token) -> nb::object {
                 if (token.op == RSE_ME_CONST) {
                     try {
-                        return py::cast(token.value.as<RFloat>());
+                        return nb::cast(token.value.as<RFloat>());
                     } catch (const RS_InvalidCastException &) {
-                        return py::none();
+                        return nb::none();
                     }
                 } else if (token.op == RSE_ME_VAR) {
                     try {
-                        return py::cast(token.value.as<std::vector<std::string>>());
+                        return nb::cast(token.value.as<std::vector<std::string>>());
                     } catch (const RS_InvalidCastException &) {
-                        return py::none();
+                        return nb::none();
                     }
                 }
-                return py::none();
+                return nb::none();
             },
             // Setter
-            [](RS_MathExprToken &token, py::object val) {
+            [](RS_MathExprToken &token, nb::object val) {
                 if (token.op == RSE_ME_CONST) {
-                    token.value = val.cast<RFloat>();
+                    token.value = nb::cast<RFloat>(val);
                 } else if (token.op == RSE_ME_VAR) {
-                    token.value = val.cast<std::vector<std::string>>();
+                    token.value = nb::cast<std::vector<std::string>>(val);
                 }
             },
             "The token payload: a float for CONST, a name path for VAR, else None."
         );
 
-    py::class_<RS_MathExpr>(m, "RS_MathExpr", "A math expression as a sequence of tokens.")
-        .def(py::init<>(), "Create an empty expression.")
+    nb::class_<RS_MathExpr>(m, "RS_MathExpr", "A math expression as a sequence of tokens.")
+        .def(nb::init<>(), "Create an empty expression.")
         .def("empty", &RS_MathExpr::empty, "Whether the expression has no tokens.")
         .def(
             "__getitem__",
@@ -1231,7 +1244,7 @@ void initRSPYMath(py::module &m) {
             [](RS_MathExpr &expr, int idx, const RS_MathExprToken &token) { expr[idx] = token; },
             "Set the token at the given index."
         )
-        .def_readwrite("expr", &RS_MathExpr::expr, "The underlying token sequence.")
+        .def_rw("expr", &RS_MathExpr::expr, "The underlying token sequence.")
         .def(
             "__str__",
             [](const RS_MathExpr &expr) {

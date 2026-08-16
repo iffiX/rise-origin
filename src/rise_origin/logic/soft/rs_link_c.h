@@ -4,7 +4,7 @@
 #ifndef RS_LINK_C_H
 #define RS_LINK_C_H
 
-#include "rise_origin/core/rs_kernel.h"
+#include "rise_origin/core/kernel/rs_kernel.h"
 #include "rise_origin/device/rs_compute.h"
 #include "rs_link_m.h"
 #include "rs_material_c.h"

@@ -135,16 +135,16 @@ class RSCF_StoreCameraStateRecord : public device::RS_ComputeFunction<RSCF_Store
     }
 };
 
-class RSCF_UpdateCameraRootRecord
-    : public device::RS_ComputeFunction<RSCF_UpdateCameraRootRecord> {
+class RSCF_UpdateCameraRootRecord : public device::RS_ComputeFunction<RSCF_UpdateCameraRootRecord> {
    public:
     template <typename Kernel, typename Buffer, typename... Sizes>
-    HOST_DEVICE_INLINE_QUALIFIER static void
-    run(const Kernel *k,
+    HOST_DEVICE_INLINE_QUALIFIER static void run(
+        const Kernel *k,
         Buffer &buffer,
         RS_CameraRecordMem &record,
         bool is_active,
-        Sizes... record_sizes) {
+        Sizes... record_sizes
+    ) {
         // A frozen camera stores nothing this step, so its record carries no reading at all.
         if (!is_active) {
             record.is_valid = false;
@@ -155,7 +155,7 @@ class RSCF_UpdateCameraRootRecord
         if (chunk == nullptr) {
             record.is_valid = false;
         } else {
-            record.initFromMemory(chunk.ptr(), record_sizes...);
+            record.initFromMemory(chunk, record_sizes...);
             *record.time = k->getDeviceTime();
             *record.step = k->getDeviceStep();
         }

@@ -5,6 +5,7 @@
 #define RSPY_INIT_WORLD_CALLBACK_H
 
 #include "common/rspy_common.h"
+#include "common/rspy_python_function_holder.h"
 #include "core/rspy_init_world_controller.h"
 
 /*****************************************************************
@@ -19,47 +20,46 @@ class RSPY_WorldCallback {
 
     [[nodiscard]] std::string get_world_name() const { return callback->getWorldName(); }
 
-    void set_callback(py::function py_callback) {
-        // The engine drops the last reference to the wrapping function on its own thread, so the
-        // captured Python object must be released under the GIL; a custom deleter does that. The
-        // same holder backs get_callback, so it stays the function Python set.
-        _py_callback = std::shared_ptr<py::object>(
-            new py::object(std::move(py_callback)), [](py::object *object) {
-                py::gil_scoped_acquire gil;
-                delete object;
+    void set_callback(nb::callable py_callback) {
+        // The holder is what the engine captures, so dropping it at interpreter exit empties this
+        // side and the engine's side at once. The same holder backs get_callback, so it stays the
+        // function Python set.
+        _holder = RSPY_PythonFunctionHolder::make(std::move(py_callback));
+        std::shared_ptr<RSPY_PythonFunctionHolder> holder = _holder;
+        callback->setCallback([holder](
+                                  RBigFloat time, std::vector<RS_WorldController> controllers
+                              ) {
+            if (!holder->isCallable()) return;
+            nb::gil_scoped_acquire gil;
+            auto scope = std::make_shared<RSPY_WorldCallbackScope>();
+            nb::list controllers_list;
+            for (auto &controller : controllers) {
+                controllers_list.append(RSPY_WorldController(controller, scope));
             }
-        );
-        std::shared_ptr<py::object> py_object = _py_callback;
-        callback->setCallback(
-            [py_object](RBigFloat time, std::vector<RS_WorldController> controllers) {
-                py::gil_scoped_acquire gil;
-                py::list controllers_list;
-                for (auto &controller : controllers) {
-                    controllers_list.append(RSPY_WorldController(controller));
-                }
-                try {
-                    py::cast<py::function> (*py_object)(time, controllers_list);
-                } catch (const py::error_already_set &error) {
-                    py::print("Exception in world callback:", error.what());
-                }
+            try {
+                holder->call(time, controllers_list);
+            } catch (const nb::python_error &error) {
+                nb::print(("Exception in world callback: " + std::string(error.what())).c_str());
             }
-        );
+            scope->invalidate();
+        });
     }
 
     void reset_callback() {
-        _py_callback.reset();
+        if (_holder) _holder->drop();
+        _holder.reset();
         callback->resetCallback();
     }
 
-    [[nodiscard]] py::object get_callback() const {
-        return _py_callback ? *_py_callback : py::none();
+    [[nodiscard]] nb::object get_callback() const {
+        return _holder ? _holder->getFunction() : nb::none();
     }
 
    private:
-    std::shared_ptr<py::object> _py_callback;
+    std::shared_ptr<RSPY_PythonFunctionHolder> _holder;
 };
 
 /// Bind the rebindable world callback.
-void initRSPYWorldCallback(py::module &m);
+void initRSPYWorldCallback(nb::module_ &m);
 
 #endif  // RSPY_INIT_WORLD_CALLBACK_H

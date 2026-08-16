@@ -114,7 +114,7 @@ using RSC_RecorderVariant = RS_Variant<RSC_RecorderHDF5>;
  * an entity. It can be a controller that gets passed through the in-process world callback,
  * or over network etc.
  */
-using RSC_ControllerVariant = RS_Variant<RSC_ControllerCallback>;
+using RSC_ControllerVariant = RS_Variant<RSC_ControllerCallback, RSC_ControllerRemote>;
 
 /**
  * @brief A world, top-level container of everything.
@@ -155,7 +155,7 @@ class RSC_World : public RSC_Base {
      * @details Each file holds either a single component (resource, essence, entity, record,
      * signal, recorder, controller), which appends to its section, or a world, which appends its
      * components and replaces the simulation.
-     * @throw RS_DataException when a path cannot be opened or parsed.
+     * @throws RS_LogicException when a path cannot be opened or parsed.
      */
     void assembleFrom(const std::vector<std::string>& paths);
 

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "common/rspy_common.h"
+#include "common/rspy_python_function_holder.h"
 #include "core/rspy_init_world_callback.h"
 #include "core/rspy_init_world_controller.h"
 #include "core/rspy_init_world_def.h"
@@ -36,6 +37,7 @@
 #include "rsc/rspy_init_world.h"
 #include "utils/rspy_init_def.h"
 #include "utils/rspy_init_device.h"
+#include "utils/rspy_init_exception.h"
 #include "utils/rspy_init_math.h"
 #include "utils/rspy_init_version.h"
 
@@ -59,7 +61,7 @@ class RSPY_RiseOrigin {
 
     ~RSPY_RiseOrigin() {
         // release the gil to make sure the clean-up thread can work properly
-        py::gil_scoped_release release;
+        nb::gil_scoped_release release;
 
         // Tearing down joins the clean-up thread, which waits for every world to end. A world still
         // running here usually means the instance was used as a temporary, so warn before blocking.
@@ -77,9 +79,15 @@ class RSPY_RiseOrigin {
             }
         }
 
+        // Stop the engine explicitly to make sure held data being completely cleaned, such as RSC
+        // objects which are stored by reference, and some RSC objects are inherited from python
+        // side, cleaning up requires GIL access, so we must make sure they are completely cleaned
+        // up before GIL is destroyed.
+        _rise_origin.stop();
+
         {
             std::lock_guard lock(_cleanup_mutex);
-            _shutdown = true;
+            _is_shutting_down = true;
         }
         _cleanup_cv.notify_one();
 
@@ -103,6 +111,21 @@ class RSPY_RiseOrigin {
         return {RSPY_WorldHandle(handle), RSPY_WorldCallback(callback)};
     }
 
+    std::pair<RSPY_WorldHandle, RSPY_WorldCallback> connect(
+        const std::string &url,
+        const std::string &username,
+        const std::string &password,
+        RFloat server_timeout_seconds
+    ) {
+        // A connected world is not this process's to reap, so it joins no clean-up queue. Waiting
+        // for it to end would outlive the connection rather than the world.
+        auto [handle, callback] =
+            _rise_origin.connect(url, username, password, server_timeout_seconds);
+        return {RSPY_WorldHandle(handle), RSPY_WorldCallback(callback)};
+    }
+
+    void stop() { _rise_origin.stop(); }
+
    private:
     RiseOrigin _rise_origin;
     std::mutex _simulation_mutex;
@@ -112,7 +135,7 @@ class RSPY_RiseOrigin {
     std::mutex _cleanup_mutex;
     std::condition_variable _cleanup_cv;
     std::queue<size_t> _cleanup_queue;
-    bool _shutdown = false;
+    bool _is_shutting_down = false;
 
     void _cleanupThreadFunc() {
         while (true) {
@@ -120,7 +143,7 @@ class RSPY_RiseOrigin {
             {
                 std::unique_lock lock(_cleanup_mutex);
 
-                if (_shutdown && _cleanup_queue.empty()) {
+                if (_is_shutting_down && _cleanup_queue.empty()) {
                     std::lock_guard sim_lock(_simulation_mutex);
                     if (_job_handles.empty()) {
                         break;
@@ -129,7 +152,7 @@ class RSPY_RiseOrigin {
 
                 if (_cleanup_queue.empty()) {
                     _cleanup_cv.wait_for(lock, std::chrono::milliseconds(100), [this]() {
-                        return _shutdown || !_cleanup_queue.empty();
+                        return _is_shutting_down || !_cleanup_queue.empty();
                     });
                     continue;
                 }
@@ -148,15 +171,22 @@ class RSPY_RiseOrigin {
 
             {
                 std::lock_guard sim_lock(_simulation_mutex);
-                py::gil_scoped_acquire gil;
+                nb::gil_scoped_acquire gil;
                 _job_handles.erase(job_idx);
             }
         }
     }
 };
 
-PYBIND11_MODULE(_core, m) {
+NB_MODULE(_core, m) {
+    // A Python function held by the engine outlives the collector, so the interpreter is asked to
+    // drop every one of them on its way out.
+    nb::module_::import_("atexit").attr("register")(nb::cpp_function([]() {
+        RSPY_PythonFunctionHolder::dropAll();
+    }));
+
     initRSPYCommon(m);
+    initRSPYException(m);
     initRSPYDef(m);
     initRSPYDevice(m);
     initRSPYMath(m);
@@ -183,7 +213,7 @@ PYBIND11_MODULE(_core, m) {
     initRSPYWorldSessionComponent(m);
     initRSPYWorldSession(m);
 
-    py::class_<RSPY_RiseOrigin>(
+    nb::class_<RSPY_RiseOrigin>(
         m,
         "RiseOrigin",
         R"doc(
@@ -198,8 +228,8 @@ PYBIND11_MODULE(_core, m) {
     )doc"
     )
         .def(
-            py::init<const RSPY_DeviceLocation &>(),
-            py::arg("device") = RSPY_DeviceLocation(),
+            nb::init<const RSPY_DeviceLocation &>(),
+            nb::arg("device") = RSPY_DeviceLocation(),
             R"doc(
             Construct a local RiseOrigin instance on the specified device.
 
@@ -208,8 +238,8 @@ PYBIND11_MODULE(_core, m) {
         )doc"
         )
         .def(
-            py::init<const std::string &>(),
-            py::arg("device_str") = "",
+            nb::init<const std::string &>(),
+            nb::arg("device_str") = "",
             R"doc(
             Construct a local RiseOrigin instance from a device string.
 
@@ -221,7 +251,7 @@ PYBIND11_MODULE(_core, m) {
         .def(
             "hello",
             &RSPY_RiseOrigin::hello,
-            py::arg("world"),
+            nb::arg("world"),
             R"doc(
             Say hello to the world.
 
@@ -231,6 +261,54 @@ PYBIND11_MODULE(_core, m) {
 
             Returns:
                 A tuple of the world handle and the rebindable world callback.
+
+            Raises:
+                RS_InvalidArgumentException: When the log level is not one this engine knows.
+
+            Note:
+                A world the host cannot build or serve ends with a failed status and its reason
+                rather than throwing, so a returned handle may already report the end. The engine
+                is left free to say hello or connect again on any of exceptions.
+        )doc"
+        )
+        .def(
+            "connect",
+            &RSPY_RiseOrigin::connect,
+            nb::arg("url"),
+            nb::arg("username"),
+            nb::arg("password"),
+            nb::arg("server_timeout_seconds") = 10.0,
+            nb::call_guard<nb::gil_scoped_release>(),
+            R"doc(
+            Connect to a world running on an already launched remote instance.
+
+            Args:
+                url: Address of the remote instance hosting the world, as
+                     "rise_origin://address:port".
+                username: Client username.
+                password: Client password.
+                server_timeout_seconds: Server timeout in seconds.
+
+            Returns:
+                A tuple of the world handle and the rebindable world callback.
+
+            Raises:
+                RS_InvalidArgumentException: When the url is not rise_origin://address:port.
+                RS_CommunicationException: When the world cannot be reached, when it will not admit
+                    this account, and when it runs a version this engine cannot talk to.
+
+            Note:
+                The engine is left free to say hello or connect again on any of exceptions.
+        )doc"
+        )
+        .def(
+            "stop",
+            &RSPY_RiseOrigin::stop,
+            nb::call_guard<nb::gil_scoped_release>(),
+            R"doc(
+            End this engine's session and wait for it to finish. A local world is ended and
+            everything it held is freed; a connection is closed, leaving the world it served
+            running. Returns once nothing of the session is left running.
         )doc"
         );
 }

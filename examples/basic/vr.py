@@ -139,8 +139,7 @@ def main() -> None:
     handle, callback = engine.hello(build())
     session = rs.RS_WorldSession(handle, callback)
     session.add_component(
-        "vr",
-        rs.RS_WorldSessionComponentVR("vr-camera"),
+        rs.RS_WorldSessionComponentVR("vr"),
         scope=rs.RSE_WorldSessionScope.RSE_WORLD_SESSION_SCOPE_FULL,
     )
     session.run()

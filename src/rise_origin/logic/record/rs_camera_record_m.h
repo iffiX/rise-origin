@@ -15,8 +15,8 @@ namespace logic {
  * @brief Unified camera record. Internal device-side type instantiating every camera sub-record
  * stream so one device vector serves both mono and stereo cameras.
  * @details A stereo camera renders two sub-cameras, each producing its own unified record; the host
- * stereo record is then assembled by pointing its left_/right_ fields at the two sub-records' fields.
- * A manager passes object_num = 0 for any stream it does not emit. Canonical frame layout:
+ * stereo record is then assembled by pointing its left_/right_ fields at the two sub-records'
+ * fields. A manager passes object_num = 0 for any stream it does not emit. Canonical frame layout:
  * root | rgb | depth | normal | motion | entity_info | camera_state.
  */
 class RS_CameraRecordMem : public RS_WorldCameraRecordBase {
@@ -60,8 +60,8 @@ class RS_CameraRecordMem : public RS_WorldCameraRecordBase {
                camera_state_size;
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(
-        void* memory,
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr initFromMemory(
+        RS_MemoryPtr memory,
         RBigSize rgb_object_num,
         RBigSize depth_object_num,
         RBigSize normal_object_num,
@@ -69,8 +69,6 @@ class RS_CameraRecordMem : public RS_WorldCameraRecordBase {
         RBigSize entity_info_object_num,
         RBigSize camera_state_object_num = 1
     ) {
-        is_valid = true;
-
         memory = RS_WorldRootRecord::initFromMemory(memory);
         memory = rgb.initFromMemory(memory, rgb_object_num);
         memory = depth.initFromMemory(memory, depth_object_num);

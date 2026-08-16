@@ -11,8 +11,8 @@
 namespace rise {
 
 void RS_RSCValidator::validate(const rsc::RSC_Base& rsc) {
-    rsc.validate(*this);
     try {
+        rsc.validate(*this);
         for (auto& validator : _validators) {
             validator();
         }

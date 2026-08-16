@@ -145,9 +145,9 @@ def main():
 
 def _drive(signal, is_kick, center_x):
     """Set one transform signal to a single hop and turn, or to identity."""
-    translation = signal.translation_signals().translation()  # shape (1, 3)
-    rotation = signal.rotation_signals().rotation()  # shape (1, 4), quaternion xyzw
-    pivot = signal.rotation_signals().pivot()  # shape (1, 3)
+    translation = signal.translation_signals().translation().numpy()  # shape (1, 3)
+    rotation = signal.rotation_signals().rotation().numpy()  # shape (1, 4), quaternion xyzw
+    pivot = signal.rotation_signals().pivot().numpy()  # shape (1, 3)
     if translation.shape[0] < 1:
         return
 

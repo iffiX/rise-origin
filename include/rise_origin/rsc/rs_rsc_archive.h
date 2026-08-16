@@ -29,11 +29,6 @@ namespace rise {
 namespace rsc {
 
 /*****************************************************************
- * Exceptions
- *****************************************************************/
-RS_MAKE_EXCEPTION(RS_RSCArchiveException, RS_DataException)
-
-/*****************************************************************
  * Class Definitions
  *****************************************************************/
 /**
@@ -45,7 +40,8 @@ RS_MAKE_EXCEPTION(RS_RSCArchiveException, RS_DataException)
  * fast serializer (pickle); JSON goes through the JSON serializer with field-name keys (MCP).
  * Each RSC drives the pool through _serialize/_deserialize, calling serializeShared on its shared
  * members so the archive alone owns the reference model. A missing key or index on read throws
- * RS_RSCArchiveException rather than a cryptic container error, so an incompatible file is clear.
+ * RS_SerializationException rather than a cryptic container error, so an incompatible file is
+ * clear.
  */
 class RS_RSCArchive {
    public:
@@ -58,7 +54,7 @@ class RS_RSCArchive {
         RSC_Base::RSCRef<RSC_Base> node = fromBytesAny(bytes);
         T* typed = dynamic_cast<T*>(node.get());
         if (typed == nullptr) {
-            RS_THROW(RS_RSCArchiveException("RSC archive holds a different type than T"));
+            RS_THROW(RS_SerializationException("RSC archive holds a different type than T"));
         }
         return *typed;
     }
@@ -68,6 +64,37 @@ class RS_RSCArchive {
      * @param bytes The serialized bytes.
      */
     static RSC_Base::RSCRef<RSC_Base> fromBytesAny(RS_BytesView bytes);
+
+    /**
+     * @brief Read a variant of nodes from its byte form.
+     * @param bytes The serialized bytes.
+     */
+    template <typename... Ts>
+    static RS_Variant<Ts...> fromBytesVariant(RS_BytesView bytes) {
+        RSC_Base::RSCRef<RSC_Base> node = fromBytesAny(bytes);
+        RS_Variant<Ts...> variant;
+        bool is_matched =
+            ((dynamic_cast<Ts*>(node.get()) != nullptr
+                  ? (variant = *dynamic_cast<Ts*>(node.get()), true)
+                  : false) ||
+             ...);
+        if (!is_matched) {
+            RS_THROW(
+                RS_SerializationException("RSC archive holds a type the variant cannot carry")
+            );
+        }
+        return variant;
+    }
+
+    /**
+     * @brief Read a variant of nodes from its byte form.
+     * @param bytes The serialized bytes.
+     * @param variant The variant to fill, naming the alternatives the bytes may hold.
+     */
+    template <typename... Ts>
+    static void fromBytesVariant(RS_BytesView bytes, RS_Variant<Ts...>& variant) {
+        variant = fromBytesVariant<Ts...>(bytes);
+    }
 
     /**
      * @brief Write a node to its byte form.
@@ -85,6 +112,15 @@ class RS_RSCArchive {
     static RS_Bytes toBytesAny(const RSC_Base& node);
 
     /**
+     * @brief Write the node a variant holds to its byte form.
+     * @param variant The variant to serialize.
+     */
+    template <typename... Ts>
+    static RS_Bytes toBytesVariant(const RS_Variant<Ts...>& variant) {
+        return variant.visit([](const auto& held) { return toBytesAny(held); });
+    }
+
+    /**
      * @brief Read a node of type T from its JSON form.
      * @param json The serialized JSON.
      */
@@ -93,7 +129,7 @@ class RS_RSCArchive {
         RSC_Base::RSCRef<RSC_Base> node = fromJSONAny(json);
         T* typed = dynamic_cast<T*>(node.get());
         if (typed == nullptr) {
-            RS_THROW(RS_RSCArchiveException("RSC archive holds a different type than T"));
+            RS_THROW(RS_SerializationException("RSC archive holds a different type than T"));
         }
         return *typed;
     }
@@ -456,7 +492,7 @@ class RS_RSCArchive {
     template <typename... Ts>
     void _deserializeVariantAt(RIndex index, RS_Variant<Ts...>& variant) {
         if (static_cast<std::size_t>(index) >= sizeof...(Ts)) {
-            RS_THROW(RS_RSCArchiveException(
+            RS_THROW(RS_SerializationException(
                 "RSC archive names alternative {} of a variant holding {}", index, sizeof...(Ts)
             ));
         }

@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind RS_RSCFile: type-erased save/load of any RSC node plus version helpers.
-void initRSPYRSCFile(py::module &m);
+void initRSPYRSCFile(nb::module_ &m);
 
 #endif  // RSPY_INIT_RSC_FILE_H

@@ -5,7 +5,9 @@
 #define RS_WORLD_CALLBACK_H
 
 #include <functional>
+#include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "rise_origin/core/rs_world_controller.h"
@@ -16,7 +18,10 @@ namespace rise {
 /**
  * @brief Rebindable holder for the function the engine invokes once per control step.
  * @details The engine owns the holder and calls it every step; the user (or a session) can
- * rebind the held function on a live world through setCallback/resetCallback.
+ * rebind the held function on a live world through setCallback/resetCallback. The function is
+ * held behind a mutex so the engine thread can invoke it while a user or session rebinds it.
+ * operator() snapshots the function under the lock and runs the snapshot unlocked, so a rebind
+ * during a step takes effect on the next step instead of blocking the engine.
  */
 class RS_WorldCallback {
    public:
@@ -28,33 +33,54 @@ class RS_WorldCallback {
     using Callback =
         std::function<void(RBigFloat time, std::vector<RS_WorldController> controllers)>;
 
-    virtual ~RS_WorldCallback() = default;
+    explicit RS_WorldCallback(std::string world_name) : _world_name(std::move(world_name)) {}
 
     /**
      * @brief Get the name of the world this callback is bound to.
      */
-    [[nodiscard]] virtual std::string getWorldName() const = 0;
+    [[nodiscard]] std::string getWorldName() const { return _world_name; }
 
     /**
      * @brief Set the held callback function.
      */
-    virtual void setCallback(Callback callback) = 0;
+    void setCallback(Callback callback) {
+        std::lock_guard lock(_callback_mutex);
+        _callback = std::move(callback);
+    }
 
     /**
      * @brief Reset the held callback function to none.
      */
-    virtual void resetCallback() = 0;
+    void resetCallback() {
+        std::lock_guard lock(_callback_mutex);
+        _callback = nullptr;
+    }
 
     /**
      * @brief Get the currently held callback function (empty if none set).
      */
-    [[nodiscard]] virtual Callback getCallback() const = 0;
+    [[nodiscard]] Callback getCallback() const {
+        std::lock_guard lock(_callback_mutex);
+        return _callback;
+    }
 
     /**
      * @brief Invoke the currently held callback function, doing nothing if none is set.
      * @details Used by the engine to drive the callback each control step.
      */
-    virtual void operator()(RBigFloat time, std::vector<RS_WorldController> controllers) const = 0;
+    void operator()(RBigFloat time, std::vector<RS_WorldController> controllers) const {
+        Callback callback;
+        {
+            std::lock_guard lock(_callback_mutex);
+            callback = _callback;
+        }
+        if (callback) callback(time, std::move(controllers));
+    }
+
+   private:
+    mutable std::mutex _callback_mutex;
+    Callback _callback;
+    std::string _world_name;
 };
 
 }  // namespace rise

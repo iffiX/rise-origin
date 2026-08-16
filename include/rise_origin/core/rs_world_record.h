@@ -10,6 +10,7 @@
 #include "rise_origin/utils/math/rs_quat.h"
 #include "rise_origin/utils/math/rs_vec.h"
 #include "rise_origin/utils/memory/rs_device.h"
+#include "rise_origin/utils/memory/rs_memory.h"
 #include "rise_origin/utils/rs_conf.h"
 #include "rise_origin/utils/rs_def.h"
 #include "rise_origin/utils/rs_exception.h"
@@ -27,17 +28,16 @@ namespace rise {
 
 namespace world_record_helper {
 
-static constexpr RBigSize SIM_RECORD_ALIGN_SIZE = RS_DEVICE_MEMORY_ALIGN_SIZE;
-
 template <typename SizeType>
 HOST_DEVICE_INLINE_QUALIFIER RBigSize align(SizeType needed_size) {
-    return RS_ALIGN(needed_size, SIM_RECORD_ALIGN_SIZE);
+    return RS_ALIGN(needed_size, RS_WORLD_RECORD_ALIGN_SIZE);
 }
 
 template <typename T1, typename T2, typename SizeType>
 HOST_DEVICE_INLINE_QUALIFIER void setPtr(T1*& current, T2* previous_start, SizeType previous_size) {
     current = reinterpret_cast<T1*>(
-        reinterpret_cast<RByte*>(previous_start) + RS_ALIGN(previous_size, SIM_RECORD_ALIGN_SIZE)
+        reinterpret_cast<RByte*>(previous_start) +
+        RS_ALIGN(previous_size, RS_WORLD_RECORD_ALIGN_SIZE)
     );
 }
 
@@ -45,7 +45,7 @@ HOST_DEVICE_INLINE_QUALIFIER void setPtr(T1*& current, T2* previous_start, SizeT
 
 class RS_WorldObjectRecord {
    public:
-    void* root = nullptr;
+    RS_MemoryPtr root = {};
 
     RBigSize object_num = 0;
 
@@ -57,41 +57,47 @@ class RS_WorldObjectRecord {
         return 0;
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+    HOST_DEVICE_INLINE_QUALIFIER void
+    initFromMemory(const RS_MemoryPtr& memory, RBigSize object_num) {
         this->object_num = object_num;
         this->root = memory;
-        return memory;
     }
 };
 
+/**
+ * @brief Root of a record, a view over the memory its columns are read from.
+ * @details A record never owns memory, the engine does, and root is the memory this record's own
+ * head sits in while each sub-record's root is the memory that sub-record sits in. initFromMemory
+ * lays a whole record over one section, so it marks the record both valid and contiguous. A record
+ * assembled from separate sections instead, such as a stereo record built from two eye records, is
+ * valid but not contiguous, and a reader must then copy it sub-record by sub-record.
+ */
 class RS_WorldRootRecord {
    public:
-    void* root = nullptr;
+    RS_MemoryPtr root = {};
 
-    /// Step of the root record
+    /// Step of the root record.
     RBigIndex* step = nullptr;
 
-    /// Time of the root record
+    /// Time of the root record.
     RBigFloat* time = nullptr;
 
-    /// Device location of the root record
-    RS_DeviceLocation device = {};
-
-    /// Whether the root record is valid
+    /// Whether this record holds a reading for this step.
     bool is_valid = false;
+
+    /// Whether this record and every sub-record were laid over one section of memory.
+    bool is_contiguous = false;
 
     RS_WorldRootRecord() = default;
 
     HOST_DEVICE_INLINE_QUALIFIER RS_WorldRootRecord(
-        void* root,
+        const RS_MemoryPtr& root,
         RBigIndex* step,
         RBigFloat* time,
-        const RS_DeviceLocation& device,
-        bool is_valid
+        bool is_valid,
+        bool is_contiguous
     )
-        : step(step), time(time), device(device), is_valid(is_valid) {}
-
-    [[nodiscard]] HOST_DEVICE_INLINE_QUALIFIER bool isValid() const { return is_valid; }
+        : root(root), step(step), time(time), is_valid(is_valid), is_contiguous(is_contiguous) {}
 
     [[nodiscard]] HOST_DEVICE_INLINE_QUALIFIER RBigIndex getStep() const {
         return step == nullptr ? 0 : *step;
@@ -105,11 +111,13 @@ class RS_WorldRootRecord {
         return sizeof(RBigIndex) + sizeof(RBigFloat);
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory) {
-        step = reinterpret_cast<RBigIndex*>(memory);
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr initFromMemory(const RS_MemoryPtr& memory) {
+        root = memory;
+        step = memory.as<RBigIndex>();
         time = reinterpret_cast<RBigFloat*>(step + 1);
         is_valid = true;
-        return time + 1;
+        is_contiguous = true;
+        return memory + getRequiredMemorySize();
     }
 };
 
@@ -130,52 +138,52 @@ class RS_WorldStructureRecordBase : public RS_WorldRootRecord {
      * since growth may push body into negative spaces we need signed numbers.
      */
     struct Voxel : public RS_WorldObjectRecord {
-        /// Body index in the structure
+        /// Body index in the structure.
         RIndex* body_sid = nullptr;
 
-        /// Voxel Index in the structure
+        /// Voxel Index in the structure.
         RIndex* voxel_sid = nullptr;
 
-        /// Body segment id in the body
+        /// Body segment id in the body.
         RIndex* segment_bid = nullptr;
 
         /// X, Y, Z index of this voxel in the body.
         RSignedIndex *index_x = nullptr, *index_y = nullptr, *index_z = nullptr;
 
-        /// Current connectivity, lowest bit is first edge, and highest bit is last edge
+        /// Current connectivity, lowest bit is first edge, and highest bit is last edge.
         uint8_t* connectivity = nullptr;
 
-        /// Whether this voxel is a surface voxel
+        /// Whether this voxel is a surface voxel.
         bool* is_surface = nullptr;
 
-        /// Whether this voxel is a rigid voxel
+        /// Whether this voxel is a rigid voxel.
         bool* is_rigid = nullptr;
 
-        /// Material
+        /// Material.
         RIndex* material = nullptr;
 
-        /// Expansion
+        /// Expansion.
         RFloat* expansion = nullptr;
 
-        /// Orientation quaternion
+        /// Orientation quaternion.
         RQuat3rf* orientation = nullptr;
 
-        /// CoM position
+        /// CoM position.
         RVec3rf* position = nullptr;
 
-        /// PPP corner (upper-right-back) offset in local coordinate system (LCS)
+        /// PPP corner (upper-right-back) offset in local coordinate system (LCS).
         RVec3rf* ppp_offset = nullptr;
 
-        /// NNN corner (lower-left-front) offset in local coordinate system (LCS)
+        /// NNN corner (lower-left-front) offset in local coordinate system (LCS).
         RVec3rf* nnn_offset = nullptr;
 
-        /// Linear velocity
+        /// Linear velocity.
         RVec3rf* linear_velocity = nullptr;
 
-        /// Angular velocity
+        /// Angular velocity.
         RVec3rf* angular_velocity = nullptr;
 
-        /// Poissons strain
+        /// Poissons strain.
         RVec3rf* poissons_strain = nullptr;
 
         Voxel() = default;
@@ -203,13 +211,16 @@ class RS_WorldStructureRecordBase : public RS_WorldRootRecord {
                    align(object_num * sizeof(RVec3rf));            // poissons_strain
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
 
-            RS_WorldObjectRecord::initFromMemory(memory, object_num);
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            // Allocate memory for each pointer
-            setPtr(body_sid, memory, 0);
+            // Allocate memory for each pointer.
+            setPtr(body_sid, memory.ptr(), 0);
             setPtr(voxel_sid, body_sid, object_num * sizeof(RIndex));
             setPtr(segment_bid, voxel_sid, object_num * sizeof(RIndex));
             setPtr(index_x, segment_bid, object_num * sizeof(RIndex));
@@ -228,10 +239,7 @@ class RS_WorldStructureRecordBase : public RS_WorldRootRecord {
             setPtr(angular_velocity, linear_velocity, object_num * sizeof(RVec3rf));
             setPtr(poissons_strain, angular_velocity, object_num * sizeof(RVec3rf));
 
-            // Return the updated memory pointer
-            void* end;
-            setPtr(end, poissons_strain, object_num * sizeof(RVec3rf));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
@@ -241,19 +249,19 @@ class RS_WorldStructureRecordBase : public RS_WorldRootRecord {
      * (structure, pos_body, pos_voxel, neg_body, neg_voxel).
      */
     struct Link : public RS_WorldObjectRecord {
-        /// Negative voxel index in the structure
+        /// Negative voxel index in the structure.
         RIndex* voxel_neg_sid = nullptr;
 
-        /// Positive voxel index in the structure
+        /// Positive voxel index in the structure.
         RIndex* voxel_pos_sid = nullptr;
 
-        /// Whether the link is failed
+        /// Whether the link is failed.
         bool* is_failed = nullptr;
 
-        /// Axial strain
+        /// Axial strain.
         RFloat* strain = nullptr;
 
-        /// Axial stress
+        /// Axial stress.
         RFloat* stress = nullptr;
 
         Link() = default;
@@ -282,22 +290,22 @@ class RS_WorldStructureRecordBase : public RS_WorldRootRecord {
                    align(object_num * sizeof(RFloat));   // stress
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
 
-            RS_WorldObjectRecord::initFromMemory(memory, object_num);
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            // Allocate memory for each pointer
-            setPtr(voxel_neg_sid, memory, 0);
+            // Allocate memory for each pointer.
+            setPtr(voxel_neg_sid, memory.ptr(), 0);
             setPtr(voxel_pos_sid, voxel_neg_sid, object_num * sizeof(RIndex));
             setPtr(is_failed, voxel_pos_sid, object_num * sizeof(RIndex));
             setPtr(strain, is_failed, object_num * sizeof(bool));
             setPtr(stress, strain, object_num * sizeof(RFloat));
 
-            // Return the updated memory pointer
-            void* end;
-            setPtr(end, stress, object_num * sizeof(RFloat));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
@@ -307,28 +315,28 @@ class RS_WorldStructureRecordBase : public RS_WorldRootRecord {
      * (structure, rigid_body).
      */
     struct RigidBody : public RS_WorldObjectRecord {
-        /// Rigid Body index in the structure
+        /// Rigid Body index in the structure.
         RIndex* rigid_body_sid = nullptr;
 
-        /// Body index in the structure
+        /// Body index in the structure.
         RIndex* body_sid = nullptr;
 
-        /// Body segment id in the body
+        /// Body segment id in the body.
         RIndex* segment_bid = nullptr;
 
-        /// Body mass
+        /// Body mass.
         RFloat* mass = nullptr;
 
-        /// Orientation quaternion
+        /// Orientation quaternion.
         RQuat3rf* orientation = nullptr;
 
-        /// CoM position
+        /// CoM position.
         RVec3rf* com = nullptr;
 
-        /// Linear velocity
+        /// Linear velocity.
         RVec3rf* linear_velocity = nullptr;
 
-        /// Angular velocity
+        /// Angular velocity.
         RVec3rf* angular_velocity = nullptr;
 
         RigidBody() = default;
@@ -366,13 +374,16 @@ class RS_WorldStructureRecordBase : public RS_WorldRootRecord {
                    align(object_num * sizeof(RVec3rf));    // angular_velocity
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
 
-            RS_WorldObjectRecord::initFromMemory(memory, object_num);
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            // Allocate memory for each pointer
-            setPtr(rigid_body_sid, memory, 0);
+            // Allocate memory for each pointer.
+            setPtr(rigid_body_sid, memory.ptr(), 0);
             setPtr(body_sid, rigid_body_sid, object_num * sizeof(RIndex));
             setPtr(segment_bid, body_sid, object_num * sizeof(RIndex));
             setPtr(mass, segment_bid, object_num * sizeof(RIndex));
@@ -381,10 +392,7 @@ class RS_WorldStructureRecordBase : public RS_WorldRootRecord {
             setPtr(linear_velocity, com, object_num * sizeof(RVec3rf));
             setPtr(angular_velocity, linear_velocity, object_num * sizeof(RVec3rf));
 
-            // Return the updated memory pointer
-            void* end;
-            setPtr(end, angular_velocity, object_num * sizeof(RVec3rf));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
@@ -402,51 +410,51 @@ class RS_WorldStructureRecordBase : public RS_WorldRootRecord {
      * (structure, rigid_body_a, rigid_body_b).
      */
     struct Joint : public RS_WorldObjectRecord {
-        /// Rigid body A structure index
+        /// Rigid body A structure index.
         RIndex* rigid_body_a_sid = nullptr;
 
-        /// Rigid body B structure index
+        /// Rigid body B structure index.
         RIndex* rigid_body_b_sid = nullptr;
 
-        /// Record type
+        /// Record type.
         JointType* type = nullptr;
 
-        /// Position (anchor midpoint)
+        /// Position (anchor midpoint).
         RVec3rf* position = nullptr;
 
-        /// Axis (hinge: rotation axis, prismatic: slide axis)
+        /// Axis (hinge: rotation axis, prismatic: slide axis).
         RVec3rf* axis = nullptr;
 
-        // Hinge joint fields
-        /// Rotation angle signal id (only valid for hinge joint)
+        // Hinge joint fields.
+        /// Rotation angle signal id (only valid for hinge joint).
         RIndex* hinge_signal_sid = nullptr;
 
-        /// Minimum angle (unit: rad, only valid for hinge joint)
+        /// Minimum angle (unit: rad, only valid for hinge joint).
         RFloat* hinge_min = nullptr;
 
-        /// Maximum angle (unit: rad, only valid for hinge joint)
+        /// Maximum angle (unit: rad, only valid for hinge joint).
         RFloat* hinge_max = nullptr;
 
-        /// Current angle (unit: rad, only valid for hinge joint)
+        /// Current angle (unit: rad, only valid for hinge joint).
         RFloat* hinge_angle = nullptr;
 
-        /// Current torque (unit: N-m, only valid for hinge joint)
+        /// Current torque (unit: N-m, only valid for hinge joint).
         RFloat* hinge_torque = nullptr;
 
-        // Prismatic joint fields
-        /// Translation rate signal id (only valid for prismatic joint)
+        // Prismatic joint fields.
+        /// Translation rate signal id (only valid for prismatic joint).
         RIndex* prismatic_signal_sid = nullptr;
 
-        /// Minimum distance (unit: m, only valid for prismatic joint)
+        /// Minimum distance (unit: m, only valid for prismatic joint).
         RFloat* prismatic_min = nullptr;
 
-        /// Maximum distance (unit: m, only valid for prismatic joint)
+        /// Maximum distance (unit: m, only valid for prismatic joint).
         RFloat* prismatic_max = nullptr;
 
-        /// Current distance (unit: m, only valid for prismatic joint)
+        /// Current distance (unit: m, only valid for prismatic joint).
         RFloat* prismatic_distance = nullptr;
 
-        /// Current force (unit: N, only valid for prismatic joint)
+        /// Current force (unit: N, only valid for prismatic joint).
         RFloat* prismatic_force = nullptr;
 
         Joint() = default;
@@ -505,41 +513,41 @@ class RS_WorldStructureRecordBase : public RS_WorldRootRecord {
                    align(object_num * sizeof(RFloat));      // prismatic_force
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
 
-            RS_WorldObjectRecord::initFromMemory(memory, object_num);
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            // Allocate memory for each pointer
-            setPtr(rigid_body_a_sid, memory, 0);
+            // Allocate memory for each pointer.
+            setPtr(rigid_body_a_sid, memory.ptr(), 0);
             setPtr(rigid_body_b_sid, rigid_body_a_sid, object_num * sizeof(RIndex));
             setPtr(type, rigid_body_b_sid, object_num * sizeof(RIndex));
             setPtr(position, type, object_num * sizeof(JointType));
             setPtr(axis, position, object_num * sizeof(RVec3rf));
-            // Hinge fields
+            // Hinge fields.
             setPtr(hinge_signal_sid, axis, object_num * sizeof(RVec3rf));
             setPtr(hinge_min, hinge_signal_sid, object_num * sizeof(RIndex));
             setPtr(hinge_max, hinge_min, object_num * sizeof(RFloat));
             setPtr(hinge_angle, hinge_max, object_num * sizeof(RFloat));
             setPtr(hinge_torque, hinge_angle, object_num * sizeof(RFloat));
-            // Prismatic fields
+            // Prismatic fields.
             setPtr(prismatic_signal_sid, hinge_torque, object_num * sizeof(RFloat));
             setPtr(prismatic_min, prismatic_signal_sid, object_num * sizeof(RIndex));
             setPtr(prismatic_max, prismatic_min, object_num * sizeof(RFloat));
             setPtr(prismatic_distance, prismatic_max, object_num * sizeof(RFloat));
             setPtr(prismatic_force, prismatic_distance, object_num * sizeof(RFloat));
 
-            // Return the updated memory pointer
-            void* end;
-            setPtr(end, prismatic_force, object_num * sizeof(RFloat));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 };
 
 class RS_WorldStructureVoxelRecord : public RS_WorldStructureRecordBase {
    public:
-    /// Structure global id
+    /// Structure global id.
     RIndex structure_gid = RS_NULL_INDEX;
 
     /// Voxel records, the size of each frame is recorded voxel num.
@@ -548,10 +556,10 @@ class RS_WorldStructureVoxelRecord : public RS_WorldStructureRecordBase {
     /// Link records, the size of each frame is recorded link num.
     Link links;
 
-    /// Rigid body records, the size of each frame is recorded rigid body num
+    /// Rigid body records, the size of each frame is recorded rigid body num.
     RigidBody rigid_bodies;
 
-    /// Joint records, the size of each frame is the number of ball & hinge & fixed joints
+    /// Joint records, the size of each frame is the number of ball & hinge & fixed joints.
     Joint joints;
 
     RS_WorldStructureVoxelRecord() = default;
@@ -585,39 +593,36 @@ class RS_WorldStructureVoxelRecord : public RS_WorldStructureRecordBase {
         return total_size;
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(
-        void* memory,
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr initFromMemory(
+        RS_MemoryPtr memory,
         RBigSize voxel_object_num,
         RBigSize link_object_num,
         RBigSize rigid_body_object_num,
         RBigSize joint_object_num
     ) {
-        is_valid = true;
-
 #ifdef RS_DEBUG_ENABLE_WORLD_RECORD
-        void* start_memory = memory;
-        void* base_start = memory;
+        RS_MemoryPtr start_memory = memory;
+        RS_MemoryPtr base_start = memory;
         memory = RS_WorldRootRecord::initFromMemory(memory);
-        RBigSize base_size = static_cast<char*>(memory) - static_cast<char*>(base_start);
+        RBigSize base_size = memory.as<char>() - base_start.as<char>();
 
-        void* voxel_start = memory;
+        RS_MemoryPtr voxel_start = memory;
         memory = voxels.initFromMemory(memory, voxel_object_num);
-        RBigSize voxel_size = static_cast<char*>(memory) - static_cast<char*>(voxel_start);
+        RBigSize voxel_size = memory.as<char>() - voxel_start.as<char>();
 
-        void* link_start = memory;
+        RS_MemoryPtr link_start = memory;
         memory = links.initFromMemory(memory, link_object_num);
-        RBigSize link_size = static_cast<char*>(memory) - static_cast<char*>(link_start);
+        RBigSize link_size = memory.as<char>() - link_start.as<char>();
 
-        void* rigid_body_start = memory;
+        RS_MemoryPtr rigid_body_start = memory;
         memory = rigid_bodies.initFromMemory(memory, rigid_body_object_num);
-        RBigSize rigid_body_size =
-            static_cast<char*>(memory) - static_cast<char*>(rigid_body_start);
+        RBigSize rigid_body_size = memory.as<char>() - rigid_body_start.as<char>();
 
-        void* joint_start = memory;
+        RS_MemoryPtr joint_start = memory;
         memory = joints.initFromMemory(memory, joint_object_num);
-        RBigSize joint_size = static_cast<char*>(memory) - static_cast<char*>(joint_start);
+        RBigSize joint_size = memory.as<char>() - joint_start.as<char>();
 
-        RBigSize total_size = static_cast<char*>(memory) - static_cast<char*>(start_memory);
+        RBigSize total_size = memory.as<char>() - start_memory.as<char>();
 
         printf(
             "Occupied memory sizes:\n  Base: %u\n  Voxel: %u\n  Link: %u\n  Rigid Body: %u\n  "
@@ -644,7 +649,7 @@ class RS_WorldStructureVoxelRecord : public RS_WorldStructureRecordBase {
 class RS_WorldCameraRecordBase : public RS_WorldRootRecord {
    public:
     struct RGB : public RS_WorldObjectRecord {
-        /// Value of each pixel
+        /// Value of each pixel.
         RColor3b* pixel = nullptr;
 
         RGB() = default;
@@ -659,24 +664,24 @@ class RS_WorldCameraRecordBase : public RS_WorldRootRecord {
             return align(object_num * sizeof(RColor3b));  // pixel
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
 
-            // Call base class initFromMemory method
-            memory = RS_WorldObjectRecord::initFromMemory(memory, object_num);
+            // Call base class initFromMemory method.
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            // Allocate memory for each pointer
-            setPtr(pixel, memory, 0);
+            // Allocate memory for each pointer.
+            setPtr(pixel, memory.ptr(), 0);
 
-            // Return the updated memory pointer
-            void* end;
-            setPtr(end, pixel, object_num * sizeof(RColor3b));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
     struct Depth : public RS_WorldObjectRecord {
-        /// Perpendicular eye-space depth of each pixel in meters
+        /// Perpendicular eye-space depth of each pixel in meters.
         float* pixel = nullptr;
 
         Depth() = default;
@@ -691,18 +696,19 @@ class RS_WorldCameraRecordBase : public RS_WorldRootRecord {
             return align(object_num * sizeof(float));  // pixel
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
-            memory = RS_WorldObjectRecord::initFromMemory(memory, object_num);
-            setPtr(pixel, memory, 0);
-            void* end;
-            setPtr(end, pixel, object_num * sizeof(float));
-            return end;
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
+            setPtr(pixel, memory.ptr(), 0);
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
     struct Normal : public RS_WorldObjectRecord {
-        /// World-space unit surface normal of each pixel
+        /// World-space unit surface normal of each pixel.
         RVec3f* pixel = nullptr;
 
         Normal() = default;
@@ -717,18 +723,19 @@ class RS_WorldCameraRecordBase : public RS_WorldRootRecord {
             return align(object_num * sizeof(RVec3f));  // pixel
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
-            memory = RS_WorldObjectRecord::initFromMemory(memory, object_num);
-            setPtr(pixel, memory, 0);
-            void* end;
-            setPtr(end, pixel, object_num * sizeof(RVec3f));
-            return end;
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
+            setPtr(pixel, memory.ptr(), 0);
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
     struct Motion : public RS_WorldObjectRecord {
-        /// Screen-space motion of each pixel normalized by image size
+        /// Screen-space motion of each pixel normalized by image size.
         RVec2f* pixel = nullptr;
 
         Motion() = default;
@@ -743,21 +750,22 @@ class RS_WorldCameraRecordBase : public RS_WorldRootRecord {
             return align(object_num * sizeof(RVec2f));  // pixel
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
-            memory = RS_WorldObjectRecord::initFromMemory(memory, object_num);
-            setPtr(pixel, memory, 0);
-            void* end;
-            setPtr(end, pixel, object_num * sizeof(RVec2f));
-            return end;
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
+            setPtr(pixel, memory.ptr(), 0);
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
     struct EntityInfo : public RS_WorldObjectRecord {
-        /// Entity type of the hit object at each pixel
+        /// Entity type of the hit object at each pixel.
         RSE_WorldEntityType* entity_type = nullptr;
 
-        /// Global id of the hit entity at each pixel
+        /// Global id of the hit entity at each pixel.
         RIndex* entity_gid = nullptr;
 
         EntityInfo() = default;
@@ -770,14 +778,15 @@ class RS_WorldCameraRecordBase : public RS_WorldRootRecord {
                    align(object_num * sizeof(RIndex));                // entity_gid
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
-            memory = RS_WorldObjectRecord::initFromMemory(memory, object_num);
-            setPtr(entity_type, memory, 0);
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
+            setPtr(entity_type, memory.ptr(), 0);
             setPtr(entity_gid, entity_type, object_num * sizeof(RSE_WorldEntityType));
-            void* end;
-            setPtr(end, entity_gid, object_num * sizeof(RIndex));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
@@ -802,57 +811,57 @@ class RS_WorldCameraRecordBase : public RS_WorldRootRecord {
                    align(object_num * sizeof(RFloat));     // field_of_view
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num = 1) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num = 1) {
             using namespace world_record_helper;
 
-            // Call base class initFromMemory method
-            memory = RS_WorldObjectRecord::initFromMemory(memory, object_num);
+            // Call base class initFromMemory method.
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            // Allocate memory for each pointer
-            setPtr(position, memory, 0);
+            // Allocate memory for each pointer.
+            setPtr(position, memory.ptr(), 0);
             setPtr(orientation, position, object_num * sizeof(RVec3rf));
             setPtr(focus_distance, orientation, object_num * sizeof(RQuat3rf));
             setPtr(field_of_view, focus_distance, object_num * sizeof(RFloat));
 
-            // Return the updated memory pointer
-            void* end;
-            setPtr(end, field_of_view, object_num * sizeof(RFloat));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 };
 
 class RS_WorldCameraPerspectiveRecord : public RS_WorldCameraRecordBase {
    public:
-    /// Camera global id
+    /// Camera global id.
     RIndex camera_gid = RS_NULL_INDEX;
 
-    /// Linked structure gid
+    /// Linked structure gid.
     RIndex structure_gid = RS_NULL_INDEX;
 
-    /// Linked rigid body sid
+    /// Linked rigid body sid.
     RIndex rigid_body_sid = RS_NULL_INDEX;
 
     RSize width = 0;
 
     RSize height = 0;
 
-    /// Pixel records, the size of each frame is camera resolution (width * height)
+    /// Pixel records, the size of each frame is camera resolution (width * height).
     RGB rgb;
 
-    /// Depth records, the size of each frame is camera resolution (width * height)
+    /// Depth records, the size of each frame is camera resolution (width * height).
     Depth depth;
 
-    /// Normal records, the size of each frame is camera resolution (width * height)
+    /// Normal records, the size of each frame is camera resolution (width * height).
     Normal normal;
 
-    /// Motion records, the size of each frame is camera resolution (width * height)
+    /// Motion records, the size of each frame is camera resolution (width * height).
     Motion motion;
 
-    /// Entity info records, the size of each frame is camera resolution (width * height)
+    /// Entity info records, the size of each frame is camera resolution (width * height).
     EntityInfo entity_info;
 
-    /// Camera state records, the size of each frame is 1
+    /// Camera state records, the size of each frame is 1.
     State camera_state;
 
     RS_WorldCameraPerspectiveRecord() = default;
@@ -893,8 +902,8 @@ class RS_WorldCameraPerspectiveRecord : public RS_WorldCameraRecordBase {
         return total_size;
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(
-        void* memory,
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr initFromMemory(
+        RS_MemoryPtr memory,
         RBigSize rgb_object_num,
         RBigSize depth_object_num,
         RBigSize normal_object_num,
@@ -902,41 +911,37 @@ class RS_WorldCameraPerspectiveRecord : public RS_WorldCameraRecordBase {
         RBigSize entity_info_object_num,
         RBigSize camera_state_object_num = 1
     ) {
-        is_valid = true;
-
 #ifdef RS_DEBUG_ENABLE_WORLD_RECORD
-        void* start_memory = memory;
-        void* base_start = memory;
+        RS_MemoryPtr start_memory = memory;
+        RS_MemoryPtr base_start = memory;
         memory = RS_WorldRootRecord::initFromMemory(memory);
-        RBigSize base_size = static_cast<char*>(memory) - static_cast<char*>(base_start);
+        RBigSize base_size = memory.as<char>() - base_start.as<char>();
 
-        void* rgb_start = memory;
+        RS_MemoryPtr rgb_start = memory;
         memory = rgb.initFromMemory(memory, rgb_object_num);
-        RBigSize rgb_size = static_cast<char*>(memory) - static_cast<char*>(rgb_start);
+        RBigSize rgb_size = memory.as<char>() - rgb_start.as<char>();
 
-        void* depth_start = memory;
+        RS_MemoryPtr depth_start = memory;
         memory = depth.initFromMemory(memory, depth_object_num);
-        RBigSize depth_size = static_cast<char*>(memory) - static_cast<char*>(depth_start);
+        RBigSize depth_size = memory.as<char>() - depth_start.as<char>();
 
-        void* normal_start = memory;
+        RS_MemoryPtr normal_start = memory;
         memory = normal.initFromMemory(memory, normal_object_num);
-        RBigSize normal_size = static_cast<char*>(memory) - static_cast<char*>(normal_start);
+        RBigSize normal_size = memory.as<char>() - normal_start.as<char>();
 
-        void* motion_start = memory;
+        RS_MemoryPtr motion_start = memory;
         memory = motion.initFromMemory(memory, motion_object_num);
-        RBigSize motion_size = static_cast<char*>(memory) - static_cast<char*>(motion_start);
+        RBigSize motion_size = memory.as<char>() - motion_start.as<char>();
 
-        void* entity_info_start = memory;
+        RS_MemoryPtr entity_info_start = memory;
         memory = entity_info.initFromMemory(memory, entity_info_object_num);
-        RBigSize entity_info_size =
-            static_cast<char*>(memory) - static_cast<char*>(entity_info_start);
+        RBigSize entity_info_size = memory.as<char>() - entity_info_start.as<char>();
 
-        void* camera_state_start = memory;
+        RS_MemoryPtr camera_state_start = memory;
         memory = camera_state.initFromMemory(memory, camera_state_object_num);
-        RBigSize camera_state_size =
-            static_cast<char*>(memory) - static_cast<char*>(camera_state_start);
+        RBigSize camera_state_size = memory.as<char>() - camera_state_start.as<char>();
 
-        RBigSize total_size = static_cast<char*>(memory) - static_cast<char*>(start_memory);
+        RBigSize total_size = memory.as<char>() - start_memory.as<char>();
 
         printf(
             "Occupied memory sizes:\n  Base: %u\n  RGB: %u\n  Depth: %u\n  Normal: %u\n  "
@@ -966,55 +971,55 @@ class RS_WorldCameraPerspectiveRecord : public RS_WorldCameraRecordBase {
 
 class RS_WorldCameraStereoRecord : public RS_WorldCameraRecordBase {
    public:
-    /// Camera global id
+    /// Camera global id.
     RIndex camera_gid = RS_NULL_INDEX;
 
-    /// Linked structure gid
+    /// Linked structure gid.
     RIndex structure_gid = RS_NULL_INDEX;
 
-    /// Linked rigid body sid
+    /// Linked rigid body sid.
     RIndex rigid_body_sid = RS_NULL_INDEX;
 
-    /// Per-eye image width
+    /// Per-eye image width.
     RSize width = 0;
 
-    /// Per-eye image height
+    /// Per-eye image height.
     RSize height = 0;
 
-    /// Left eye pixel records, the size of each frame is camera resolution (width * height)
+    /// Left eye pixel records, the size of each frame is camera resolution (width * height).
     RGB left_rgb;
 
-    /// Right eye pixel records, the size of each frame is camera resolution (width * height)
+    /// Right eye pixel records, the size of each frame is camera resolution (width * height).
     RGB right_rgb;
 
-    /// Left eye depth records, the size of each frame is camera resolution (width * height)
+    /// Left eye depth records, the size of each frame is camera resolution (width * height).
     Depth left_depth;
 
-    /// Right eye depth records, the size of each frame is camera resolution (width * height)
+    /// Right eye depth records, the size of each frame is camera resolution (width * height).
     Depth right_depth;
 
-    /// Left eye normal records, the size of each frame is camera resolution (width * height)
+    /// Left eye normal records, the size of each frame is camera resolution (width * height).
     Normal left_normal;
 
-    /// Right eye normal records, the size of each frame is camera resolution (width * height)
+    /// Right eye normal records, the size of each frame is camera resolution (width * height).
     Normal right_normal;
 
-    /// Left eye motion records, the size of each frame is camera resolution (width * height)
+    /// Left eye motion records, the size of each frame is camera resolution (width * height).
     Motion left_motion;
 
-    /// Right eye motion records, the size of each frame is camera resolution (width * height)
+    /// Right eye motion records, the size of each frame is camera resolution (width * height).
     Motion right_motion;
 
-    /// Left eye entity info records, the size of each frame is camera resolution (width * height)
+    /// Left eye entity info records, the size of each frame is camera resolution (width * height).
     EntityInfo left_entity_info;
 
-    /// Right eye entity info records, the size of each frame is camera resolution (width * height)
+    /// Right eye entity info records, the size of each frame is camera resolution (width * height).
     EntityInfo right_entity_info;
 
-    /// Left eye camera state records, the size of each frame is 1
+    /// Left eye camera state records, the size of each frame is 1.
     State left_camera_state;
 
-    /// Right eye camera state records, the size of each frame is 1
+    /// Right eye camera state records, the size of each frame is 1.
     State right_camera_state;
 
     RS_WorldCameraStereoRecord() = default;
@@ -1039,8 +1044,8 @@ class RS_WorldCameraStereoRecord : public RS_WorldCameraRecordBase {
                                 entity_info_size + camera_state_size);
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(
-        void* memory,
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr initFromMemory(
+        RS_MemoryPtr memory,
         RBigSize rgb_object_num,
         RBigSize depth_object_num,
         RBigSize normal_object_num,
@@ -1048,8 +1053,6 @@ class RS_WorldCameraStereoRecord : public RS_WorldCameraRecordBase {
         RBigSize entity_info_object_num,
         RBigSize camera_state_object_num = 1
     ) {
-        is_valid = true;
-
         memory = RS_WorldRootRecord::initFromMemory(memory);
         memory = left_rgb.initFromMemory(memory, rgb_object_num);
         memory = right_rgb.initFromMemory(memory, rgb_object_num);
@@ -1071,13 +1074,13 @@ class RS_WorldCameraStereoRecord : public RS_WorldCameraRecordBase {
 class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
    public:
     struct Hit : public RS_WorldObjectRecord {
-        /// Whether the ray hits anything within range
+        /// Whether the ray hits anything within range.
         RByte* is_hit = nullptr;
 
-        /// Distance to the hit along the ray in meters
+        /// Distance to the hit along the ray in meters.
         RFloat* distance = nullptr;
 
-        /// World position of the hit
+        /// World position of the hit.
         RVec3rf* hit_position = nullptr;
 
         Hit() = default;
@@ -1091,23 +1094,24 @@ class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
                    align(object_num * sizeof(RVec3rf));  // hit_position
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
-            memory = RS_WorldObjectRecord::initFromMemory(memory, object_num);
-            setPtr(is_hit, memory, 0);
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
+            setPtr(is_hit, memory.ptr(), 0);
             setPtr(distance, is_hit, object_num * sizeof(RByte));
             setPtr(hit_position, distance, object_num * sizeof(RFloat));
-            void* end;
-            setPtr(end, hit_position, object_num * sizeof(RVec3rf));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
     struct EntityInfo : public RS_WorldObjectRecord {
-        /// Global id of the hit entity
+        /// Global id of the hit entity.
         RIndex* entity_gid = nullptr;
 
-        /// Type of the hit entity
+        /// Type of the hit entity.
         RSE_WorldEntityType* entity_type = nullptr;
 
         EntityInfo() = default;
@@ -1120,25 +1124,26 @@ class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
                    align(object_num * sizeof(RSE_WorldEntityType));  // entity_type
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
-            memory = RS_WorldObjectRecord::initFromMemory(memory, object_num);
-            setPtr(entity_gid, memory, 0);
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
+            setPtr(entity_gid, memory.ptr(), 0);
             setPtr(entity_type, entity_gid, object_num * sizeof(RIndex));
-            void* end;
-            setPtr(end, entity_type, object_num * sizeof(RSE_WorldEntityType));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
     struct EntityDetail : public RS_WorldObjectRecord {
-        /// Body index of the hit voxel in the structure
+        /// Body index of the hit voxel in the structure.
         RIndex* body_sid = nullptr;
 
-        /// Segment id of the hit voxel in the body
+        /// Segment id of the hit voxel in the body.
         RIndex* segment_bid = nullptr;
 
-        /// Voxel index of the hit voxel in the structure
+        /// Voxel index of the hit voxel in the structure.
         RIndex* voxel_sid = nullptr;
 
         EntityDetail() = default;
@@ -1152,23 +1157,24 @@ class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
                    align(object_num * sizeof(RIndex));   // voxel_sid
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
-            memory = RS_WorldObjectRecord::initFromMemory(memory, object_num);
-            setPtr(body_sid, memory, 0);
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
+            setPtr(body_sid, memory.ptr(), 0);
             setPtr(segment_bid, body_sid, object_num * sizeof(RIndex));
             setPtr(voxel_sid, segment_bid, object_num * sizeof(RIndex));
-            void* end;
-            setPtr(end, voxel_sid, object_num * sizeof(RIndex));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
     struct Material : public RS_WorldObjectRecord {
-        /// Material id of the hit surface
+        /// Material id of the hit surface.
         RIndex* material_id = nullptr;
 
-        /// Self-emitted radiance of the hit material
+        /// Self-emitted radiance of the hit material.
         RFloat* emission = nullptr;
 
         Material() = default;
@@ -1181,19 +1187,20 @@ class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
                    align(object_num * sizeof(RFloat));   // emission
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
-            memory = RS_WorldObjectRecord::initFromMemory(memory, object_num);
-            setPtr(material_id, memory, 0);
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
+            setPtr(material_id, memory.ptr(), 0);
             setPtr(emission, material_id, object_num * sizeof(RIndex));
-            void* end;
-            setPtr(end, emission, object_num * sizeof(RFloat));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
     struct Normal : public RS_WorldObjectRecord {
-        /// World-space unit surface normal at the hit
+        /// World-space unit surface normal at the hit.
         RVec3rf* normal = nullptr;
 
         Normal() = default;
@@ -1205,24 +1212,25 @@ class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
             return align(object_num * sizeof(RVec3rf));  // normal
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
-            memory = RS_WorldObjectRecord::initFromMemory(memory, object_num);
-            setPtr(normal, memory, 0);
-            void* end;
-            setPtr(end, normal, object_num * sizeof(RVec3rf));
-            return end;
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
+            setPtr(normal, memory.ptr(), 0);
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
     struct Velocity : public RS_WorldObjectRecord {
-        /// World velocity of the hit surface
+        /// World velocity of the hit surface.
         RVec3rf* v_hit = nullptr;
 
-        /// Velocity of the hit surface relative to the sensor
+        /// Velocity of the hit surface relative to the sensor.
         RVec3rf* v_rel = nullptr;
 
-        /// Component of the relative velocity along the ray
+        /// Component of the relative velocity along the ray.
         RFloat* v_radial = nullptr;
 
         Velocity() = default;
@@ -1236,23 +1244,24 @@ class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
                    align(object_num * sizeof(RFloat));    // v_radial
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
-            memory = RS_WorldObjectRecord::initFromMemory(memory, object_num);
-            setPtr(v_hit, memory, 0);
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
+            setPtr(v_hit, memory.ptr(), 0);
             setPtr(v_rel, v_hit, object_num * sizeof(RVec3rf));
             setPtr(v_radial, v_rel, object_num * sizeof(RVec3rf));
-            void* end;
-            setPtr(end, v_radial, object_num * sizeof(RFloat));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 
     struct State : public RS_WorldObjectRecord {
-        /// Sensor origin position
+        /// Sensor origin position.
         RVec3rf* position = nullptr;
 
-        /// Sensor orientation
+        /// Sensor orientation.
         RQuat3rf* orientation = nullptr;
 
         State() = default;
@@ -1265,51 +1274,52 @@ class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
                    align(object_num * sizeof(RQuat3rf));  // orientation
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num = 1) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num = 1) {
             using namespace world_record_helper;
-            memory = RS_WorldObjectRecord::initFromMemory(memory, object_num);
-            setPtr(position, memory, 0);
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
+            setPtr(position, memory.ptr(), 0);
             setPtr(orientation, position, object_num * sizeof(RVec3rf));
-            void* end;
-            setPtr(end, orientation, object_num * sizeof(RQuat3rf));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 };
 
 class RS_WorldRaySensorRecord : public RS_WorldRaySensorRecordBase {
    public:
-    /// Ray sensor global id
+    /// Ray sensor global id.
     RIndex sensor_gid = RS_NULL_INDEX;
 
-    /// Linked structure gid
+    /// Linked structure gid.
     RIndex structure_gid = RS_NULL_INDEX;
 
-    /// Linked rigid body sid
+    /// Linked rigid body sid.
     RIndex rigid_body_sid = RS_NULL_INDEX;
 
-    /// Number of rays
+    /// Number of rays.
     RSize ray_num = 0;
 
-    /// Hit records, the size of each frame is ray num
+    /// Hit records, the size of each frame is ray num.
     Hit hit;
 
-    /// Entity info records, the size of each frame is ray num
+    /// Entity info records, the size of each frame is ray num.
     EntityInfo entity_info;
 
-    /// Entity detail records, the size of each frame is ray num
+    /// Entity detail records, the size of each frame is ray num.
     EntityDetail entity_detail;
 
-    /// Material records, the size of each frame is ray num
+    /// Material records, the size of each frame is ray num.
     Material material;
 
-    /// Normal records, the size of each frame is ray num
+    /// Normal records, the size of each frame is ray num.
     Normal normal;
 
-    /// Velocity records, the size of each frame is ray num
+    /// Velocity records, the size of each frame is ray num.
     Velocity velocity;
 
-    /// Sensor state records, the size of each frame is 1
+    /// Sensor state records, the size of each frame is 1.
     State sensor_state;
 
     RS_WorldRaySensorRecord() = default;
@@ -1333,8 +1343,8 @@ class RS_WorldRaySensorRecord : public RS_WorldRaySensorRecordBase {
                State::getRequiredMemorySize(sensor_state_object_num);
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(
-        void* memory,
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr initFromMemory(
+        RS_MemoryPtr memory,
         RBigSize hit_object_num,
         RBigSize entity_info_object_num,
         RBigSize entity_detail_object_num,
@@ -1343,7 +1353,6 @@ class RS_WorldRaySensorRecord : public RS_WorldRaySensorRecordBase {
         RBigSize velocity_object_num,
         RBigSize sensor_state_object_num = 1
     ) {
-        is_valid = true;
         memory = RS_WorldRootRecord::initFromMemory(memory);
         memory = hit.initFromMemory(memory, hit_object_num);
         memory = entity_info.initFromMemory(memory, entity_info_object_num);
@@ -1367,7 +1376,8 @@ class RS_WorldIntersectRegionRecordBase : public RS_WorldRootRecord {
         /// Global id of a structure intersecting the region.
         RIndex* structure_gid = nullptr;
 
-        /// The intersecting structure's closest voxel to the region center, as a world coord offset.
+        /// The intersecting structure's closest voxel to the region center, as a world coord
+        /// offset.
         RVec3rf* closest_relative_position = nullptr;
 
         Membership() = default;
@@ -1380,30 +1390,30 @@ class RS_WorldIntersectRegionRecordBase : public RS_WorldRootRecord {
             RBigSize object_num
         ) {
             using namespace world_record_helper;
-            return align(object_num * sizeof(RIndex)) +    // structure_gid
-                   align(object_num * sizeof(RVec3rf));    // closest_relative_position
+            return align(object_num * sizeof(RIndex)) +  // structure_gid
+                   align(object_num * sizeof(RVec3rf));  // closest_relative_position
         }
 
-        HOST_DEVICE_INLINE_QUALIFIER void* initFromMemory(void* memory, RBigSize object_num) {
+        HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+        initFromMemory(RS_MemoryPtr memory, RBigSize object_num) {
             using namespace world_record_helper;
 
-            memory = RS_WorldObjectRecord::initFromMemory(memory, object_num);
+            RS_WorldObjectRecord::initFromMemory(
+                memory.slice(0, getRequiredMemorySize(object_num)), object_num
+            );
 
-            // Allocate memory for each pointer
-            setPtr(structure_gid, memory, 0);
+            // Allocate memory for each pointer.
+            setPtr(structure_gid, memory.ptr(), 0);
             setPtr(closest_relative_position, structure_gid, object_num * sizeof(RIndex));
 
-            // Return the updated memory pointer
-            void* end;
-            setPtr(end, closest_relative_position, object_num * sizeof(RVec3rf));
-            return end;
+            return memory + getRequiredMemorySize(object_num);
         }
     };
 };
 
 class RS_WorldIntersectRegionRecord : public RS_WorldIntersectRegionRecordBase {
    public:
-    /// Region record global id
+    /// Region record global id.
     RIndex record_gid = RS_NULL_INDEX;
 
     /// Membership records, the size of each frame is the number of intersecting structures.
@@ -1430,22 +1440,19 @@ class RS_WorldIntersectRegionRecord : public RS_WorldIntersectRegionRecordBase {
         return total_size;
     }
 
-    HOST_DEVICE_INLINE_QUALIFIER void*
-    initFromMemory(void* memory, RBigSize membership_object_num) {
-        is_valid = true;
-
+    HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
+    initFromMemory(RS_MemoryPtr memory, RBigSize membership_object_num) {
 #ifdef RS_DEBUG_ENABLE_WORLD_RECORD
-        void* start_memory = memory;
-        void* base_start = memory;
+        RS_MemoryPtr start_memory = memory;
+        RS_MemoryPtr base_start = memory;
         memory = RS_WorldRootRecord::initFromMemory(memory);
-        RBigSize base_size = static_cast<char*>(memory) - static_cast<char*>(base_start);
+        RBigSize base_size = memory.as<char>() - base_start.as<char>();
 
-        void* membership_start = memory;
+        RS_MemoryPtr membership_start = memory;
         memory = memberships.initFromMemory(memory, membership_object_num);
-        RBigSize membership_size =
-            static_cast<char*>(memory) - static_cast<char*>(membership_start);
+        RBigSize membership_size = memory.as<char>() - membership_start.as<char>();
 
-        RBigSize total_size = static_cast<char*>(memory) - static_cast<char*>(start_memory);
+        RBigSize total_size = memory.as<char>() - start_memory.as<char>();
 
         printf(
             "Occupied memory sizes:\n  Base: %u\n  Membership: %u\nTotal occupied size: %u\n",

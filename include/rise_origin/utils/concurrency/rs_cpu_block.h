@@ -121,7 +121,7 @@ class RS_CPUBlock {
                 fibers[from_fiber_index].ctx = t.fctx;
 
                 if (block_has_error)
-                    RS_THROW(RS_HostExecutionException("An error is encountered in a fiber"));
+                    RS_THROW(RS_ExecutionException("An error is encountered in a fiber"));
                 else {
                     if (block_has_switched) {
                         for (RIndex i = 1; i < active_thread_num; ++i) {
@@ -146,9 +146,9 @@ class RS_CPUBlock {
                             // An error is encountered in one of the fibers => break
                             if (block_is_finished) {
                                 if (block_has_error)
-                                    RS_THROW(RS_HostExecutionException(
-                                        "An error is encountered in a fiber"
-                                    ));
+                                    RS_THROW(
+                                        RS_ExecutionException("An error is encountered in a fiber")
+                                    );
                                 break;
                             }
                         }
@@ -246,7 +246,7 @@ class RS_CPUBlock {
         _barrier_count++;
         block_has_switched = true;
         if (active_thread_num != block_size) {
-            RS_THROW(RS_HostExecutionException(
+            RS_THROW(RS_ExecutionException(
                 "The block size configuration is not equal to the number of active threads,"
                 "this will cause a deadlock on GPU side"
             ));
@@ -480,7 +480,7 @@ class RS_CPUGridBlock {
                 fibers[from_fiber_index].ctx = t.fctx;
 
                 if (block_has_error)
-                    RS_THROW(RS_HostExecutionException("An error is encountered in a fiber"));
+                    RS_THROW(RS_ExecutionException("An error is encountered in a fiber"));
                 else {
                     if (block_has_switched) {
                         for (RIndex i = 1; i < total_threads; ++i) {
@@ -510,9 +510,9 @@ class RS_CPUGridBlock {
                             // An error is encountered in one of the fibers => break
                             if (block_is_finished) {
                                 if (block_has_error)
-                                    RS_THROW(RS_HostExecutionException(
-                                        "An error is encountered in a fiber"
-                                    ));
+                                    RS_THROW(
+                                        RS_ExecutionException("An error is encountered in a fiber")
+                                    );
                                 break;
                             }
                         }
@@ -596,7 +596,7 @@ class RS_CPUGridBlock {
         _barrier_count++;
         block_has_switched = true;
         if (total_threads != (block_dim_x * block_dim_y * block_dim_z)) {
-            RS_THROW(RS_HostExecutionException(
+            RS_THROW(RS_ExecutionException(
                 "The block dimension configuration is not equal to the number of total threads,"
                 "this will cause a deadlock on GPU side"
             ));

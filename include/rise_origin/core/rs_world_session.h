@@ -29,12 +29,6 @@
 namespace rise {
 
 /**
- * @brief Thrown when a component touches an object outside its capability scope.
- * @details A component may read anything but may only modify or delete what it created.
- */
-RS_MAKE_EXCEPTION(RS_WorldSessionScopeException, RS_InvalidAccessException);
-
-/**
  * @brief Capability scope for a session handle.
  * @details OWNED is the default sandbox: read anything, modify only what this handle created. FULL
  * grants read and write over the whole world, including objects others create at any time.
@@ -229,7 +223,7 @@ class RS_WorldSessionMessageBroker {
  * @brief A scoped world handle that limits which objects a component may change.
  * @details It owns the set of object names for this scope, seeded at construction. A component may
  * read any object in the world. Under the OWNED scope it may only modify or delete the objects it
- * owns; changing anything else throws RS_WorldSessionScopeException. Under the FULL scope it may
+ * owns; changing anything else throws RS_InvalidAccessException. Under the FULL scope it may
  * modify anything in the world.
  */
 class RS_WorldSessionHandle : public RS_WorldHandle {
@@ -244,21 +238,19 @@ class RS_WorldSessionHandle : public RS_WorldHandle {
         std::unordered_set<std::string> owned_signals = {},
         std::unordered_set<std::string> owned_recorders = {},
         std::unordered_set<std::string> owned_controllers = {}
-    )
-        : _raw(std::move(raw)),
-          _scope(scope),
-          _owned_resources(std::move(owned_resources)),
-          _owned_essences(std::move(owned_essences)),
-          _owned_entities(std::move(owned_entities)),
-          _owned_records(std::move(owned_records)),
-          _owned_signals(std::move(owned_signals)),
-          _owned_recorders(std::move(owned_recorders)),
-          _owned_controllers(std::move(owned_controllers)) {}
+    );
 
     /**
      * @brief This handle's capability scope over the world.
      */
     [[nodiscard]] RSE_WorldSessionScope scope() const { return _scope; }
+
+    /**
+     * @brief Whether this handle holds the named controller.
+     * @note The owned names are answered rather than lent out, since a caller holding the container
+     * itself would read it while another thread adds to it.
+     */
+    [[nodiscard]] bool checkControllerOwnership(const std::string &name);
 
     // Identity / state / messages / lifecycle (global reads, forwarded).
     std::string name() override;
@@ -273,6 +265,7 @@ class RS_WorldSessionHandle : public RS_WorldHandle {
     RSE_WorldStatus getStatus() override;
     bool waitForRunning() override;
     void waitForEnd() override;
+    RSE_WorldStatus waitForStatusChange(RSE_WorldStatus last_status) override;
     RBigIndex getNewestMessageIndex() override;
     RBigIndex getOldestMessageIndex() override;
     std::vector<RS_WorldMessage> getMessagesMatching(
@@ -291,12 +284,17 @@ class RS_WorldSessionHandle : public RS_WorldHandle {
 
     // Root (read allowed; setSimulation is global).
     rsc::RSC_World getWorld() override;
+    RS_WorldCharacterizationNames getWorldCharacterizationNames() override;
+    RS_WorldCharacterizationNames getModifiableCharacterizationNames() override;
+    RS_WorldCharacterizationNames getOwnedCharacterizationNames() override;
     RS_WorldTask setSimulation(const rsc::RSC_Simulation &simulation) override;
 
     // Resource.
     RS_WorldTask addResource(const rsc::RSC_ResourceVariant &resource) override;
     RS_WorldTask removeResource(const std::string &name) override;
     rsc::RSC_ResourceVariant findResource(const std::string &name) override;
+    RIndex findResourceGID(const std::string &name) override;
+    std::string findResourceName(RIndex gid) override;
 
     // Essence.
     RS_WorldTask addEssence(const rsc::RSC_EssenceVariant &essence) override;
@@ -304,14 +302,16 @@ class RS_WorldSessionHandle : public RS_WorldHandle {
     updateEssence(const std::string &name, const rsc::RSC_EssenceVariant &essence) override;
     RS_WorldTask removeEssence(const std::string &name) override;
     rsc::RSC_EssenceVariant findEssence(const std::string &name) override;
+    RIndex findEssenceGID(const std::string &name) override;
+    std::string findEssenceName(RIndex gid) override;
 
     // Entity.
     RS_WorldTask addEntity(const rsc::RSC_EntityVariant &entity) override;
     RS_WorldTask removeEntity(const std::string &name) override;
     RS_WorldTask freezeEntity(const std::string &name) override;
     RS_WorldTask unfreezeEntity(const std::string &name) override;
-    rsc::RSC_EntityVariant findEntity(const std::string &name) override;
     bool isEntityFrozen(const std::string &name) override;
+    rsc::RSC_EntityVariant findEntity(const std::string &name) override;
     RIndex findEntityGID(const std::string &name) override;
     std::string findEntityName(RIndex gid) override;
 
@@ -319,24 +319,32 @@ class RS_WorldSessionHandle : public RS_WorldHandle {
     RS_WorldTask addRecord(const rsc::RSC_RecordVariant &record) override;
     RS_WorldTask removeRecord(const std::string &name) override;
     rsc::RSC_RecordVariant findRecord(const std::string &name) override;
+    RIndex findRecordGID(const std::string &name) override;
+    std::string findRecordName(RIndex gid) override;
 
     // Signal.
     RS_WorldTask addSignal(const rsc::RSC_SignalVariant &signal) override;
     RS_WorldTask removeSignal(const std::string &name) override;
     rsc::RSC_SignalVariant findSignal(const std::string &name) override;
+    RIndex findSignalGID(const std::string &name) override;
+    std::string findSignalName(RIndex gid) override;
 
     // Recorder.
     RS_WorldTask addRecorder(const rsc::RSC_RecorderVariant &recorder) override;
     RS_WorldTask removeRecorder(const std::string &name) override;
     rsc::RSC_RecorderVariant findRecorder(const std::string &name) override;
+    RIndex findRecorderGID(const std::string &name) override;
+    std::string findRecorderName(RIndex gid) override;
 
     // Controller.
     RS_WorldTask addController(const rsc::RSC_ControllerVariant &controller) override;
     RS_WorldTask removeController(const std::string &name) override;
     rsc::RSC_ControllerVariant findController(const std::string &name) override;
+    RIndex findControllerGID(const std::string &name) override;
+    std::string findControllerName(RIndex gid) override;
 
-   private:
-    // The access reads this scope's owned controllers.
+   protected:
+    /// The access reads this scope's owned controllers.
     friend class RS_WorldSessionAccess;
 
     template <typename, typename = void>
@@ -344,17 +352,55 @@ class RS_WorldSessionHandle : public RS_WorldHandle {
     template <typename T>
     struct HasName<T, std::void_t<decltype(std::declval<const T &>().name)>> : std::true_type {};
 
+    /// One owned name, and the commands that gave it and took it away.
+    struct OwnershipState {
+        RS_WorldTask add_task;
+        RS_WorldTask remove_task;
+    };
+
     std::shared_ptr<RS_WorldHandle> _raw;
     RSE_WorldSessionScope _scope;
-    std::unordered_set<std::string> _owned_resources;
-    std::unordered_set<std::string> _owned_essences;
-    std::unordered_set<std::string> _owned_entities;
-    std::unordered_set<std::string> _owned_records;
-    std::unordered_set<std::string> _owned_signals;
-    std::unordered_set<std::string> _owned_recorders;
-    std::unordered_set<std::string> _owned_controllers;
 
-    void _checkScope(const std::string &name, const std::unordered_set<std::string> &owned) const;
+    /// Guards the owned names, which the world's own threads read while this handle adds to them.
+    mutable std::mutex _ownership_mutex;
+    std::unordered_map<std::string, OwnershipState> _resource_ownership;
+    std::unordered_map<std::string, OwnershipState> _essence_ownership;
+    std::unordered_map<std::string, OwnershipState> _entity_ownership;
+    std::unordered_map<std::string, OwnershipState> _record_ownership;
+    std::unordered_map<std::string, OwnershipState> _signal_ownership;
+    std::unordered_map<std::string, OwnershipState> _recorder_ownership;
+    std::unordered_map<std::string, OwnershipState> _controller_ownership;
+
+    void _checkScope(
+        const std::string &name,
+        std::unordered_map<std::string, OwnershipState> &ownership
+    );
+
+    void _addOwnership(
+        std::unordered_map<std::string, OwnershipState> &ownership,
+        const std::string &name,
+        const RS_WorldTask &task
+    );
+    void _removeOwnership(
+        std::unordered_map<std::string, OwnershipState> &ownership,
+        const std::string &name,
+        const RS_WorldTask &task
+    );
+
+    static void _grantOwnership(
+        std::unordered_map<std::string, OwnershipState> &ownership,
+        const std::unordered_set<std::string> &names
+    );
+
+    /// Whether the name is held now, dropping it from the table once it is gone for good.
+    bool _checkOwnership(
+        std::unordered_map<std::string, OwnershipState> &ownership,
+        const std::string &name
+    );
+
+    std::vector<std::string> _getOwnershipNames(
+        std::unordered_map<std::string, OwnershipState> &ownership
+    );
 
     template <typename Variant>
     static std::string _nameOf(const Variant &variant) {
@@ -417,7 +463,7 @@ class RS_WorldSessionAccess {
         return _broker.get().subscribe<T>(channel, std::move(callback), max_queue_size);
     }
 
-   private:
+   protected:
     std::shared_ptr<RS_WorldSessionHandle> _handle;
     std::reference_wrapper<std::vector<RS_WorldController>> _controllers;
     std::reference_wrapper<RS_WorldSessionMessageBroker> _broker;
@@ -429,7 +475,14 @@ class RS_WorldSessionAccess {
  */
 class RS_WorldSessionComponent {
    public:
+    explicit RS_WorldSessionComponent(std::string name) : _name(std::move(name)) {}
+
     virtual ~RS_WorldSessionComponent() = default;
+
+    /**
+     * @brief Name this component is attached under, and the first segment of every name it makes.
+     */
+    [[nodiscard]] const std::string &name() const { return _name; }
 
     /**
      * @brief Take ownership of the component's access; manifest presence; start threads.
@@ -447,6 +500,10 @@ class RS_WorldSessionComponent {
      * @brief Tear down.
      */
     virtual void onDetach() = 0;
+
+   protected:
+    /// Name this component is attached under.
+    std::string _name;
 };
 
 class RS_WorldSessionComponentGeneric;
@@ -479,15 +536,18 @@ class RS_WorldSession {
      * @details The scope decides the component's power over the world. OWNED is the default
      * sandbox; FULL grants read and write over the whole world. Choosing it here is the permission
      * decision.
+     * @throws RS_InvalidArgumentException if the name is empty or carries anything outside a-z,
+     *         A-Z and _.
+     * @throws RS_DuplicateException if the name is the session's own or is already attached.
      */
     void addComponent(
-        const std::string &name,
         std::shared_ptr<RS_WorldSessionComponent> component,
         RSE_WorldSessionScope scope = RSE_WORLD_SESSION_SCOPE_OWNED
     );
 
     /**
-     * @brief Detach and remove the named component; throws RS_NotFoundException if absent.
+     * @brief Detach and remove the named component.
+     * @throws RS_NotFoundException if no component is attached under the name.
      */
     void removeComponent(const std::string &name);
 
@@ -522,7 +582,15 @@ class RS_WorldSession {
     std::unordered_map<std::string, std::shared_ptr<RS_WorldSessionComponent>> _components;
     bool _is_detached = false;
 
-    RS_WorldSessionAccess _makeAccess(RSE_WorldSessionScope scope = RSE_WORLD_SESSION_SCOPE_OWNED);
+    /**
+     * @brief Remove everything this session owns whose name is ephemeral.
+     */
+    void _removeEphemeral();
+
+    RS_WorldSessionAccess _makeAccess(
+        RSE_WorldSessionScope scope = RSE_WORLD_SESSION_SCOPE_OWNED,
+        const std::string &name = {}
+    );
     std::shared_ptr<RS_WorldSessionComponentGeneric> _makeCoreComponent();
     void _detachComponents();
     void _onCallback(RBigFloat time, std::vector<RS_WorldController> controllers);

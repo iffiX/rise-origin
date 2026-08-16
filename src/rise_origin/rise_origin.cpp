@@ -3,14 +3,16 @@
 
 #include "rise_origin/rise_origin.h"
 
+#include <condition_variable>
 #include <future>
 #include <iostream>
 #include <memory>
 #include <utility>
 #include <vector>
 
-#include "core/rs_simulation_manager.h"
-#include "core/rs_world_local_handle.h"
+#include "core/handle/rs_world_local_handle.h"
+#include "core/rs_world_coordinator.h"
+#include "core/rs_world_guest.h"
 #include "device/platform/rs_platform.h"
 #include "rise_origin/rsc/rsc_world.h"
 #include "rise_origin/utils/rs_exception.h"
@@ -24,16 +26,15 @@ using namespace rise::device;
 class RiseOriginImpl {
    public:
     RS_DeviceLocation local_device{};
-    std::mutex sim_manager_mutex{};
-    RS_SimulationManager *sim_manager = nullptr;
-    std::unique_ptr<std::thread, void (*)(std::thread *)> sim_manager_free_thread{
-        nullptr,
-        [](std::thread *t) {
-            if (t == nullptr) return;  // already joined()
-            t->join();
-            delete t;
-        }
-    };
+
+    // One session at a time, local or remote, open from hello or connect until its cleanup ends.
+    std::mutex session_mutex{};
+    std::condition_variable session_ready{};
+    bool is_session_live = false;
+    std::shared_ptr<RS_WorldCoordinator> coordinator{};
+    std::shared_ptr<RS_WorldGuest> guest{};
+    std::thread free_thread{};
+
     std::shared_ptr<RS_WorldHandle> world_handle{};
 
     RiseOriginImpl() = default;
@@ -41,57 +42,146 @@ class RiseOriginImpl {
     explicit RiseOriginImpl(const RS_DeviceLocation &device) : local_device(device) {}
 
     ~RiseOriginImpl() {
-        // Destroying the engine joins the free thread, which waits for the world to end. A world
-        // still running here usually means the engine was destroyed too early, so warn first.
-        if (world_handle && !world_handle->isEnd()) {
+        // Stopping ends a local world, so a caller who let the engine go while its world still ran
+        // is told what became of it. A connected world is left running, since it outlives this
+        // process by design and only the connection to it closes.
+        if (coordinator && world_handle && !world_handle->isEnd()) {
             if (auto logger = logging::get("root")) {
                 logger->warn(
-                    "RiseOrigin destroyed while world '{}' is still running. Keep the RiseOrigin "
-                    "instance alive until its world ends; avoid using it as a temporary like "
-                    "RiseOrigin(\"cpu\").hello(world).",
+                    "RiseOrigin destroyed while world '{}' was still running, so it was ended "
+                    "early. Keep the RiseOrigin instance alive until its world ends; avoid using "
+                    "it as a temporary like RiseOrigin(\"cpu\").hello(world).",
                     world_handle->name()
                 );
                 logger->flush();
             }
         }
+        stop();
     }
 
     [[nodiscard]] std::pair<std::shared_ptr<RS_WorldHandle>, std::shared_ptr<RS_WorldCallback>>
     hello(RSC_World &&world) {
-        sim_manager_mutex.lock();
-
         auto log_level = parseLogLevel(world.simulation->runtime.log_level);
+
+        {
+            std::unique_lock lock(session_mutex);
+            session_ready.wait(lock, [this] { return !is_session_live; });
+            is_session_live = true;
+        }
+
         if (!logging::get("root")) {
             auto logger = std::make_shared<logging::logger>("root");
             register_logger(logger);
             logger->sinks().emplace_back(make_shared<logging::sinks::stdout_color_sink_mt>());
         }
         logging::get("root")->set_level(log_level);
-        _logGreeting(logging::get("root"), world, local_device);
-        sim_manager = new RS_SimulationManager(local_device);
+        _logLocalGreeting(logging::get("root"), world, local_device);
 
-        sim_manager->init();
+        // A world that never started holds the session no longer, so the next hello or connect on
+        // this engine is served rather than waiting on one that failed.
+        try {
+            coordinator = make_shared<RS_WorldCoordinator>(local_device);
+            coordinator->init();
 
-        auto [local_handle, callback] = sim_manager->run(std::move(world));
+            auto [handle, callback] = coordinator->start(std::move(world));
 
-        auto handle = std::make_shared<RS_WorldLocalHandle>(local_handle);
-        world_handle = handle;
+            world_handle = handle;
 
-        sim_manager_free_thread.reset(new std::thread([&]() {
-            sim_manager->free();
-            delete sim_manager;
-            logging::get("root")->debug("Simulation manager instance freed");
-            sim_manager = nullptr;
-            sim_manager_mutex.unlock();
-        }));
+            _startFreeThread();
 
-        return {handle, callback};
+            return {handle, callback};
+        } catch (...) {
+            if (coordinator) coordinator->free();
+            coordinator.reset();
+            _endSession();
+            throw;
+        }
     }
 
-    // Draw a login-style greeting once when a world is welcomed locally. It goes through the
-    // logger so it inherits the same sink and color handling, with a raw message pattern and a
-    // forced visible level so the cube and the hello signature always show.
-    static void _logGreeting(
+    [[nodiscard]] std::pair<std::shared_ptr<RS_WorldHandle>, std::shared_ptr<RS_WorldCallback>>
+    connect(
+        const std::string &url,
+        const std::string &username,
+        const std::string &password,
+        RFloat server_timeout_seconds
+    ) {
+        if (!logging::get("root")) {
+            auto logger = std::make_shared<logging::logger>("root");
+            register_logger(logger);
+            logger->sinks().emplace_back(make_shared<logging::sinks::stdout_color_sink_mt>());
+        }
+
+        {
+            std::unique_lock lock(session_mutex);
+            session_ready.wait(lock, [this] { return !is_session_live; });
+            is_session_live = true;
+        }
+
+        // A connection that was never made holds the session no longer, so the next hello or
+        // connect on this engine is served rather than waiting on one that failed.
+        try {
+            guest = make_shared<RS_WorldGuest>();
+            guest->init();
+
+            auto [handle, callback] =
+                guest->connect(url, username, password, server_timeout_seconds);
+
+            world_handle = handle;
+            _logRemoteGreeting(
+                logging::get("root"), handle->name(), username, guest->client->getSessionId(), url
+            );
+
+            _startFreeThread();
+
+            return {handle, callback};
+        } catch (...) {
+            if (guest) guest->free();
+            guest.reset();
+            _endSession();
+            throw;
+        }
+    }
+
+    void stop() {
+        if (coordinator) coordinator->stop();
+        if (guest) guest->disconnect();
+
+        // The cleanup thread waits for the session to end, so joining it here is what makes
+        // stopping synchronous: on return the world has ended and everything it held is freed.
+        if (free_thread.joinable()) free_thread.join();
+
+        coordinator.reset();
+        guest.reset();
+        world_handle.reset();
+    }
+
+    /**
+     * @brief Free the session as soon as its world or connection stops.
+     * @details It buys an early release, since stop and the destructor both join this thread.
+     */
+    void _startFreeThread() {
+        // A session that ended on its own left its thread finished but unjoined.
+        if (free_thread.joinable()) free_thread.join();
+        free_thread = std::thread([this]() {
+            if (coordinator) coordinator->free();
+            if (guest) guest->free();
+            logging::get("root")->debug("World session freed");
+            _endSession();
+        });
+    }
+
+    /**
+     * @brief Give up the session, so the next hello or connect is served.
+     */
+    void _endSession() {
+        {
+            std::lock_guard lock(session_mutex);
+            is_session_live = false;
+        }
+        session_ready.notify_all();
+    }
+
+    static void _logLocalGreeting(
         const std::shared_ptr<logging::logger> &logger,
         const RSC_World &world,
         const RS_DeviceLocation &device
@@ -129,6 +219,42 @@ class RiseOriginImpl {
         logger->set_pattern("%+");
     }
 
+    static void _logRemoteGreeting(
+        const std::shared_ptr<logging::logger> &logger,
+        const std::string &world_name,
+        const std::string &user_name,
+        RBigIndex session_id,
+        const std::string &url
+    ) {
+        if (!logger) return;
+
+        const std::string blue = "\033[38;5;75m";
+        const std::string bold = "\033[1;97m";
+        const std::string dim = "\033[38;5;244m";
+        const std::string sign = "\033[1;96m";
+        const std::string reset = "\033[0m";
+
+        const std::vector<std::string> banner = {
+            "",
+            blue + "      ____" + reset,
+            blue + "     /   /|" + reset + "    " + dim + "welcome to " + reset + bold +
+                "rise-origin" + reset + dim + "  v" RS_ENGINE_VERSION + reset,
+            blue + "    /___/ |" + reset + "    " + dim + "world " + reset + " : " + world_name,
+            blue + "    |   | /" + reset + "    " + dim + "guest " + reset + " : " + user_name +
+                dim + " (session " + std::to_string(static_cast<long long>(session_id)) + ")" +
+                reset,
+            blue + "    |___|/ " + reset + "    " + sign + ">>> connect(\"" + url + "\")" + reset,
+            "",
+        };
+
+        const auto previous_level = logger->level();
+        logger->set_pattern("%v");
+        logger->set_level(logging::level::info);
+        for (const auto &line : banner) logger->info(line);
+        logger->set_level(previous_level);
+        logger->set_pattern("%+");
+    }
+
     static logging::level::level_enum parseLogLevel(const string &log_level_str) {
         if (log_level_str == "err") return logging::level::err;
         if (log_level_str == "warn") return logging::level::warn;
@@ -153,10 +279,13 @@ std::pair<std::shared_ptr<RS_WorldHandle>, std::shared_ptr<RS_WorldCallback>> Ri
     return _rise_impl->hello(std::move(local));
 }
 
-std::pair<std::shared_ptr<RS_WorldHandle>, std::shared_ptr<RS_WorldCallback>>
-RiseOrigin::connect(const std::string & /*url*/) {
-    RS_THROW(
-        RS_NotImplementedException("RiseOrigin::connect (remote transport) is not yet implemented")
-    );
-    return {};
+std::pair<std::shared_ptr<RS_WorldHandle>, std::shared_ptr<RS_WorldCallback>> RiseOrigin::connect(
+    const std::string &url,
+    const std::string &username,
+    const std::string &password,
+    RFloat server_timeout_seconds
+) {
+    return _rise_impl->connect(url, username, password, server_timeout_seconds);
 }
+
+void RiseOrigin::stop() { _rise_impl->stop(); }

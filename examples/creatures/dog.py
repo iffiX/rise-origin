@@ -357,7 +357,7 @@ def control(time, controllers):
 
     for signal in controller.signals():
         if isinstance(signal, RS_WorldStructureVoxelSignal):
-            hinge = signal.hinge_signals().hinge()
+            hinge = signal.hinge_signals().hinge().numpy()
             if len(hinge) >= 6:
                 for leg in range(4):
                     wave = 2.0 * math.pi * LEG_HZ[leg] * time
@@ -368,7 +368,7 @@ def control(time, controllers):
                 hinge[TAIL_SIG] = TAIL_WAG * math.sin(2.0 * math.pi * TAIL_HZ * time)
         elif isinstance(signal, RS_WorldForceSignal):
             force = (
-                signal.force_signals().force()
+                signal.force_signals().force().numpy()
             )  # shape (1, 3): one rigid-body force vector
             if force.shape[0] >= 1:
                 force[0] = (float(_push[0]), float(_push[1]), 0.0)
@@ -377,7 +377,7 @@ def control(time, controllers):
     for record in controller.records():
         if isinstance(record, RS_WorldCameraPerspectiveRecord):
             if eye < 2 and record.is_valid() and record.width() > 0:
-                _eye_frames[eye] = np.array(record.rgb.pixel(), copy=True)
+                _eye_frames[eye] = np.array(record.rgb.pixel().numpy(), copy=True)
             eye += 1
 
 

@@ -143,8 +143,8 @@ def _drive_camera(controller, position, quaternion):
     """Write the orbit pose into the camera's position and orientation signals."""
     for signal in controller.signals():
         if isinstance(signal, rs.RS_WorldCameraPerspectiveSignal):
-            positions = signal.position_signals().position()
-            orientations = signal.orientation_signals().orientation()
+            positions = signal.position_signals().position().numpy()
+            orientations = signal.orientation_signals().orientation().numpy()
             if len(positions) > 0:
                 positions[0, :] = position
             if len(orientations) > 0:
@@ -159,11 +159,11 @@ def _capture(controller, frame):
         if not record.is_valid() or record.width() == 0:
             continue
         frame.set(
-            rgb=np.array(record.rgb.pixel(), copy=True),
-            depth=np.array(record.depth.pixel(), copy=True),
-            normal=np.array(record.normal.pixel(), copy=True),
-            motion=np.array(record.motion.pixel(), copy=True),
-            entity=np.array(record.entity_info.entity_type(), copy=True),
+            rgb=np.array(record.rgb.pixel().numpy(), copy=True),
+            depth=np.array(record.depth.pixel().numpy(), copy=True),
+            normal=np.array(record.normal.pixel().numpy(), copy=True),
+            motion=np.array(record.motion.pixel().numpy(), copy=True),
+            entity=np.array(record.entity_info.entity_type().numpy(), copy=True),
         )
 
 

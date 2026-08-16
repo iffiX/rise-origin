@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind the RS_Version semantic-version value type.
-void initRSPYVersion(py::module &m);
+void initRSPYVersion(nb::module_ &m);
 
 #endif  // RSPY_INIT_VERSION_H

@@ -3,17 +3,29 @@
 
 #include "core/rspy_init_world_handle.h"
 
-void initRSPYWorldHandle(py::module &m) {
+void initRSPYWorldHandle(nb::module_ &m) {
     /*****************************************************************
      * Enums
      *****************************************************************/
-    py::enum_<RSE_WorldMessageLevel>(m, "RSE_WorldMessageLevel")
+    nb::enum_<RSE_WorldMessageLevel>(
+        m, "RSE_WorldMessageLevel", nb::is_arithmetic(), "Severity of a world message."
+    )
         .value("RSE_WORLD_MESSAGE_INFO", RSE_WORLD_MESSAGE_INFO)
         .value("RSE_WORLD_MESSAGE_WARNING", RSE_WORLD_MESSAGE_WARNING)
         .value("RSE_WORLD_MESSAGE_ERROR", RSE_WORLD_MESSAGE_ERROR)
         .export_values();
 
-    py::enum_<RSE_WorldTaskState>(m, "RSE_WorldTaskState")
+    nb::enum_<RSE_WorldTaskState>(
+        m,
+        "RSE_WorldTaskState",
+        nb::is_arithmetic(),
+        R"doc(
+        Completion state of a world command task.
+
+        A task is pending until its command finishes, then terminal success or fail. A failure is
+        carried as data on the task result, never thrown.
+    )doc"
+    )
         .value("RSE_WORLD_TASK_PENDING", RSE_WORLD_TASK_PENDING)
         .value("RSE_WORLD_TASK_SUCCESS", RSE_WORLD_TASK_SUCCESS)
         .value("RSE_WORLD_TASK_FAIL", RSE_WORLD_TASK_FAIL)
@@ -22,57 +34,67 @@ void initRSPYWorldHandle(py::module &m) {
     /*****************************************************************
      * World messages
      *****************************************************************/
-    py::class_<RS_WorldMessage>(m, "RS_WorldMessage", "One entry in a world's message log.")
-        .def(py::init<>())
-        .def_readonly(
-            "index", &RS_WorldMessage::index, "Monotonic index of this message in the log."
-        )
-        .def_readonly("time", &RS_WorldMessage::time, "Timestamp when this message was recorded.")
-        .def_readonly("level", &RS_WorldMessage::level, "Severity level of this message.")
-        .def_readonly("text", &RS_WorldMessage::text, "Text content of this message.");
+    nb::class_<RS_WorldMessage>(
+        m,
+        "RS_WorldMessage",
+        R"doc(
+        One entry in a world's message log.
+
+        Entries live in a bounded ring keyed by a monotonic index and are never removed by reads.
+    )doc"
+    )
+        .def(nb::init<>())
+        .def_ro("index", &RS_WorldMessage::index, "Index of this message in the log.")
+        .def_ro("time", &RS_WorldMessage::time, "Time this message was posted.")
+        .def_ro("level", &RS_WorldMessage::level, "Severity of this message.")
+        .def_ro("text", &RS_WorldMessage::text, "Text of this message.");
 
     /*****************************************************************
      * World tasks
      *****************************************************************/
-    py::class_<RS_WorldTaskDataCreated>(
+    nb::class_<RS_WorldTaskDataCreated>(
         m, "RS_WorldTaskDataCreated", "Task result carrying the gid a world add operation assigned."
     )
-        .def(py::init<>())
-        .def_readwrite(
-            "gid", &RS_WorldTaskDataCreated::gid, "Global id the add operation assigned."
-        )
-        .def_readwrite("name", &RS_WorldTaskDataCreated::name, "Name of the created object.");
+        .def(nb::init<>())
+        .def_rw("gid", &RS_WorldTaskDataCreated::gid, "Global id the add operation assigned.")
+        .def_rw("name", &RS_WorldTaskDataCreated::name, "Name of the created object.");
 
-    py::class_<RS_WorldTaskDataSuccess>(
+    nb::class_<RS_WorldTaskDataSuccess>(
         m,
         "RS_WorldTaskDataSuccess",
         "Task result for a command that succeeded without producing an object."
     )
-        .def(py::init<>());
+        .def(nb::init<>());
 
-    py::class_<RS_WorldTaskDataFailed>(
+    nb::class_<RS_WorldTaskDataFailed>(
         m, "RS_WorldTaskDataFailed", "Task result for a command that failed."
     )
-        .def(py::init<>())
-        .def_readwrite(
-            "error", &RS_WorldTaskDataFailed::error, "Error message describing the failure."
-        );
+        .def(nb::init<>())
+        .def_rw("error", &RS_WorldTaskDataFailed::error, "Error message describing the failure.");
 
-    py::class_<RS_WorldTaskData>(m, "RS_WorldTaskData", "Result body carried by a world task.")
-        .def(py::init<>())
-        .def_property_readonly(
+    nb::class_<RS_WorldTaskData>(m, "RS_WorldTaskData", "Result body carried by a world task.")
+        .def(nb::init<>())
+        .def_prop_ro(
             "value",
-            [](const RS_WorldTaskData &self) -> py::object {
-                if (self.index() == RS_NULL_INDEX) return py::none();
-                py::object result = py::none();
-                self.visit([&](auto &held) { result = py::cast(held); });
+            [](const RS_WorldTaskData &self) -> nb::object {
+                if (self.index() == RS_NULL_INDEX) return nb::none();
+                nb::object result = nb::none();
+                self.visit([&](auto &held) { result = nb::cast(held); });
                 return result;
             },
             "The held task result, or None when empty."
         );
 
-    py::class_<RS_WorldTask>(m, "RS_WorldTask", "Completion of a single deferred world command.")
-        .def(py::init<>())
+    nb::class_<RS_WorldTask>(
+        m,
+        "RS_WorldTask",
+        R"doc(
+        Completion of a single deferred world command.
+
+        The outcome is delivered as data, so get never raises for a finished command.
+    )doc"
+    )
+        .def(nb::init<>())
         .def("state", &RS_WorldTask::state, "Completion state without blocking.")
         .def(
             "is_finished",
@@ -83,7 +105,7 @@ void initRSPYWorldHandle(py::module &m) {
         .def(
             "wait",
             [](const RS_WorldTask &self) {
-                py::gil_scoped_release release;
+                nb::gil_scoped_release release;
                 self.wait();
             },
             "Block until the command finishes."
@@ -91,16 +113,37 @@ void initRSPYWorldHandle(py::module &m) {
         .def(
             "wait_for",
             [](const RS_WorldTask &self, double timeout_seconds) {
-                py::gil_scoped_release release;
+                nb::gil_scoped_release release;
                 return self.waitFor(std::chrono::duration<double>(timeout_seconds));
             },
-            py::arg("timeout_seconds"),
-            "Block until the command finishes or the timeout elapses."
+            nb::arg("timeout_seconds"),
+            R"doc(
+            Block until the command finishes or the timeout elapses.
+
+            Args:
+                timeout_seconds: How long to wait.
+
+            Returns:
+                The completion state, or RSE_WORLD_TASK_PENDING on timeout.
+        )doc"
+        )
+        .def(
+            "wait_for_success",
+            [](const RS_WorldTask &self) {
+                nb::gil_scoped_release release;
+                self.waitForSuccess();
+            },
+            R"doc(
+            Block until the command finishes, throwing what it failed with.
+
+            Raises:
+                RS_ExecutionException: Carrying the reason the command failed.
+        )doc"
         )
         .def(
             "get",
             [](const RS_WorldTask &self) {
-                py::gil_scoped_release release;
+                nb::gil_scoped_release release;
                 return self.get();
             },
             "Block until the command finishes and return its result."
@@ -110,16 +153,63 @@ void initRSPYWorldHandle(py::module &m) {
      * World handle
      *****************************************************************/
 
-    py::class_<RSPY_WorldHandle>(m, "RS_WorldHandle")
+    nb::class_<RSPY_WorldHandle>(
+        m,
+        "RS_WorldHandle",
+        R"doc(
+        Handle to a running world.
+
+        Exposes lifecycle control and name-keyed add, update, remove and find over the seven
+        characterization kinds: resource, essence, entity, record, signal, recorder, controller. An
+        atomic sequence of mutations is framed by begin/end_modification_transaction.
+
+        Every add, update, remove, freeze, unfreeze and set_simulation answers with a task and never
+        raises, so a refusal comes back as a failed task carrying its reason: the world is not
+        running, the characterization is invalid, the name is already taken, the name is one this
+        handle does not hold, the name is one nobody holds. A finder by name raises
+        RS_NotFoundException, while a finder for a gid or for the name behind a gid answers with
+        RS_NULL_INDEX or an empty string.
+
+        A call that reads or drives the world waits for it to start running, and one made after it
+        ended answers empty rather than waiting.
+
+        Note:
+            A handle that reaches the world over a connection answers the same, and adds one failure
+            of its own: any of its calls raises RS_CommunicationException when the connection failed.
+    )doc"
+    )
+        .def(
+            "name",
+            &RSPY_WorldHandle::name,
+            R"doc(
+            Name of the world this handle controls.
+        )doc"
+        )
         .def(
             "get_info",
             &RSPY_WorldHandle::get_info,
-            py::arg("info_name"),
+            nb::arg("info_name"),
             R"doc(
-            Queries a named piece of world or system info as a string.
+            Query a named piece of world or system info as a string.
+
+            One key resolves to one source:
+
+            - device_memory_used / device_memory_capacity: device memory in bytes.
+            - host_memory_used / host_memory_capacity: host memory in bytes.
+            - device_name: the compute device as type:id such as cuda:0.
+            - world_load: smoothed wall-clock time spent per second of advanced sim time, so 0.1
+              means the world runs ten times faster than real time, and empty while paused.
+            - world_dynamic_voxel_num: number of dynamic voxels.
+            - world_bvh_dynamic_voxel_num: number of voxels in the dynamic voxel BVH.
+            - world_static_voxel_num: number of static voxels.
+            - world_dynamic_rigid_body_num: number of dynamic rigid bodies.
+            - world_static_rigid_body_num: number of static rigid bodies.
+            - world_link_num: number of links.
+            - world_constraint_joint_num: number of constraint joints.
+            - world_contact_num: number of rigid body contacts.
 
             Args:
-                info_name: The info key, such as device_name, world_load, or world_contact_num.
+                info_name: The info key.
 
             Returns:
                 The info value, or an empty string when the key is unknown.
@@ -129,101 +219,81 @@ void initRSPYWorldHandle(py::module &m) {
             "is_pending",
             &RSPY_WorldHandle::is_pending,
             R"doc(
-            Reports whether the world is still uninitialized or initializing.
-
-            Returns:
-                True when the world has not yet started running.
+            True while the world is uninitialized or initializing.
         )doc"
         )
         .def(
             "is_running",
             &RSPY_WorldHandle::is_running,
             R"doc(
-            Reports whether the world is currently running.
-
-            Returns:
-                True when the world is in the running state.
+            True while the world is running.
         )doc"
         )
         .def(
             "is_paused",
             &RSPY_WorldHandle::is_paused,
             R"doc(
-            Reports whether the world is currently paused.
-
-            Returns:
-                True when the world is in the paused state.
+            True while the world is paused.
         )doc"
         )
         .def(
             "is_end",
             &RSPY_WorldHandle::is_end,
             R"doc(
-            Reports whether the world has ended.
-
-            Returns:
-                True when the world has reached any end state, whether clean or failed.
+            True once the world has ended, terminated or errored.
         )doc"
         )
         .def(
             "pause",
             &RSPY_WorldHandle::pause,
             R"doc(
-            Pauses the running world.
-
-            Blocks until the world is running, then requests a pause. Does nothing if the
-            world ends before it starts running.
+            Request the world pause.
         )doc"
         )
         .def(
             "resume",
             &RSPY_WorldHandle::resume,
             R"doc(
-            Resumes the paused world.
-
-            Blocks until the world is running, then requests a resume. Does nothing if the
-            world ends before it starts running.
+            Request the world resume.
         )doc"
         )
         .def(
             "terminate",
             &RSPY_WorldHandle::terminate,
             R"doc(
-            Terminates the running world.
-
-            Blocks until the world is running, then requests termination. Does nothing if
-            the world ends before it starts running.
+            Request the world terminate.
         )doc"
         )
         .def(
             "get_status",
             &RSPY_WorldHandle::get_status,
             R"doc(
-            Reads the current world status.
-
-            Returns:
-                The current RSE_WorldStatus.
+            Current world status.
         )doc"
         )
         .def(
             "wait_for_running",
             &RSPY_WorldHandle::wait_for_running,
             R"doc(
-            Blocks until the world starts running or ends.
-
-            Releases the GIL while waiting.
-
-            Returns:
-                True if the world reached the running state, False if it ended first.
+            Block until the world is running; false if it ended first.
         )doc"
         )
         .def(
             "wait_for_end",
             &RSPY_WorldHandle::wait_for_end,
             R"doc(
-            Blocks until the world ends.
+            Block until the world ends.
+        )doc"
+        )
+        .def(
+            "wait_for_status_change",
+            &RSPY_WorldHandle::wait_for_status_change,
+            nb::arg("last_status"),
+            R"doc(
+            Block until the status differs from last_status, then return the status it reached.
 
-            Releases the GIL while waiting.
+            Args:
+                last_status: The status the caller last saw.
         )doc"
         )
         .def(
@@ -243,24 +313,31 @@ void initRSPYWorldHandle(py::module &m) {
         .def(
             "get_messages_matching",
             &RSPY_WorldHandle::get_messages_matching,
-            py::arg("max_count") = RS_MAX_SIZE,
-            py::arg("oldest_index") = 0,
-            py::arg("newest_index") = RS_NULL_BIG_INDEX,
-            py::arg("level") = RSE_WORLD_MESSAGE_INFO,
+            nb::arg("max_count") = RS_MAX_SIZE,
+            nb::arg("oldest_index") = 0,
+            nb::arg("newest_index") = RS_NULL_BIG_INDEX,
+            nb::arg("level") = RSE_WORLD_MESSAGE_INFO,
             R"doc(
-            Returns up to max_count messages in [oldest_index, newest_index) at severity >= level.
+            Return up to max_count messages in [oldest_index, newest_index) at severity >= level.
 
             Reads never remove. Results run oldest to newest; when capped, the newest are kept.
+
+            Args:
+                max_count: How many messages to return at most.
+                oldest_index: The first index to read from.
+                newest_index: The index to stop before, RS_NULL_BIG_INDEX for the newest.
+                level: The lowest severity to return.
         )doc"
         )
         .def(
             "wait_for_message",
             &RSPY_WorldHandle::wait_for_message,
-            py::arg("level") = RSE_WORLD_MESSAGE_INFO,
+            nb::arg("level") = RSE_WORLD_MESSAGE_INFO,
             R"doc(
-            Blocks until the next message at severity >= level, then returns it.
+            Block until the next message at severity >= level, then return it.
 
-            Releases the GIL while waiting.
+            Args:
+                level: The lowest severity to wait for.
         )doc"
         )
         .def(
@@ -273,437 +350,521 @@ void initRSPYWorldHandle(py::module &m) {
         .def(
             "set_message_buffer_size",
             &RSPY_WorldHandle::set_message_buffer_size,
-            py::arg("max_messages"),
+            nb::arg("max_messages"),
             R"doc(
-            Sets the number of entries the message log retains; shrinking evicts the oldest.
+            Set the number of entries the message log retains; shrinking evicts the oldest.
+
+            Args:
+                max_messages: How many entries to retain.
         )doc"
         )
         .def(
             "begin_modification_transaction",
             &RSPY_WorldHandle::begin_modification_transaction,
             R"doc(
-            Opens a modification transaction so several edits apply on the same step.
+            Open a modification transaction framing subsequent mutations.
 
-            Blocks until the world is running. Does nothing if the world ends before it
-            starts running.
+            The transaction holds every other thread's mutations until it is closed, so a
+            transaction left open leaves the world unmodifiable.
         )doc"
         )
         .def(
             "end_modification_transaction",
             &RSPY_WorldHandle::end_modification_transaction,
             R"doc(
-            Closes the open modification transaction and applies its batched edits.
-
-            Blocks until the world is running. Does nothing if the world ends before it
-            starts running.
+            Close the current modification transaction.
         )doc"
         )
         .def(
             "get_world",
             &RSPY_WorldHandle::get_world,
             R"doc(
-            Snapshots the current world characterization.
-
-            Blocks until the world is running, then reads back the live world including its
-            active recorders and controllers.
-
-            Returns:
-                The current RSC_World, or an empty RSC_World if the world ended first.
+            Snapshot the world as an RSC_World characterization, its recorders and controllers
+            among them.
+        )doc"
+        )
+        .def(
+            "get_world_characterization_names",
+            &RSPY_WorldHandle::get_world_characterization_names,
+            R"doc(
+            List the names of every characterization in the world.
+        )doc"
+        )
+        .def(
+            "get_modifiable_characterization_names",
+            &RSPY_WorldHandle::get_modifiable_characterization_names,
+            R"doc(
+            List the names of the characterizations this handle may modify.
+        )doc"
+        )
+        .def(
+            "get_owned_characterization_names",
+            &RSPY_WorldHandle::get_owned_characterization_names,
+            R"doc(
+            List the names of the characterizations the account behind this handle holds.
         )doc"
         )
         .def(
             "set_simulation",
             &RSPY_WorldHandle::set_simulation,
-            py::arg("simulation"),
+            nb::arg("simulation"),
             R"doc(
-            Replaces the simulation parameters of the running world.
+            Apply a new simulation sub-characterization.
 
             Args:
-                simulation: The RSC_Simulation to apply.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
+                simulation: The simulation to apply.
         )doc"
         )
         .def(
             "add_resource",
             &RSPY_WorldHandle::add_resource,
-            py::arg("resource"),
+            nb::arg("resource"),
             R"doc(
-            Validates and adds a resource to the running world.
+            Add a resource.
 
             Args:
-                resource: The RSC_ResourceVariant to add.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
-
-            Raises:
-                RS_InvalidCharacterizationException: When the resource fails validation.
+                resource: The resource to add.
         )doc"
         )
         .def(
             "remove_resource",
             &RSPY_WorldHandle::remove_resource,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Removes the named resource from the running world.
+            Remove the named resource.
 
             Args:
-                name: The name of the resource to remove.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
+                name: The name of the resource.
         )doc"
         )
         .def(
             "find_resource",
             &RSPY_WorldHandle::find_resource,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Looks up the named resource in the running world.
+            Re-emit the named resource's characterization.
 
             Args:
-                name: The name of the resource to find.
+                name: The name of the resource.
 
-            Returns:
-                The matching RSC_ResourceVariant, or an empty variant if the world is not
-                running.
+            Raises:
+                RS_NotFoundException: When no resource carries the name.
+        )doc"
+        )
+        .def(
+            "find_resource_gid",
+            &RSPY_WorldHandle::find_resource_gid,
+            nb::arg("name"),
+            R"doc(
+            Resolve a resource name to its global id, or RS_NULL_INDEX if absent.
+
+            Args:
+                name: The name of the resource.
+        )doc"
+        )
+        .def(
+            "find_resource_name",
+            &RSPY_WorldHandle::find_resource_name,
+            nb::arg("gid"),
+            R"doc(
+            Resolve a global id to its resource name, or empty if absent.
+
+            Args:
+                gid: The global id of the resource.
         )doc"
         )
         .def(
             "add_essence",
             &RSPY_WorldHandle::add_essence,
-            py::arg("essence"),
+            nb::arg("essence"),
             R"doc(
-            Validates and adds an essence to the running world.
+            Add an essence.
 
             Args:
-                essence: The RSC_EssenceVariant to add.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
-
-            Raises:
-                RS_InvalidCharacterizationException: When the essence fails validation.
+                essence: The essence to add.
         )doc"
         )
         .def(
             "update_essence",
             &RSPY_WorldHandle::update_essence,
-            py::arg("name"),
-            py::arg("essence"),
+            nb::arg("name"),
+            nb::arg("essence"),
             R"doc(
-            Validates and updates the named essence in the running world.
+            Update the named essence.
 
             Args:
-                name: The name of the essence to update.
-                essence: The RSC_EssenceVariant holding the new values.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
-
-            Raises:
-                RS_InvalidCharacterizationException: When the essence fails validation.
+                name: The name of the essence.
+                essence: The essence holding the new values.
         )doc"
         )
         .def(
             "remove_essence",
             &RSPY_WorldHandle::remove_essence,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Removes the named essence from the running world.
+            Remove the named essence.
 
             Args:
-                name: The name of the essence to remove.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
+                name: The name of the essence.
         )doc"
         )
         .def(
             "find_essence",
             &RSPY_WorldHandle::find_essence,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Looks up the named essence in the running world.
+            Re-emit the named essence's characterization.
 
             Args:
-                name: The name of the essence to find.
+                name: The name of the essence.
 
-            Returns:
-                The matching RSC_EssenceVariant, or an empty variant if the world is not
-                running.
+            Raises:
+                RS_NotFoundException: When no essence carries the name.
+        )doc"
+        )
+        .def(
+            "find_essence_gid",
+            &RSPY_WorldHandle::find_essence_gid,
+            nb::arg("name"),
+            R"doc(
+            Resolve an essence name to its global id, or RS_NULL_INDEX if absent.
+
+            Args:
+                name: The name of the essence.
+        )doc"
+        )
+        .def(
+            "find_essence_name",
+            &RSPY_WorldHandle::find_essence_name,
+            nb::arg("gid"),
+            R"doc(
+            Resolve a global id to its essence name, or empty if absent.
+
+            Args:
+                gid: The global id of the essence.
         )doc"
         )
         .def(
             "add_entity",
             &RSPY_WorldHandle::add_entity,
-            py::arg("entity"),
+            nb::arg("entity"),
             R"doc(
-            Validates and adds an entity to the running world.
+            Add an entity.
 
             Args:
-                entity: The RSC_EntityVariant to add.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
-
-            Raises:
-                RS_InvalidCharacterizationException: When the entity fails validation.
+                entity: The entity to add.
         )doc"
         )
         .def(
             "remove_entity",
             &RSPY_WorldHandle::remove_entity,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Removes the named entity from the running world.
+            Remove the named entity.
 
             Args:
-                name: The name of the entity to remove.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
+                name: The name of the entity.
         )doc"
         )
         .def(
             "freeze_entity",
             &RSPY_WorldHandle::freeze_entity,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Freezes the named entity so it stops advancing.
+            Freeze the named entity so it stops simulating or rendering while staying present.
 
             Args:
-                name: The name of the entity to freeze.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
+                name: The name of the entity.
         )doc"
         )
         .def(
             "unfreeze_entity",
             &RSPY_WorldHandle::unfreeze_entity,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Unfreezes the named entity so it resumes advancing.
+            Unfreeze the named entity so it resumes simulating or rendering.
 
             Args:
-                name: The name of the entity to unfreeze.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
-        )doc"
-        )
-        .def(
-            "find_entity",
-            &RSPY_WorldHandle::find_entity,
-            py::arg("name"),
-            R"doc(
-            Looks up the named entity in the running world.
-
-            Args:
-                name: The name of the entity to find.
-
-            Returns:
-                The matching RSC_EntityVariant, or an empty variant if the world is not
-                running.
+                name: The name of the entity.
         )doc"
         )
         .def(
             "is_entity_frozen",
             &RSPY_WorldHandle::is_entity_frozen,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Reports whether the named entity is frozen.
+            Whether the named entity is currently frozen.
 
             Args:
-                name: The name of the entity to query.
+                name: The name of the entity.
+        )doc"
+        )
+        .def(
+            "find_entity",
+            &RSPY_WorldHandle::find_entity,
+            nb::arg("name"),
+            R"doc(
+            Re-emit the named entity's characterization.
 
-            Returns:
-                True if the entity is frozen, False if it is not or the world is not running.
+            Args:
+                name: The name of the entity.
+
+            Raises:
+                RS_NotFoundException: When no entity carries the name.
+        )doc"
+        )
+        .def(
+            "find_entity_gid",
+            &RSPY_WorldHandle::find_entity_gid,
+            nb::arg("name"),
+            R"doc(
+            Resolve an entity name to its global id, or RS_NULL_INDEX if absent.
+
+            Args:
+                name: The name of the entity.
+        )doc"
+        )
+        .def(
+            "find_entity_name",
+            &RSPY_WorldHandle::find_entity_name,
+            nb::arg("gid"),
+            R"doc(
+            Resolve a global id to its entity name, or empty if absent.
+
+            Args:
+                gid: The global id of the entity.
         )doc"
         )
         .def(
             "add_record",
             &RSPY_WorldHandle::add_record,
-            py::arg("record"),
+            nb::arg("record"),
             R"doc(
-            Validates and adds a record to the running world.
+            Add a record.
 
             Args:
-                record: The RSC_RecordVariant to add.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
-
-            Raises:
-                RS_InvalidCharacterizationException: When the record fails validation.
+                record: The record to add.
         )doc"
         )
         .def(
             "remove_record",
             &RSPY_WorldHandle::remove_record,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Removes the named record from the running world.
+            Remove the named record.
 
             Args:
-                name: The name of the record to remove.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
+                name: The name of the record.
         )doc"
         )
         .def(
             "find_record",
             &RSPY_WorldHandle::find_record,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Looks up the named record in the running world.
+            Re-emit the named record's characterization.
 
             Args:
-                name: The name of the record to find.
+                name: The name of the record.
 
-            Returns:
-                The matching RSC_RecordVariant, or an empty variant if the world is not running.
+            Raises:
+                RS_NotFoundException: When no record carries the name.
+        )doc"
+        )
+        .def(
+            "find_record_gid",
+            &RSPY_WorldHandle::find_record_gid,
+            nb::arg("name"),
+            R"doc(
+            Resolve a record name to its global id, or RS_NULL_INDEX if absent.
+
+            Args:
+                name: The name of the record.
+        )doc"
+        )
+        .def(
+            "find_record_name",
+            &RSPY_WorldHandle::find_record_name,
+            nb::arg("gid"),
+            R"doc(
+            Resolve a global id to its record name, or empty if absent.
+
+            Args:
+                gid: The global id of the record.
         )doc"
         )
         .def(
             "add_signal",
             &RSPY_WorldHandle::add_signal,
-            py::arg("signal"),
+            nb::arg("signal"),
             R"doc(
-            Validates and adds a signal to the running world.
+            Add a signal.
 
             Args:
-                signal: The RSC_SignalVariant to add.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
-
-            Raises:
-                RS_InvalidCharacterizationException: When the signal fails validation.
+                signal: The signal to add.
         )doc"
         )
         .def(
             "remove_signal",
             &RSPY_WorldHandle::remove_signal,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Removes the named signal from the running world.
+            Remove the named signal.
 
             Args:
-                name: The name of the signal to remove.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
+                name: The name of the signal.
         )doc"
         )
         .def(
             "find_signal",
             &RSPY_WorldHandle::find_signal,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Looks up the named signal in the running world.
+            Re-emit the named signal's characterization.
 
             Args:
-                name: The name of the signal to find.
+                name: The name of the signal.
 
-            Returns:
-                The matching RSC_SignalVariant, or an empty variant if the world is not running.
+            Raises:
+                RS_NotFoundException: When no signal carries the name.
+        )doc"
+        )
+        .def(
+            "find_signal_gid",
+            &RSPY_WorldHandle::find_signal_gid,
+            nb::arg("name"),
+            R"doc(
+            Resolve a signal name to its global id, or RS_NULL_INDEX if absent.
+
+            Args:
+                name: The name of the signal.
+        )doc"
+        )
+        .def(
+            "find_signal_name",
+            &RSPY_WorldHandle::find_signal_name,
+            nb::arg("gid"),
+            R"doc(
+            Resolve a global id to its signal name, or empty if absent.
+
+            Args:
+                gid: The global id of the signal.
         )doc"
         )
         .def(
             "add_recorder",
             &RSPY_WorldHandle::add_recorder,
-            py::arg("recorder"),
+            nb::arg("recorder"),
             R"doc(
-            Validates and adds a recorder to the running world.
+            Add a recorder.
 
             Args:
-                recorder: The RSC_RecorderVariant to add.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
-
-            Raises:
-                RS_InvalidCharacterizationException: When the recorder fails validation.
+                recorder: The recorder to add.
         )doc"
         )
         .def(
             "remove_recorder",
             &RSPY_WorldHandle::remove_recorder,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Removes the named recorder from the running world.
+            Remove the named recorder.
 
             Args:
-                name: The name of the recorder to remove.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
+                name: The name of the recorder.
         )doc"
         )
         .def(
             "find_recorder",
             &RSPY_WorldHandle::find_recorder,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Looks up the named recorder in the running world.
+            Re-emit the named recorder's characterization.
 
             Args:
-                name: The name of the recorder to find.
+                name: The name of the recorder.
 
-            Returns:
-                The matching RSC_RecorderVariant, or an empty variant if the world is not
-                running.
+            Raises:
+                RS_NotFoundException: When no recorder carries the name.
+        )doc"
+        )
+        .def(
+            "find_recorder_gid",
+            &RSPY_WorldHandle::find_recorder_gid,
+            nb::arg("name"),
+            R"doc(
+            Resolve a recorder name to its global id, or RS_NULL_INDEX if absent.
+
+            Args:
+                name: The name of the recorder.
+        )doc"
+        )
+        .def(
+            "find_recorder_name",
+            &RSPY_WorldHandle::find_recorder_name,
+            nb::arg("gid"),
+            R"doc(
+            Resolve a global id to its recorder name, or empty if absent.
+
+            Args:
+                gid: The global id of the recorder.
         )doc"
         )
         .def(
             "add_controller",
             &RSPY_WorldHandle::add_controller,
-            py::arg("controller"),
+            nb::arg("controller"),
             R"doc(
-            Validates and adds a controller to the running world.
+            Add a controller.
 
             Args:
-                controller: The RSC_ControllerVariant to add.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
-
-            Raises:
-                RS_InvalidCharacterizationException: When the controller fails validation.
+                controller: The controller to add.
         )doc"
         )
         .def(
             "remove_controller",
             &RSPY_WorldHandle::remove_controller,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Removes the named controller from the running world.
+            Remove the named controller.
 
             Args:
-                name: The name of the controller to remove.
-
-            Returns:
-                The message id for this mutation, or RS_NULL_INDEX if the world is not running.
+                name: The name of the controller.
         )doc"
         )
         .def(
             "find_controller",
             &RSPY_WorldHandle::find_controller,
-            py::arg("name"),
+            nb::arg("name"),
             R"doc(
-            Looks up the named controller in the running world.
+            Re-emit the named controller's characterization.
 
             Args:
-                name: The name of the controller to find.
+                name: The name of the controller.
 
-            Returns:
-                The matching RSC_ControllerVariant, or an empty variant if the world is not
-                running.
+            Raises:
+                RS_NotFoundException: When no controller carries the name.
+        )doc"
+        )
+        .def(
+            "find_controller_gid",
+            &RSPY_WorldHandle::find_controller_gid,
+            nb::arg("name"),
+            R"doc(
+            Resolve a controller name to its global id, or RS_NULL_INDEX if absent.
+
+            Args:
+                name: The name of the controller.
+        )doc"
+        )
+        .def(
+            "find_controller_name",
+            &RSPY_WorldHandle::find_controller_name,
+            nb::arg("gid"),
+            R"doc(
+            Resolve a global id to its controller name, or empty if absent.
+
+            Args:
+                gid: The global id of the controller.
         )doc"
         );
 }

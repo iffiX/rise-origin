@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind the RSC resource (texture) types.
-void initRSPYResource(py::module &m);
+void initRSPYResource(nb::module_ &m);
 
 #endif  // RSPY_INIT_RESOURCE_H

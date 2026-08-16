@@ -3,8 +3,8 @@
 
 #include "rsc/rspy_init_rsc_file.h"
 
-void initRSPYRSCFile(py::module &m) {
-    py::class_<RS_RSCFile>(
+void initRSPYRSCFile(nb::module_ &m) {
+    nb::class_<RS_RSCFile>(
         m,
         "RS_RSCFile",
         "Durable save and load of any RSC node, in the text (.rsct) or binary (.rscb) format."
@@ -12,9 +12,9 @@ void initRSPYRSCFile(py::module &m) {
         .def_static(
             "save",
             &RS_RSCFile::saveAny,
-            py::arg("node"),
-            py::arg("path"),
-            py::arg("is_compressing") = true,
+            nb::arg("node"),
+            nb::arg("path"),
+            nb::arg("is_compressing") = true,
             R"doc(
             Save any RSC node to a durable file, the format chosen by the path extension.
 
@@ -29,23 +29,23 @@ void initRSPYRSCFile(py::module &m) {
         )
         .def_static(
             "load",
-            [](const std::string &path) -> py::object {
+            [](const std::string &path) -> nb::object {
                 RSC_Base::RSCRef<RSC_Base> ref = RS_RSCFile::loadAny(path);
                 if (ref.isNull()) {
-                    return py::none();
+                    return nb::none();
                 }
                 // Return the concrete bound type and pin the owning shared node to the returned
                 // wrapper so it outlives this call. reference_internal is unfit here because a
                 // standalone load has no owner object to pin against.
                 std::shared_ptr<RSC_Base> node = ref.shared();
-                py::object obj = py::cast(node.get(), py::return_value_policy::reference);
-                py::capsule keeper(new std::shared_ptr<RSC_Base>(node), [](void *p) {
+                nb::object obj = nb::cast(node.get(), nb::rv_policy::reference);
+                nb::capsule keeper(new std::shared_ptr<RSC_Base>(node), [](void *p) noexcept {
                     delete static_cast<std::shared_ptr<RSC_Base> *>(p);
                 });
-                py::detail::keep_alive_impl(obj, keeper);
+                nb::detail::keep_alive(obj.ptr(), keeper.ptr());
                 return obj;
             },
-            py::arg("path"),
+            nb::arg("path"),
             R"doc(
             Load any RSC node from a durable file, the format chosen by the path extension.
 
@@ -53,7 +53,7 @@ void initRSPYRSCFile(py::module &m) {
             bound RSC type, dispatching the root type by the name stored in the file.
 
             Raises:
-                RS_DataException: When a path cannot be opened or parsed.
+                RS_LogicException: When a path cannot be opened or parsed.
                 RS_InvalidCharacterizationException: When the file is not a readable RSC file.
         )doc"
         )

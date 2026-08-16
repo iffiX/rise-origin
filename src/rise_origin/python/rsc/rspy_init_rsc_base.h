@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind RSC_Base, the RSCVec containers, and the abstract component bases.
-void initRSPYRSCBase(py::module &m);
+void initRSPYRSCBase(nb::module_ &m);
 
 #endif  // RSPY_INIT_RSC_BASE_H

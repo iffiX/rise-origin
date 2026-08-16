@@ -31,7 +31,7 @@ else ()
     # Python low-level extension module and type stubs
     if (NOT DEFINED RISE_ORIGIN_PYTHON_INSTALL_DIR)
         execute_process(
-                COMMAND ${Python3_EXECUTABLE} -c "import sysconfig; print(sysconfig.get_path('purelib'))"
+                COMMAND ${Python_EXECUTABLE} -c "import sysconfig; print(sysconfig.get_path('purelib'))"
                 OUTPUT_VARIABLE RISE_ORIGIN_PYTHON_INSTALL_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
     endif ()
     install(TARGETS rise_origin_python_core

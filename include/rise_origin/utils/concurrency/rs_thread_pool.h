@@ -25,8 +25,6 @@
 
 namespace rise {
 
-RS_MAKE_EXCEPTION(RS_ThreadPoolDeadLockException, RS_RuntimeException);
-
 /**
  * @brief A helper class to facilitate waiting for and/or getting the results of
  * multiple futures at once.
@@ -234,8 +232,10 @@ class RS_ThreadPool {
      * any submitted tasks.
      * @param free_task A free function to run in each thread before it terminates.
      */
-    explicit
-    RS_ThreadPool(const std::function<void()>& init_task, const std::function<void()>& free_task)
+    explicit RS_ThreadPool(
+        const std::function<void()>& init_task,
+        const std::function<void()>& free_task
+    )
         : RS_ThreadPool(0, init_task, free_task) {}
 
     /**
@@ -498,10 +498,11 @@ class RS_ThreadPool {
                 RIndex block_start = blocks.start(block);
                 RIndex block_end = blocks.end(block);
                 if (block_end > block_start) {
-                    future.push_back(submitTask([block_func = std::forward<Function>(block_func),
-                                                 block_start,
-                                                 block_end] { block_func(block_start, block_end); })
-                    );
+                    future.push_back(submitTask(
+                        [block_func = std::forward<Function>(block_func), block_start, block_end] {
+                            block_func(block_start, block_end);
+                        }
+                    ));
                 }
             }
             return future;
@@ -544,12 +545,11 @@ class RS_ThreadPool {
      * @brief Wait for tasks to be completed. This function waits for all tasks, both those that
      * are currently running in the threads and those that are still waiting in the queue.
      *
-     * @throws RS_ThreadPoolDeadlockException if called from within a thread of the same pool,
+     * @throws RS_ConcurrencyException if called from within a thread of the same pool,
      * which would result in a deadlock.
      */
     void wait() {
-        if (RS_SynchronizedThreadPoolWorker::pool == this)
-            RS_THROW(RS_ThreadPoolDeadLockException());
+        if (RS_SynchronizedThreadPoolWorker::pool == this) RS_THROW(RS_ConcurrencyException());
         std::unique_lock lock(_task_mutex);
         _is_waiting = true;
         _task_done_cv.wait(lock, [this] { return _task_running_num == 0 && _task_queue.empty(); });
@@ -568,14 +568,13 @@ class RS_ThreadPool {
      tasks
      * are still running.
      *
-     * @throws RS_ThreadPoolDeadlockException if called from within a thread of the same
+     * @throws RS_ConcurrencyException if called from within a thread of the same
      pool,
      * which would result in a deadlock.
      */
     template <typename Rep, typename Period>
     bool waitFor(const std::chrono::duration<Rep, Period>& duration) {
-        if (RS_SynchronizedThreadPoolWorker::pool == this)
-            RS_THROW(RS_ThreadPoolDeadLockException());
+        if (RS_SynchronizedThreadPoolWorker::pool == this) RS_THROW(RS_ConcurrencyException());
         std::unique_lock lock(_task_mutex);
         _is_waiting = true;
         const bool status = _task_done_cv.wait_for(lock, duration, [this] {
@@ -597,14 +596,13 @@ class RS_ThreadPool {
      but some
      * tasks are still running.
      *
-     * @throws RS_ThreadPoolDeadlockException if called from within a thread of the same
+     * @throws RS_ConcurrencyException if called from within a thread of the same
      pool,
      * which would result in a deadlock.
      */
     template <typename Clock, typename Duration>
     bool waitUntil(const std::chrono::time_point<Clock, Duration>& timeout_time) {
-        if (RS_SynchronizedThreadPoolWorker::pool == this)
-            RS_THROW(RS_ThreadPoolDeadLockException());
+        if (RS_SynchronizedThreadPoolWorker::pool == this) RS_THROW(RS_ConcurrencyException());
         std::unique_lock lock(_task_mutex);
         _is_waiting = true;
         const bool status = _task_done_cv.wait_until(lock, timeout_time, [this] {
@@ -615,40 +613,31 @@ class RS_ThreadPool {
     }
 
    private:
-    /**
-     * @brief A mutex to ensure atomic access to pool task queue for both external callers
-     * and worker threads
-     */
+    /// Guards the task queue and the flags below.
     std::mutex _task_mutex = {};
 
-    /// @brief A condition variable to notify `worker()` that a new task has become available.
+    /// Wakes a worker when a task arrives.
     std::condition_variable _task_available_cv = {};
 
-    /// @brief A condition variable to notify `wait()` that the tasks are done.
+    /// Wakes a waiter when nothing is left to run.
     std::condition_variable _task_done_cv = {};
 
-    /// @brief Task queue
+    /// Tasks waiting to run, in the order they arrived.
     std::queue<std::function<void()>> _task_queue = {};
 
-    /// @brief The number of tasks currently running.
+    /// Tasks running.
     RSize _task_running_num = 0;
 
-    /// @brief A smart pointer to manage the memory allocated for the threads.
+    /// Threads the tasks run on.
     std::unique_ptr<std::thread[]> _threads = nullptr;
 
-    /// @brief The number of threads in the pool.
+    /// Threads in the pool.
     RSize _thread_num = 0;
 
-    /**
-     * @brief A flag indicating that `wait()` is active and expects to be notified whenever a
-     * task is done.
-     */
+    /// Whether a waiter is expecting to be told that a task is done.
     bool _is_waiting = false;
 
-    /**
-     * @brief A flag indicating to the workers to keep running. When set to `false`, the workers
-     * terminate permanently.
-     */
+    /// Whether the workers keep running.
     bool _is_running = false;
 
     /**

@@ -9,6 +9,6 @@
 #include "core/rspy_init_world_handle.h"
 
 /// Bind the session scope enum and RS_WorldSession.
-void initRSPYWorldSession(py::module &m);
+void initRSPYWorldSession(nb::module_ &m);
 
 #endif  // RSPY_INIT_WORLD_SESSION_H

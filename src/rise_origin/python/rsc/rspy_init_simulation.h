@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind the RSC_Simulation configuration components.
-void initRSPYSimulation(py::module &m);
+void initRSPYSimulation(nb::module_ &m);
 
 #endif  // RSPY_INIT_SIMULATION_H

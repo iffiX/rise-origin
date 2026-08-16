@@ -197,7 +197,7 @@ def control(time, controllers):
     for signal in controller.signals():
         if not isinstance(signal, RS_WorldStructureVoxelSignal):
             continue
-        expansion = signal.expansion_signals().expansion()
+        expansion = signal.expansion_signals().expansion().numpy()
         for leg in range(len(expansion)):
             expansion[leg] = rate
 

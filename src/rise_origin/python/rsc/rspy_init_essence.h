@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind the RSC essence (material) types.
-void initRSPYEssence(py::module &m);
+void initRSPYEssence(nb::module_ &m);
 
 #endif  // RSPY_INIT_ESSENCE_H

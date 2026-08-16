@@ -3,14 +3,14 @@
 
 #include "core/rspy_init_world_signal.h"
 
-void initRSPYWorldSignal(py::module &m) {
+void initRSPYWorldSignal(nb::module_ &m) {
     /*****************************************************************
      * Signals
      *****************************************************************/
 
     auto structure_voxel_signal =
-        py::class_<RSPY_WorldStructureVoxelSignal>(m, "RS_WorldStructureVoxelSignal");
-    py::class_<RSPY_WorldStructureVoxelSignal::Expansion>(structure_voxel_signal, "Expansion")
+        nb::class_<RSPY_WorldStructureVoxelSignal>(m, "RS_WorldStructureVoxelSignal");
+    nb::class_<RSPY_WorldStructureVoxelSignal::Expansion>(structure_voxel_signal, "Expansion")
         .def(
             "size",
             &RSPY_WorldStructureVoxelSignal::Expansion::size,
@@ -21,7 +21,7 @@ void initRSPYWorldSignal(py::module &m) {
             &RSPY_WorldStructureVoxelSignal::Expansion::expansion,
             "Scalar expansion signal per signal entry."
         );
-    py::class_<RSPY_WorldStructureVoxelSignal::Hinge>(structure_voxel_signal, "Hinge")
+    nb::class_<RSPY_WorldStructureVoxelSignal::Hinge>(structure_voxel_signal, "Hinge")
         .def(
             "size", &RSPY_WorldStructureVoxelSignal::Hinge::size, "Number of hinge signal entries."
         )
@@ -30,7 +30,7 @@ void initRSPYWorldSignal(py::module &m) {
             &RSPY_WorldStructureVoxelSignal::Hinge::hinge,
             "Scalar hinge signal per signal entry."
         );
-    py::class_<RSPY_WorldStructureVoxelSignal::Prismatic>(structure_voxel_signal, "Prismatic")
+    nb::class_<RSPY_WorldStructureVoxelSignal::Prismatic>(structure_voxel_signal, "Prismatic")
         .def(
             "size",
             &RSPY_WorldStructureVoxelSignal::Prismatic::size,
@@ -59,8 +59,8 @@ void initRSPYWorldSignal(py::module &m) {
         );
 
     auto camera_perspective_signal =
-        py::class_<RSPY_WorldCameraPerspectiveSignal>(m, "RS_WorldCameraPerspectiveSignal");
-    py::class_<RSPY_WorldCameraPerspectiveSignal::Position>(camera_perspective_signal, "Position")
+        nb::class_<RSPY_WorldCameraPerspectiveSignal>(m, "RS_WorldCameraPerspectiveSignal");
+    nb::class_<RSPY_WorldCameraPerspectiveSignal::Position>(camera_perspective_signal, "Position")
         .def(
             "size",
             &RSPY_WorldCameraPerspectiveSignal::Position::size,
@@ -71,7 +71,7 @@ void initRSPYWorldSignal(py::module &m) {
             &RSPY_WorldCameraPerspectiveSignal::Position::position,
             "Camera position per signal entry."
         );
-    py::class_<RSPY_WorldCameraPerspectiveSignal::Orientation>(
+    nb::class_<RSPY_WorldCameraPerspectiveSignal::Orientation>(
         camera_perspective_signal, "Orientation"
     )
         .def(
@@ -84,7 +84,7 @@ void initRSPYWorldSignal(py::module &m) {
             &RSPY_WorldCameraPerspectiveSignal::Orientation::orientation,
             "Camera orientation per signal entry."
         );
-    py::class_<RSPY_WorldCameraPerspectiveSignal::Optics>(camera_perspective_signal, "Optics")
+    nb::class_<RSPY_WorldCameraPerspectiveSignal::Optics>(camera_perspective_signal, "Optics")
         .def(
             "size",
             &RSPY_WorldCameraPerspectiveSignal::Optics::size,
@@ -118,8 +118,8 @@ void initRSPYWorldSignal(py::module &m) {
         );
 
     auto camera_stereo_signal =
-        py::class_<RSPY_WorldCameraStereoSignal>(m, "RS_WorldCameraStereoSignal");
-    py::class_<RSPY_WorldCameraStereoSignal::Position>(camera_stereo_signal, "Position")
+        nb::class_<RSPY_WorldCameraStereoSignal>(m, "RS_WorldCameraStereoSignal");
+    nb::class_<RSPY_WorldCameraStereoSignal::Position>(camera_stereo_signal, "Position")
         .def(
             "size",
             &RSPY_WorldCameraStereoSignal::Position::size,
@@ -130,7 +130,7 @@ void initRSPYWorldSignal(py::module &m) {
             &RSPY_WorldCameraStereoSignal::Position::position_array,
             "Camera position per signal entry."
         );
-    py::class_<RSPY_WorldCameraStereoSignal::Orientation>(camera_stereo_signal, "Orientation")
+    nb::class_<RSPY_WorldCameraStereoSignal::Orientation>(camera_stereo_signal, "Orientation")
         .def(
             "size",
             &RSPY_WorldCameraStereoSignal::Orientation::size,
@@ -141,7 +141,7 @@ void initRSPYWorldSignal(py::module &m) {
             &RSPY_WorldCameraStereoSignal::Orientation::orientation_array,
             "Camera orientation per signal entry."
         );
-    py::class_<RSPY_WorldCameraStereoSignal::Optics>(camera_stereo_signal, "Optics")
+    nb::class_<RSPY_WorldCameraStereoSignal::Optics>(camera_stereo_signal, "Optics")
         .def(
             "size", &RSPY_WorldCameraStereoSignal::Optics::size, "Number of optics signal entries."
         )
@@ -185,8 +185,8 @@ void initRSPYWorldSignal(py::module &m) {
             "down."
         );
 
-    auto ray_sensor_signal = py::class_<RSPY_WorldRaySensorSignal>(m, "RS_WorldRaySensorSignal");
-    py::class_<RSPY_WorldRaySensorSignal::Position>(ray_sensor_signal, "Position")
+    auto ray_sensor_signal = nb::class_<RSPY_WorldRaySensorSignal>(m, "RS_WorldRaySensorSignal");
+    nb::class_<RSPY_WorldRaySensorSignal::Position>(ray_sensor_signal, "Position")
         .def(
             "size", &RSPY_WorldRaySensorSignal::Position::size, "Number of position signal entries."
         )
@@ -195,7 +195,7 @@ void initRSPYWorldSignal(py::module &m) {
             &RSPY_WorldRaySensorSignal::Position::position,
             "Sensor position per signal entry."
         );
-    py::class_<RSPY_WorldRaySensorSignal::Orientation>(ray_sensor_signal, "Orientation")
+    nb::class_<RSPY_WorldRaySensorSignal::Orientation>(ray_sensor_signal, "Orientation")
         .def(
             "size",
             &RSPY_WorldRaySensorSignal::Orientation::size,
@@ -218,8 +218,8 @@ void initRSPYWorldSignal(py::module &m) {
             "Sensor orientation signals."
         );
 
-    auto force_signal = py::class_<RSPY_WorldForceSignal>(m, "RS_WorldForceSignal");
-    py::class_<RSPY_WorldForceSignal::Force>(force_signal, "Force")
+    auto force_signal = nb::class_<RSPY_WorldForceSignal>(m, "RS_WorldForceSignal");
+    nb::class_<RSPY_WorldForceSignal::Force>(force_signal, "Force")
         .def("size", &RSPY_WorldForceSignal::Force::size, "Number of force signal entries.")
         .def("force", &RSPY_WorldForceSignal::Force::force, "3D force vector per signal entry.");
     force_signal.def(
@@ -228,8 +228,8 @@ void initRSPYWorldSignal(py::module &m) {
         "Force signals, one 3D vector per signal index."
     );
 
-    auto torque_signal = py::class_<RSPY_WorldTorqueSignal>(m, "RS_WorldTorqueSignal");
-    py::class_<RSPY_WorldTorqueSignal::Torque>(torque_signal, "Torque")
+    auto torque_signal = nb::class_<RSPY_WorldTorqueSignal>(m, "RS_WorldTorqueSignal");
+    nb::class_<RSPY_WorldTorqueSignal::Torque>(torque_signal, "Torque")
         .def("size", &RSPY_WorldTorqueSignal::Torque::size, "Number of torque signal entries.")
         .def(
             "torque", &RSPY_WorldTorqueSignal::Torque::torque, "3D torque vector per signal entry."
@@ -240,8 +240,8 @@ void initRSPYWorldSignal(py::module &m) {
         "Torque signals, one 3D vector per signal index."
     );
 
-    auto transform_signal = py::class_<RSPY_WorldTransformSignal>(m, "RS_WorldTransformSignal");
-    py::class_<RSPY_WorldTransformSignal::Translation>(transform_signal, "Translation")
+    auto transform_signal = nb::class_<RSPY_WorldTransformSignal>(m, "RS_WorldTransformSignal");
+    nb::class_<RSPY_WorldTransformSignal::Translation>(transform_signal, "Translation")
         .def(
             "size",
             &RSPY_WorldTransformSignal::Translation::size,
@@ -252,7 +252,7 @@ void initRSPYWorldSignal(py::module &m) {
             &RSPY_WorldTransformSignal::Translation::translation,
             "3D translation vector per signal entry."
         );
-    py::class_<RSPY_WorldTransformSignal::Rotation>(transform_signal, "Rotation")
+    nb::class_<RSPY_WorldTransformSignal::Rotation>(transform_signal, "Rotation")
         .def(
             "size", &RSPY_WorldTransformSignal::Rotation::size, "Number of rotation signal entries."
         )

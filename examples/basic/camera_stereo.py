@@ -148,10 +148,10 @@ def _drive_camera(controller, left_eye, right_eye, quaternion):
     for signal in controller.signals():
         if not isinstance(signal, rs.RS_WorldCameraStereoSignal):
             continue
-        left_position = signal.left_position_signals().position()
-        right_position = signal.right_position_signals().position()
-        left_orientation = signal.left_orientation_signals().orientation()
-        right_orientation = signal.right_orientation_signals().orientation()
+        left_position = signal.left_position_signals().position().numpy()
+        right_position = signal.right_position_signals().position().numpy()
+        left_orientation = signal.left_orientation_signals().orientation().numpy()
+        right_orientation = signal.right_orientation_signals().orientation().numpy()
         if len(left_position) > 0:
             left_position[0, :] = left_eye
         if len(right_position) > 0:
@@ -170,10 +170,10 @@ def _capture(controller, frame):
         if not record.is_valid() or record.width() == 0:
             continue
         frame.set(
-            left_rgb=np.array(record.left_rgb.pixel(), copy=True),
-            right_rgb=np.array(record.right_rgb.pixel(), copy=True),
-            left_depth=np.array(record.left_depth.pixel(), copy=True),
-            right_depth=np.array(record.right_depth.pixel(), copy=True),
+            left_rgb=np.array(record.left_rgb.pixel().numpy(), copy=True),
+            right_rgb=np.array(record.right_rgb.pixel().numpy(), copy=True),
+            left_depth=np.array(record.left_depth.pixel().numpy(), copy=True),
+            right_depth=np.array(record.right_depth.pixel().numpy(), copy=True),
         )
 
 

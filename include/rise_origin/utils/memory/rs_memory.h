@@ -25,7 +25,7 @@ class RS_MemoryPtr;
 class RS_ConstMemoryPtr;
 
 /// Generates a unique const char* key per call site for use with capture().
-/// Produces a compile-time string literal like "rs_simulation_executor.cu:399".
+/// Produces a compile-time string literal like "rs_world_executor.cu:399".
 #define RS_CAPTURE_KEY __FILE__ ":" RS_TOSTRING(__LINE__)
 
 RS_ENUM(
@@ -297,6 +297,24 @@ class RS_MemoryPtrBase {
         return *reinterpret_cast<DerivedType*>(this);
     }
 
+    HOST_DEVICE_INLINE_QUALIFIER DerivedType
+    slice(RBigSize relative_start_offset_bytes, RBigSize relative_end_offset_bytes) const {
+        assert(
+            relative_start_offset_bytes <= relative_end_offset_bytes &&
+            "Slice start offset is greater than its end offset"
+        );
+        assert(
+            relative_end_offset_bytes <= bytes && "Slice end offset is greater than memory size"
+        );
+        return {
+            static_cast<ByteType>(data) + relative_start_offset_bytes,
+            relative_end_offset_bytes - relative_start_offset_bytes,
+            offset_bytes + relative_start_offset_bytes,
+            mem_device,
+            mem_provider
+        };
+    }
+
     template <typename T, typename Index>
     HOST_DEVICE_INLINE_QUALIFIER T& get(Index index) const {
         assert(RBIG_SIZE(sizeof(T)) * index < bytes && "Index out of bounds");
@@ -418,7 +436,7 @@ class RS_MemoryPtrBase {
 
         // If both attempts failed, throw exception with detailed info
         if (!success) {
-            RS_THROW(RS_HostExecutionException(error_message));
+            RS_THROW(RS_ExecutionException(error_message));
         }
     }
 };
@@ -517,7 +535,7 @@ class RS_MemoryDefaultProvider final : public RS_MemoryProvider {
         void* ptr = std::malloc(size);
         if (!ptr) {
             RS_THROW(
-                RS_DeviceMemoryException("Failed to allocate device memory on the default provider")
+                RS_MemoryException("Failed to allocate device memory on the default provider")
             );
         }
         return {ptr, size, 0, device, this};
@@ -528,16 +546,14 @@ class RS_MemoryDefaultProvider final : public RS_MemoryProvider {
 
         void* ptr = std::malloc(size);
         if (!ptr) {
-            RS_THROW(
-                RS_HostMemoryException("Failed to allocate host memory on the default provider")
-            );
+            RS_THROW(RS_MemoryException("Failed to allocate host memory on the default provider"));
         }
         return {ptr, size, 0, device, this};
     }
 
     void deallocate(const RS_MemoryPtr& ptr, bool sync = true) override {
         if (ptr.provider() != this)
-            RS_THROW(RS_HostExecutionException("Cannot free memory allocated by another provider"));
+            RS_THROW(RS_ExecutionException("Cannot free memory allocated by another provider"));
 
         if (ptr.data) {
             std::free(ptr.data);
@@ -552,7 +568,7 @@ class RS_MemoryDefaultProvider final : public RS_MemoryProvider {
         bool sync = true
     ) override {
         if (ptr.provider() != this)
-            RS_THROW(RS_HostExecutionException("Cannot set memory allocated by another provider"));
+            RS_THROW(RS_ExecutionException("Cannot set memory allocated by another provider"));
         if (ptr.device().type == RSE_DEVICE_TYPE_CPU) {
             std::memset((ptr + offset).data, value, size);
         }
@@ -567,11 +583,11 @@ class RS_MemoryDefaultProvider final : public RS_MemoryProvider {
     ) override {
         if (dst.provider() != this && src.provider() != this)
             RS_THROW(
-                RS_HostExecutionException("One end of the copy must be allocated by this provider")
+                RS_ExecutionException("One end of the copy must be allocated by this provider")
             );
 
         if (dst.device().type != RSE_DEVICE_TYPE_CPU || src.device().type != RSE_DEVICE_TYPE_CPU)
-            RS_THROW(RS_HostExecutionException(
+            RS_THROW(RS_ExecutionException(
                 "Cannot perform copy between dst device type {} index {} and src device type "
                 "{} "
                 "index {}",
@@ -777,7 +793,7 @@ class RS_MemoryAllocator {
      *
      * @param n Number of objects to allocate space for
      * @return Pointer to allocated memory (never null, throws on failure)
-     * @throws RS_HostMemoryException if allocation fails or size overflows
+     * @throws RS_MemoryException if allocation fails or size overflows
      */
     [[nodiscard]] T* allocate(size_type n) {
         if (n == 0) {
@@ -786,7 +802,7 @@ class RS_MemoryAllocator {
 
         // Check for size overflow
         if (n > std::numeric_limits<size_type>::max() / sizeof(T)) {
-            RS_THROW(RS_HostMemoryException(
+            RS_THROW(RS_MemoryException(
                 "Allocation size overflow: {} objects of size {} bytes", n, sizeof(T)
             ));
         }
@@ -798,7 +814,7 @@ class RS_MemoryAllocator {
             void* ptr = std::malloc(user_bytes);
             if (!ptr) {
                 RS_THROW(
-                    RS_HostMemoryException("Failed to allocate {} bytes using malloc", user_bytes)
+                    RS_MemoryException("Failed to allocate {} bytes using malloc", user_bytes)
                 );
             }
             return static_cast<T*>(ptr);

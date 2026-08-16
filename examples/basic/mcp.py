@@ -160,7 +160,7 @@ def main() -> None:
             super()._start_session(duration)
             component = rs.RS_WorldSessionComponentMCP("ai", port=8765)
             self._session.add_component(
-                "ai", component, scope=rs.RSE_WorldSessionScope.RSE_WORLD_SESSION_SCOPE_FULL
+                component, scope=rs.RSE_WorldSessionScope.RSE_WORLD_SESSION_SCOPE_FULL
             )
             mcp.register_all(component)
             print("MCP server on http://127.0.0.1:8765/mcp")

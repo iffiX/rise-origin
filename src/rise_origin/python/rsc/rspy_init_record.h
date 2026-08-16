@@ -7,6 +7,6 @@
 #include "common/rspy_common.h"
 
 /// Bind the RSC record types (intersect regions).
-void initRSPYRecord(py::module &m);
+void initRSPYRecord(nb::module_ &m);
 
 #endif  // RSPY_INIT_RECORD_H

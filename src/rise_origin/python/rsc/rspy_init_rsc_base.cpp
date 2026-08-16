@@ -3,15 +3,7 @@
 
 #include "rsc/rspy_init_rsc_base.h"
 
-void initRSPYRSCBase(py::module &m) {
-    /***************************************************************
-     * Exceptions
-     ***************************************************************/
-    auto data_exception = py::register_exception<RS_DataException>(m, "RS_DataException");
-    py::register_exception<RS_InvalidCharacterizationException>(
-        m, "RS_InvalidCharacterizationException", data_exception.ptr()
-    );
-
+void initRSPYRSCBase(nb::module_ &m) {
     /***************************************************************
      * Bases
      ***************************************************************/
@@ -31,26 +23,24 @@ void initRSPYRSCBase(py::module &m) {
     rspyBindRSCVec<RSC_RecorderVariant>(m, "RSCVecRecorder");
 
     rspyRSC<RSC_ResourceBase, RSC_Base>(m, "RSC_ResourceBase")
-        .def_readwrite("name", &RSC_ResourceBase::name);
+        .def_rw("name", &RSC_ResourceBase::name);
 
-    rspyRSC<RSC_EssenceBase, RSC_Base>(m, "RSC_EssenceBase")
-        .def_readwrite("name", &RSC_EssenceBase::name);
+    rspyRSC<RSC_EssenceBase, RSC_Base>(m, "RSC_EssenceBase").def_rw("name", &RSC_EssenceBase::name);
 
-    rspyRSC<RSC_EntityBase, RSC_Base>(m, "RSC_EntityBase")
-        .def_readwrite("name", &RSC_EntityBase::name);
+    rspyRSC<RSC_EntityBase, RSC_Base>(m, "RSC_EntityBase").def_rw("name", &RSC_EntityBase::name);
 
     rspyRSC<RSC_RecordBase, RSC_Base>(m, "RSC_RecordBase")
-        .def_readwrite("name", &RSC_RecordBase::name)
-        .def_readwrite("target_controller_reference", &RSC_RecordBase::target_controller_reference)
-        .def_readwrite("target_recorder_reference", &RSC_RecordBase::target_recorder_reference);
+        .def_rw("name", &RSC_RecordBase::name)
+        .def_rw("target_controller_reference", &RSC_RecordBase::target_controller_reference)
+        .def_rw("target_recorder_reference", &RSC_RecordBase::target_recorder_reference);
 
     rspyRSC<RSC_SignalBase, RSC_Base>(m, "RSC_SignalBase")
-        .def_readwrite("name", &RSC_SignalBase::name)
-        .def_readwrite("source_controller_reference", &RSC_SignalBase::source_controller_reference);
+        .def_rw("name", &RSC_SignalBase::name)
+        .def_rw("source_controller_reference", &RSC_SignalBase::source_controller_reference);
 
     rspyRSC<RSC_RecorderBase, RSC_Base>(m, "RSC_RecorderBase")
-        .def_readwrite("name", &RSC_RecorderBase::name);
+        .def_rw("name", &RSC_RecorderBase::name);
 
     rspyRSC<RSC_ControllerBase, RSC_Base>(m, "RSC_ControllerBase")
-        .def_readwrite("name", &RSC_ControllerBase::name);
+        .def_rw("name", &RSC_ControllerBase::name);
 }
