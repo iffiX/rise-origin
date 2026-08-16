@@ -63,6 +63,29 @@ void RS_WorldRemoteClient::connect(
     // The socket is open from here on, so every way out of the handshake closes it again rather
     // than leaving a connection nobody holds.
     try {
+        // Start TLS when enabled.
+        if (is_tls_enabled) {
+            _tls_context = std::make_unique<boost::asio::ssl::context>(
+                boost::asio::ssl::context::tlsv13_client
+            );
+            // The server's own default is a certificate it signed itself, so the certificate is
+            // not checked here and the connection is encrypted rather than proven.
+            // TODO: check certificate in the future.
+            _tls_context->set_verify_mode(boost::asio::ssl::verify_none);
+            _tls_stream =
+                std::make_unique<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>>(
+                    _socket, *_tls_context
+                );
+
+            boost::system::error_code tls_error;
+            _tls_stream->handshake(boost::asio::ssl::stream_base::client, tls_error);
+            if (tls_error) {
+                RS_THROW(RS_CommunicationException(
+                    "Cannot secure the connection to server [{}]: {}", url, tls_error.message()
+                ));
+            }
+        }
+
         RS_WorldRemoteClientHello hello;
         hello.engine_version = RS_ENGINE_VERSION;
         hello.username = username;
