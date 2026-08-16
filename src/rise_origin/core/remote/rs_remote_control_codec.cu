@@ -74,18 +74,24 @@ void RS_RemoteControlCodec::encodeServer(
         }
         index += RIndex(controller.signals.size());
     }
-    for (const std::string &name : stream_name) {
-        if (_video_packets.find(name) == _video_packets.end()) {
-            _video_packets.emplace(name, RS_NdMemory<RByte>(0, _host_provider));
+
+    // Ensure video encoders and output packet arena exists per stream.
+    for (RIndex i = 0; i < RIndex(stream_name.size()); i++) {
+        if (_video_packets.find(stream_name[i]) == _video_packets.end()) {
+            _video_packets.emplace(stream_name[i], RS_NdMemory<RByte>(0, _host_provider));
+        }
+        if (_video_encoders.find(stream_name[i]) == _video_encoders.end()) {
+            _video_encoders.emplace(
+                stream_name[i],
+                RS_RemoteControlVideoEncoder(_video_encoder, stream_width[i], stream_height[i])
+            );
         }
     }
     _pool
         .submitLoop(
             0,
             RIndex(stream_name.size()),
-            [&](RIndex i) {
-                _encodeCameraRGB(stream_name[i], stream_rgb[i], stream_width[i], stream_height[i]);
-            }
+            [&](RIndex i) { _encodeCameraRGB(stream_name[i], stream_rgb[i]); }
         )
         .wait();
 
@@ -357,13 +363,24 @@ void RS_RemoteControlCodec::decodeClient(
         }
         index += RIndex(controller.signals.size());
     }
+
+    // Ensure video decoders exists per stream.
+    for (RIndex i = 0; i < RIndex(stream_name.size()); i++) {
+        if (_video_decoders.find(stream_name[i]) == _video_decoders.end()) {
+            _video_decoders.emplace(
+                stream_name[i],
+                RS_RemoteControlVideoDecoder(
+                    "av1", stream_width[i], stream_height[i], _video_encode_thread_num
+                )
+            );
+        }
+    }
+
     _pool
         .submitLoop(
             0,
             RIndex(stream_name.size()),
-            [&](RIndex i) {
-                _decodeCameraRGB(stream_name[i], stream_rgb[i], stream_width[i], stream_height[i]);
-            }
+            [&](RIndex i) { _decodeCameraRGB(stream_name[i], stream_rgb[i]); }
         )
         .wait();
 
@@ -916,20 +933,9 @@ void RS_RemoteControlCodec::_unpackSubObject(
 
 void RS_RemoteControlCodec::_encodeCameraRGB(
     const std::string &camera_rgb_field_name,
-    const RS_MemoryPtr &rgb,
-    RSize width,
-    RSize height
+    const RS_MemoryPtr &rgb
 ) {
-    auto encoder = _video_encoders.find(camera_rgb_field_name);
-    if (encoder == _video_encoders.end()) {
-        encoder = _video_encoders
-                      .emplace(
-                          camera_rgb_field_name,
-                          RS_RemoteControlVideoEncoder(_video_encoder, width, height)
-                      )
-                      .first;
-    }
-    encoder->second.encode(rgb, _video_packets[camera_rgb_field_name]);
+    _video_encoders.at(camera_rgb_field_name).encode(rgb, _video_packets.at(camera_rgb_field_name));
 }
 
 void RS_RemoteControlCodec::_packCameraRGB(
@@ -960,21 +966,10 @@ void RS_RemoteControlCodec::_unpackCameraRGB(
 
 void RS_RemoteControlCodec::_decodeCameraRGB(
     const std::string &camera_rgb_field_name,
-    const RS_MemoryPtr &rgb,
-    RSize width,
-    RSize height
+    const RS_MemoryPtr &rgb
 ) {
-    auto decoder = _video_decoders.find(camera_rgb_field_name);
-    if (decoder == _video_decoders.end()) {
-        decoder =
-            _video_decoders
-                .emplace(
-                    camera_rgb_field_name,
-                    RS_RemoteControlVideoDecoder("av1", width, height, _video_encode_thread_num)
-                )
-                .first;
-    }
-    decoder->second.decode(_video_packets[camera_rgb_field_name].toMemoryPtr(), rgb);
+    _video_decoders.at(camera_rgb_field_name)
+        .decode(_video_packets.at(camera_rgb_field_name).toMemoryPtr(), rgb);
 }
 
 RS_MemoryPtr

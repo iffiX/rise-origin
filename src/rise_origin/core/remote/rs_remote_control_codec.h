@@ -211,13 +211,10 @@ class RS_RemoteControlCodec {
 
     /**
      * @brief Video encodes a camera rgb sub-record into its packet.
+     * @note The stream and the packet must already be open, since this runs one camera per
+     * thread.
      */
-    void _encodeCameraRGB(
-        const std::string &camera_rgb_field_name,
-        const RS_MemoryPtr &rgb,
-        RSize width,
-        RSize height
-    );
+    void _encodeCameraRGB(const std::string &camera_rgb_field_name, const RS_MemoryPtr &rgb);
 
     /**
      * @brief Packs the packet of a camera rgb sub-record.
@@ -232,13 +229,9 @@ class RS_RemoteControlCodec {
 
     /**
      * @brief Video decodes a camera rgb sub-record from its packet.
+     * @note The stream must already be open, since this runs one camera per thread.
      */
-    void _decodeCameraRGB(
-        const std::string &camera_rgb_field_name,
-        const RS_MemoryPtr &rgb,
-        RSize width,
-        RSize height
-    );
+    void _decodeCameraRGB(const std::string &camera_rgb_field_name, const RS_MemoryPtr &rgb);
 
     /**
      * @brief Returns the memory an unpacked object is laid over, allocating it when it grew.
