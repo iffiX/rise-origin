@@ -8,7 +8,6 @@
 #include <thread>
 #include <utility>
 
-#include "rise_origin/core/remote/rs_world_remote_server.h"
 #include "rise_origin/core/rs_world.h"
 #include "rise_origin/device/rs_constant_memory.h"
 #include "rise_origin/logic/mesh/rs_mesh_triangle_c.h"
@@ -87,13 +86,13 @@ static auto ensure_vector_size = [](auto &vector, RSize size) {
 RS_WorldExecutor::RS_WorldExecutor(
     RS_MemoryProvider *device_provider,
     RS_MemoryProvider *host_provider,
-    RS_WorldCallback *callback,
-    RS_WorldRemoteServer *remote_server
+    RS_WorldCallback *local_callback,
+    RS_WorldCallback *remote_callback
 )
     : _device_provider(device_provider),
       _host_provider(host_provider),
-      _callback(callback),
-      _remote_server(remote_server) {
+      _local_callback(local_callback),
+      _remote_callback(remote_callback) {
     if (logging::get("root")) {
         // Only init logger if root logger is created
         _logger = logging::get("root")->clone("world executor");
@@ -1185,7 +1184,7 @@ bool RS_WorldExecutor::_runMechanicalSignalTransformUpdate() {
 }
 
 void RS_WorldExecutor::_performControl() {
-    if (!_callback && !_remote_server) return;
+    if (!_local_callback && !_remote_callback) return;
     _runWithCommandExecutionGuard([&](auto *k_ptr, auto *, auto, bool) {
         // Complete in-flight operations so the timer measures the copy.
         _device_provider->sync();
@@ -1203,8 +1202,8 @@ void RS_WorldExecutor::_performControl() {
 
         auto by_name = _kernel_manager->getControllerSignalsAndRecords(controller_devices);
 
-        // Route each controller to its sink: the in-process callback or the one remote server.
-        vector<RS_WorldController> callback_controllers;
+        // Route each controller to its sink: the local callback or the remote callback.
+        vector<RS_WorldController> local_controllers;
         vector<RS_WorldController> remote_controllers;
         for (auto &[name, bundle] : by_name) {
             RS_WorldController controller;
@@ -1214,18 +1213,18 @@ void RS_WorldExecutor::_performControl() {
             if (remote_names.count(name)) {
                 remote_controllers.emplace_back(std::move(controller));
             } else {
-                callback_controllers.emplace_back(std::move(controller));
+                local_controllers.emplace_back(std::move(controller));
             }
         }
 
         RBigFloat host_time = k_ptr->getHostTime();
-        if (_callback && !callback_controllers.empty()) {
-            (*_callback)(host_time, callback_controllers);
+        if (_local_callback && !local_controllers.empty()) {
+            (*_local_callback)(host_time, local_controllers);
         }
         // Every client is stepped whether or not it holds a controller, so one that holds none is
         // still in lockstep with the world.
-        if (_remote_server) {
-            _remote_server->exchange(host_time, remote_controllers);
+        if (_remote_callback) {
+            (*_remote_callback)(host_time, remote_controllers);
         }
 
         RS_LOG(_logger, debug, "Callback call takes: {}.", timer.elapsedTimeString());

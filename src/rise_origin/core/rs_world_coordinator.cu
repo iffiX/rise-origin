@@ -37,7 +37,10 @@ void RS_WorldCoordinator::stop() { is_running = false; }
 
 void RS_WorldCoordinator::free() {
     if (executor_thread) {
+        // Waiting for the executor thread to finish before freeing anything.
         executor_thread->join();
+        // The held function points at the server, so it goes first.
+        remote_callback = nullptr;
         if (remote_server) {
             remote_server->stop();
             remote_server->free();
@@ -95,8 +98,9 @@ RS_WorldCoordinator::start(RSC_World world_rsc) {
         )
     );
 
+    RS_WorldLocalHandle::takeInitialOwnership(world, world_rsc);
     auto handle = make_shared<RS_WorldLocalHandle>(world);
-    callback = make_shared<RS_WorldCallback>(world_rsc.name);
+    local_callback = make_shared<RS_WorldCallback>(world_rsc.name);
 
     // An endpoint that cannot be opened is a characterization the host cannot serve, so it ends the
     // world the way a bad characterization does rather than leaving the caller with a throw.
@@ -114,19 +118,28 @@ RS_WorldCoordinator::start(RSC_World world_rsc) {
                 format("cannot be served: {}.", e.what())
             );
             remote_server = nullptr;
-            return {handle, callback};
+            return {handle, local_callback};
         }
+
+        // The server outlives the world thread, which is joined before the server is freed, so the
+        // held function reaches a server that is still there.
+        remote_callback = make_shared<RS_WorldCallback>(world_rsc.name);
+        remote_callback->setCallback(
+            [server = remote_server.get()](RBigFloat time, vector<RS_WorldController> controllers) {
+                server->exchange(time, controllers);
+            }
+        );
     }
 
     is_running = true;
     executor_thread = make_unique<thread>([this, world_rsc = std::move(world_rsc), max_time]() {
         auto exec = RS_WorldExecutor(
-            device_provider.get(), host_provider.get(), callback.get(), remote_server.get()
+            device_provider.get(), host_provider.get(), local_callback.get(), remote_callback.get()
         );
         _runWorld(world_rsc, exec, max_time);
     });
 
-    return {handle, callback};
+    return {handle, local_callback};
 }
 
 string RS_WorldCoordinator::_getLogFormatter(const std::string &world_name) {

@@ -34,7 +34,8 @@ class RS_WorldCoordinator {
     std::shared_ptr<RS_World> world;
     std::shared_ptr<RS_MemoryProvider> host_provider;
     std::shared_ptr<RS_MemoryProvider> device_provider;
-    std::shared_ptr<RS_WorldCallback> callback;
+    std::shared_ptr<RS_WorldCallback> local_callback;
+    std::shared_ptr<RS_WorldCallback> remote_callback;
     std::shared_ptr<RS_WorldRemoteServer> remote_server;
 
     /*****************************************************************

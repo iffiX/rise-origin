@@ -21,19 +21,23 @@
 namespace rise {
 
 class RS_World;
-class RS_WorldRemoteServer;
 
 class RS_WorldExecutor {
    public:
     /**
-     * @brief Construct the executor with the device and host memory providers and the world
-     * callback.
+     * @brief Construct the executor with the device and host memory providers and the two world
+     * callbacks.
+     * @param device_provider Provider of the device memory.
+     * @param host_provider Provider of the host memory.
+     * @param local_callback Callback driving the controllers held in this process.
+     * @param remote_callback Callback driving the controllers held by remote clients, none when
+     *        the world is not served.
      */
     RS_WorldExecutor(
         RS_MemoryProvider *device_provider,
         RS_MemoryProvider *host_provider,
-        RS_WorldCallback *callback,
-        RS_WorldRemoteServer *remote_server
+        RS_WorldCallback *local_callback,
+        RS_WorldCallback *remote_callback
     );
 
     /**
@@ -59,8 +63,8 @@ class RS_WorldExecutor {
    private:
     RS_MemoryProvider *_device_provider = nullptr;
     RS_MemoryProvider *_host_provider = nullptr;
-    RS_WorldCallback *_callback = nullptr;
-    RS_WorldRemoteServer *_remote_server = nullptr;
+    RS_WorldCallback *_local_callback = nullptr;
+    RS_WorldCallback *_remote_callback = nullptr;
 
     // Cached static execution settings, snapshotted at init. Later user edits to the simulation
     // characterization do not change how this run executes.
