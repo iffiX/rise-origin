@@ -325,6 +325,10 @@ void RS_KernelManager::freeKernel() {
 
     is_kernel_inited.store(false, std::memory_order_release);
 
+    // Finish remaining operations before tear down.
+    if (_host_provider) _host_provider->sync();
+    if (_device_provider) _device_provider->sync();
+
     // Coarse teardown: destroy the kernel data managers. Their destructors release local memory
     // and references without touching the context, which is freed raw below.
     _kernel_force_managers.clear();
