@@ -11,11 +11,15 @@ The tests walk what a connection is, in order:
 5. Ending a connection, which leaves the world it served running.
 6. A connection that cannot be made, which leaves the engine free to try again.
 7. Staying in step, where every client is stepped whether or not it holds a controller.
-8. Transactions, which land all at once and are dropped when they are left open.
+8. Transactions, which land all at once, let a read through, and hide what they change.
 9. Ending badly, where a world that goes away answers rather than hangs.
-10. Two clients at once, where each is stepped and neither reaches the other.
+10. Two clients at once, where each is stepped with what it holds and neither reaches the other.
 11. Encoding cameras, where every camera of a step is packed at once.
 12. Securing the connection, where the endpoint signs its own certificate.
+13. Failing by kind, where a refusal keeps the kind the handle raised.
+14. Refusing bad bytes, where a frame the server cannot trust costs it one client.
+15. Handing an account over, where the next client under it waits for the last one to go.
+16. Sharing the process, where clients cost no world and a second world is refused.
 
 Server and client run in the same process over the loopback address, so a test
 costs a socket rather than a second interpreter. Every world is paced to the wall
@@ -24,6 +28,8 @@ opens its own server on its own port; there are no shared fixtures by design,
 matching the local tests.
 """
 
+import socket
+import struct
 import time
 
 import pytest
@@ -39,7 +45,8 @@ def _make_world(
     name,
     port,
     accounts,
-    client_timeout_seconds=5.0,
+    control_timeout_seconds=5.0,
+    heartbeat_timeout_seconds=30.0,
     is_encoding_enabled=False,
     is_tls_enabled=False,
 ):
@@ -71,7 +78,8 @@ def _make_world(
                 is_enabled=True,
                 bind_address="127.0.0.1",
                 port=port,
-                client_timeout_seconds=client_timeout_seconds,
+                control_timeout_seconds=control_timeout_seconds,
+                heartbeat_timeout_seconds=heartbeat_timeout_seconds,
                 codec=rsc.simulation.RemoteCodec(
                     is_encoding_enabled=is_encoding_enabled
                 ),
@@ -154,6 +162,22 @@ def test_unknown_account_is_refused():
         server.stop()
 
 
+def test_a_refusal_says_why():
+    port = 5980
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("reason", port, [_account("watcher", "secret")]))
+    try:
+        client = rs.RiseOrigin("cpu")
+        with pytest.raises(Exception) as refusal:
+            client.connect(URL.format(port), "watcher", "wrong")
+
+        # The server answers the hello with its reason before it closes, so the client repeats it
+        # rather than saying only that the handshake failed.
+        assert "watcher" in str(refusal.value)
+    finally:
+        server.stop()
+
+
 def test_administrator_is_admitted():
     port = 5934
     server = rs.RiseOrigin("cpu")
@@ -178,6 +202,42 @@ def test_administrator_is_admitted():
             assert handle.name() == "administrator"
         finally:
             client.stop()
+    finally:
+        server.stop()
+
+
+def test_moving_the_whole_world_is_administrator_only():
+    port = 5981
+    server = rs.RiseOrigin("cpu")
+    server.hello(
+        _make_world(
+            "moving",
+            port,
+            [
+                _account("watcher", "secret"),
+                _account("keeper", "root", rs.RSE_SIMULATION_USER_TYPE_ADMINISTRATOR),
+            ],
+        )
+    )
+    try:
+        watcher = rs.RiseOrigin("cpu")
+        watcher_handle, _ = watcher.connect(URL.format(port), "watcher", "secret")
+        try:
+            with pytest.raises(rs.RS_InvalidAccessException):
+                watcher_handle.pause()
+
+            keeper = rs.RiseOrigin("cpu")
+            keeper_handle, _ = keeper.connect(URL.format(port), "keeper", "root")
+            try:
+                keeper_handle.pause()
+                assert _waitFor(
+                    lambda: keeper_handle.get_status() == rs.RSE_WORLD_PAUSED
+                )
+                keeper_handle.resume()
+            finally:
+                keeper.stop()
+        finally:
+            watcher.stop()
     finally:
         server.stop()
 
@@ -281,7 +341,7 @@ def test_administrator_holds_only_what_it_made():
             keeper = rs.RiseOrigin("cpu")
             keeper_handle, _ = keeper.connect(URL.format(port), "keeper", "root")
             try:
-                # An administrator may write anything but holds only what it made itself.
+                # An administrator may change anything but holds only what it made itself.
                 assert (
                     list(keeper_handle.get_owned_characterization_names().entities)
                     == []
@@ -334,7 +394,7 @@ def test_account_holds_every_kind_it_made():
         try:
             handle.add_essence(rsc.essence.Material("mine_m")).wait()
             handle.add_entity(_make_voxel("mine", 0.1)).wait()
-            handle.add_controller(rsc.controller.ControllerCallback("mine_c")).wait()
+            handle.add_controller(rsc.controller.ControllerLocal("mine_c")).wait()
             handle.add_record(
                 rsc.record.IntersectRegionSphere(
                     "mine_r", radius=0.1, target_controller_reference="mine_c"
@@ -480,7 +540,7 @@ def test_another_account_cannot_remove_what_an_absent_one_left():
         server.stop()
 
 
-def test_a_returning_administrator_keeps_the_full_scope():
+def test_a_returning_administrator_keeps_what_it_made():
     port = 5964
     server = rs.RiseOrigin("cpu")
     server.hello(
@@ -731,7 +791,6 @@ def test_leaving_inside_a_transaction_leaves_the_world_usable():
             "wedge",
             port,
             [_account("watcher", "secret"), _account("walker", "secret")],
-            client_timeout_seconds=1.0,
         )
     )
     try:
@@ -754,25 +813,60 @@ def test_leaving_inside_a_transaction_leaves_the_world_usable():
         server.stop()
 
 
-def test_a_stale_transaction_fails_its_calls():
+def test_a_transaction_past_its_size_refuses_the_next_call():
     port = 5953
     server = rs.RiseOrigin("cpu")
-    server.hello(
-        _make_world(
-            "stale", port, [_account("watcher", "secret")], client_timeout_seconds=1.0
-        )
-    )
+    server.hello(_make_world("full", port, [_account("watcher", "secret")]))
     try:
         client = rs.RiseOrigin("cpu")
         handle, _ = client.connect(URL.format(port), "watcher", "secret")
         try:
+            # A remove of a name nobody made costs the world nothing, so the cap is reached
+            # without building anything.
             handle.begin_modification_transaction()
-            task = handle.add_entity(_make_voxel("never", 0.1))
-            task.wait()
-            assert task.state() == rs.RSE_WORLD_TASK_FAIL
+            for i in range(rs.RS_WORLD_TRANSACTION_MAX_SIZE):
+                handle.remove_entity(f"missing_{i}")
+            refused = handle.remove_entity("over")
+            refused.wait()
+            assert refused.state() == rs.RSE_WORLD_TASK_FAIL
 
-            # The session goes on serving, so the world still answers after the drop.
-            assert handle.name() == "stale"
+            # The transaction stays open and keeps refusing until it is closed, so the world is
+            # changed again only after the end.
+            still_refused = handle.add_entity(_make_voxel("after_full", 0.3))
+            still_refused.wait()
+            assert still_refused.state() == rs.RSE_WORLD_TASK_FAIL
+
+            handle.end_modification_transaction()
+            handle.add_entity(_make_voxel("after_end", 0.3)).wait()
+            assert handle.find_entity_gid("after_end") != rs.RS_NULL_INDEX
+        finally:
+            client.stop()
+    finally:
+        server.stop()
+
+
+def test_a_transaction_lets_a_read_through_and_hides_what_it_changes():
+    port = 5978
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("hiding", port, [_account("watcher", "secret")]))
+    try:
+        client = rs.RiseOrigin("cpu")
+        handle, _ = client.connect(URL.format(port), "watcher", "secret")
+        try:
+            handle.add_entity(_make_voxel("kept", 0.1)).wait()
+            handle.add_entity(_make_voxel("going", 0.2)).wait()
+
+            handle.begin_modification_transaction()
+            handle.remove_entity("going")
+
+            # A read of what the transaction is not touching is answered at once, and a read of
+            # what it is changing answers as if the name were not there.
+            assert handle.find_entity_gid("kept") != rs.RS_NULL_INDEX
+            assert handle.find_entity_gid("going") == rs.RS_NULL_INDEX
+            handle.end_modification_transaction()
+
+            assert handle.find_entity_gid("kept") != rs.RS_NULL_INDEX
+            assert handle.find_entity_gid("going") == rs.RS_NULL_INDEX
         finally:
             client.stop()
     finally:
@@ -826,19 +920,23 @@ def test_a_client_notices_a_server_that_went_away():
 
 def test_a_port_already_taken_ends_the_world():
     port = 5957
-    first = rs.RiseOrigin("cpu")
-    first.hello(_make_world("holder", port, [_account("watcher", "secret")]))
+    # A plain socket holds the port, since a process runs one world and cannot spare a second
+    # engine to hold it.
+    holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    holder.bind(("127.0.0.1", port))
+    holder.listen(1)
     try:
-        second = rs.RiseOrigin("cpu")
-        handle, _ = second.hello(
+        server = rs.RiseOrigin("cpu")
+        handle, _ = server.hello(
             _make_world("taken", port, [_account("watcher", "secret")])
         )
         try:
             assert handle.is_end() is True
         finally:
-            second.stop()
+            server.stop()
     finally:
-        first.stop()
+        holder.close()
 
 
 # ---------------------------------------------------------------------------
@@ -937,6 +1035,61 @@ def test_a_client_is_stepped_with_only_its_own_controller():
                 second.stop()
         finally:
             first.stop()
+    finally:
+        server.stop()
+
+
+def test_an_administrator_is_stepped_with_only_its_own_controller():
+    port = 5979
+    server = rs.RiseOrigin("cpu")
+    server.hello(
+        _make_world(
+            "administrator_isolation",
+            port,
+            [
+                _account("watcher", "secret"),
+                _account("keeper", "root", rs.RSE_SIMULATION_USER_TYPE_ADMINISTRATOR),
+            ],
+        )
+    )
+    try:
+        watcher = rs.RiseOrigin("cpu")
+        watcher_handle, watcher_callback = watcher.connect(
+            URL.format(port), "watcher", "secret"
+        )
+        try:
+            keeper = rs.RiseOrigin("cpu")
+            keeper_handle, keeper_callback = keeper.connect(
+                URL.format(port), "keeper", "root"
+            )
+            try:
+                _make_controller(watcher_handle, "watchers")
+                _make_controller(keeper_handle, "keepers")
+
+                watcher_names = []
+                keeper_names = []
+                watcher_callback.set_callback(
+                    lambda time, controllers: watcher_names.append(
+                        [controller.name() for controller in controllers]
+                    )
+                )
+                keeper_callback.set_callback(
+                    lambda time, controllers: keeper_names.append(
+                        [controller.name() for controller in controllers]
+                    )
+                )
+                assert _waitFor(
+                    lambda: ["watchers"] in watcher_names
+                    and ["keepers"] in keeper_names
+                )
+
+                # Being an administrator says what an account may change, never what it is sent.
+                assert all("watchers" not in names for names in keeper_names)
+                assert all("keepers" not in names for names in watcher_names)
+            finally:
+                keeper.stop()
+        finally:
+            watcher.stop()
     finally:
         server.stop()
 
@@ -1057,7 +1210,281 @@ def test_a_secured_endpoint_refuses_a_plain_client():
         # The client speaks plain bytes at a server expecting a secured handshake, so neither
         # side gets past it.
         with pytest.raises(rs.RS_CommunicationException):
-            client.connect(URL.format(port), "watcher", "secret", 2.0)
+            client.connect(URL.format(port), "watcher", "secret")
         client.stop()
+    finally:
+        server.stop()
+
+
+# ---------------------------------------------------------------------------
+# 13. Failing by kind
+# ---------------------------------------------------------------------------
+
+
+def test_a_find_by_name_raises_what_the_handle_raised():
+    port = 5971
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("kinds", port, [_account("watcher", "secret")]))
+    try:
+        client = rs.RiseOrigin("cpu")
+        handle, _ = client.connect(URL.format(port), "watcher", "secret")
+        try:
+            # A name nobody carries is a fact about the world, not about the connection, so the
+            # kind travels back rather than being flattened into a communication failure.
+            with pytest.raises(rs.RS_NotFoundException):
+                handle.find_entity("ghost")
+            with pytest.raises(rs.RS_NotFoundException):
+                handle.find_essence("ghost")
+            with pytest.raises(rs.RS_NotFoundException):
+                handle.find_recorder("ghost")
+
+            # The world is still there, so a name it does carry answers as it does locally.
+            assert handle.find_entity("cube") is not None
+        finally:
+            client.stop()
+    finally:
+        server.stop()
+
+
+def test_a_message_buffer_size_is_the_client_own():
+    port = 5982
+    server = rs.RiseOrigin("cpu")
+    server.hello(
+        _make_world(
+            "logs",
+            port,
+            [_account("watcher", "secret"), _account("walker", "secret")],
+        )
+    )
+    try:
+        first = rs.RiseOrigin("cpu")
+        first_handle, _ = first.connect(URL.format(port), "watcher", "secret")
+        try:
+            second = rs.RiseOrigin("cpu")
+            second_handle, _ = second.connect(URL.format(port), "walker", "secret")
+            try:
+                other_size = second_handle.get_message_buffer_size()
+                first_handle.set_message_buffer_size(4)
+
+                # The log a client keeps is its own, so its size reaches neither the world nor the
+                # other client.
+                assert first_handle.get_message_buffer_size() == 4
+                assert second_handle.get_message_buffer_size() == other_size
+            finally:
+                second.stop()
+        finally:
+            first.stop()
+    finally:
+        server.stop()
+
+
+def test_a_call_made_after_the_server_went_away_fails_as_the_connection():
+    port = 5972
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("kinds_gone", port, [_account("watcher", "secret")]))
+    client = rs.RiseOrigin("cpu")
+    handle, _ = client.connect(URL.format(port), "watcher", "secret")
+    try:
+        server.stop()
+        assert _waitFor(lambda: handle.is_end())
+
+        # Nothing answered, so there is no kind to carry and the connection is what failed.
+        with pytest.raises(rs.RS_CommunicationException):
+            handle.find_entity("cube")
+    finally:
+        client.stop()
+
+
+# ---------------------------------------------------------------------------
+# 14. Refusing bad bytes
+# ---------------------------------------------------------------------------
+
+# Every frame opens with this head: a type, three reserved bytes, a request id and a payload size.
+FRAME_HEAD = "<B3xQQ"
+HANDSHAKE_TYPE = 0
+
+
+def _sendFrameHead(port, payload_size, payload=b"", timeout_seconds=2.0):
+    """Send one frame head and its payload raw, and answer what came back before the timeout."""
+    with socket.create_connection(("127.0.0.1", port), timeout=5.0) as one:
+        one.sendall(struct.pack(FRAME_HEAD, HANDSHAKE_TYPE, 0, payload_size) + payload)
+        one.settimeout(timeout_seconds)
+        try:
+            return one.recv(64)
+        except socket.timeout:
+            return None
+
+
+def test_a_hello_within_the_cap_is_waited_for_and_one_over_it_is_refused():
+    port = 5973
+    server = rs.RiseOrigin("cpu")
+    handle, _ = server.hello(
+        _make_world("frame_cap", port, [_account("watcher", "secret")])
+    )
+    try:
+        assert _waitFor(lambda: handle.is_running())
+
+        # A hello the server accepts is one it waits for, since the bytes are still coming. This is
+        # what every size did before the cap, whatever the peer asked for.
+        assert _sendFrameHead(port, 32 << 10) is None
+        assert _sendFrameHead(port, 64 << 10) is None
+
+        # A hello past the cap is cut at once, without waiting and without allocating.
+        assert _sendFrameHead(port, (64 << 10) + 1) == b""
+        assert _sendFrameHead(port, 8 << 30) == b""
+        assert handle.is_running() is True
+
+        # The endpoint is still serving, so a client that behaves is still admitted.
+        client = rs.RiseOrigin("cpu")
+        good_handle, _ = client.connect(URL.format(port), "watcher", "secret")
+        try:
+            assert "cube" in good_handle.get_world_characterization_names().entities
+        finally:
+            client.stop()
+    finally:
+        server.stop()
+
+
+def test_a_hello_that_promises_more_than_it_sends_costs_only_its_own_connection():
+    port = 5975
+    server = rs.RiseOrigin("cpu")
+    handle, _ = server.hello(
+        _make_world("short_frame", port, [_account("watcher", "secret")])
+    )
+    try:
+        assert _waitFor(lambda: handle.is_running())
+
+        # The head asks for four kilobytes and the sender gives eight bytes and leaves, so the read
+        # ends inside the payload.
+        with socket.create_connection(("127.0.0.1", port), timeout=5.0) as one:
+            one.sendall(struct.pack(FRAME_HEAD, HANDSHAKE_TYPE, 0, 4096) + b"\x01" * 8)
+        assert handle.is_running() is True
+
+        client = rs.RiseOrigin("cpu")
+        good_handle, _ = client.connect(URL.format(port), "watcher", "secret")
+        try:
+            assert "cube" in good_handle.get_world_characterization_names().entities
+        finally:
+            client.stop()
+    finally:
+        server.stop()
+
+
+def test_a_handshake_that_will_not_decode_costs_only_its_own_connection():
+    port = 5974
+    server = rs.RiseOrigin("cpu")
+    handle, _ = server.hello(
+        _make_world("bad_bytes", port, [_account("watcher", "secret")])
+    )
+    try:
+        assert _waitFor(lambda: handle.is_running())
+
+        # The size is honest and the bytes are not, so the read throws where nothing used to catch.
+        assert _sendFrameHead(port, 32, b"\xff" * 32) == b""
+        assert handle.is_running() is True
+
+        client = rs.RiseOrigin("cpu")
+        good_handle, _ = client.connect(URL.format(port), "watcher", "secret")
+        try:
+            assert "cube" in good_handle.get_world_characterization_names().entities
+        finally:
+            client.stop()
+    finally:
+        server.stop()
+
+
+# ---------------------------------------------------------------------------
+# 15. Handing an account over
+# ---------------------------------------------------------------------------
+
+
+def test_an_account_is_taken_again_once_its_client_has_gone():
+    port = 5976
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("handover", port, [_account("watcher", "secret")]))
+    try:
+        for _ in range(5):
+            client = rs.RiseOrigin("cpu")
+            handle, _ = client.connect(URL.format(port), "watcher", "secret")
+            assert handle.name() == "handover"
+            # Leaving hands the account back, and the next connect waits for that to finish rather
+            # than racing it.
+            client.stop()
+    finally:
+        server.stop()
+
+
+def test_stopping_while_an_account_is_being_handed_over_still_returns():
+    port = 5977
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("handover_stop", port, [_account("watcher", "secret")]))
+
+    first = rs.RiseOrigin("cpu")
+    first.connect(URL.format(port), "watcher", "secret")
+
+    # The account is given up and taken again with the endpoint stopping in the same breath, which
+    # is where the wait for a free account used to have nothing to wake it.
+    first.stop()
+    second = rs.RiseOrigin("cpu")
+    try:
+        second.connect(URL.format(port), "watcher", "secret")
+    except Exception:
+        pass
+    server.stop()
+    second.stop()
+
+
+# ---------------------------------------------------------------------------
+# 16. Sharing the process
+# ---------------------------------------------------------------------------
+
+
+def test_a_client_engine_costs_the_process_no_world():
+    port = 5975
+    server = rs.RiseOrigin("cpu")
+    server.hello(
+        _make_world(
+            "shared",
+            port,
+            [_account("watcher", "secret"), _account("walker", "secret")],
+        )
+    )
+    try:
+        # A guest holds no world, so a server and its clients live in one process.
+        first = rs.RiseOrigin("cpu")
+        first.connect(URL.format(port), "watcher", "secret")
+        try:
+            second = rs.RiseOrigin("cpu")
+            second.connect(URL.format(port), "walker", "secret")
+            second.stop()
+        finally:
+            first.stop()
+    finally:
+        server.stop()
+
+
+def test_a_client_engine_is_refused_a_second_connection():
+    port = 5976
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("twice", port, [_account("watcher", "secret")]))
+    try:
+        client = rs.RiseOrigin("cpu")
+        client.connect(URL.format(port), "watcher", "secret")
+        try:
+            with pytest.raises(rs.RS_ExecutionException):
+                client.connect(URL.format(port), "watcher", "secret")
+        finally:
+            client.stop()
+    finally:
+        server.stop()
+
+
+def test_a_server_engine_is_refused_a_connection_while_it_runs_a_world():
+    port = 5977
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("busy", port, [_account("watcher", "secret")]))
+    try:
+        with pytest.raises(rs.RS_ExecutionException):
+            server.connect(URL.format(port), "watcher", "secret")
     finally:
         server.stop()

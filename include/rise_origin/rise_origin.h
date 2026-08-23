@@ -48,10 +48,13 @@ class RiseOrigin {
      * @param world World characterization describing all entities, essences, resources,
      *              etc that should exist before time starts.
      * @return The world handle and the rebindable world callback the engine drives each step.
+     * @note The engine is left free to say hello or connect again on any of exceptions.
      * @note A world the host cannot build or serve ends with a failed status and its reason rather
      *       than throwing, so a returned handle may already report the end.
      * @throws RS_InvalidArgumentException when the log level is not one this engine knows.
-     * @note The engine is left free to say hello or connect again on any of exceptions.
+     * @throws RS_ExecutionException when this engine already holds a world, and when another
+     *         engine in this process already runs a world. A process runs one world at a time, so
+     *         the world running must be stopped before this call is served.
      */
     std::pair<std::shared_ptr<RS_WorldHandle>, std::shared_ptr<RS_WorldCallback>> hello(
         const rsc::RSC_World &world
@@ -65,19 +68,15 @@ class RiseOrigin {
      *            instance secures its endpoint.
      * @param username Client username.
      * @param password Client password.
-     * @param server_timeout_seconds Server timeout in seconds.
      * @return The world handle and the rebindable world callback the engine drives each step.
+     * @note The engine is left free to say hello or connect again on any of exceptions.
      * @throws RS_InvalidArgumentException when the url is neither form.
+     * @throws RS_ExecutionException when this engine already holds a world.
      * @throws RS_CommunicationException when the world cannot be reached, when it will not admit
      *         this account, and when it runs a version this engine cannot talk to.
-     * @note The engine is left free to say hello or connect again on any of exceptions.
      */
-    std::pair<std::shared_ptr<RS_WorldHandle>, std::shared_ptr<RS_WorldCallback>> connect(
-        const std::string &url,
-        const std::string &username,
-        const std::string &password,
-        RFloat server_timeout_seconds = 10.0
-    );
+    std::pair<std::shared_ptr<RS_WorldHandle>, std::shared_ptr<RS_WorldCallback>>
+    connect(const std::string &url, const std::string &username, const std::string &password);
 
     /**
      * @brief End this engine's session and wait for it to finish.

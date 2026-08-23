@@ -47,12 +47,8 @@ class RS_WorldGuest {
      * @throws RS_CommunicationException when the world cannot be reached or will not admit this
      *         guest, which leaves the guest stopped.
      */
-    std::pair<std::shared_ptr<RS_WorldRemoteHandle>, std::shared_ptr<RS_WorldCallback>> connect(
-        const std::string &url,
-        const std::string &username,
-        const std::string &password,
-        RFloat server_timeout_seconds
-    );
+    std::pair<std::shared_ptr<RS_WorldRemoteHandle>, std::shared_ptr<RS_WorldCallback>>
+    connect(const std::string &url, const std::string &username, const std::string &password);
 
     /**
      * @brief Leave the world, ending the exchange the client thread drives.

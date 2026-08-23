@@ -12,7 +12,7 @@ RS_WorldSessionComponentGeneric::RS_WorldSessionComponentGeneric(
 )
     : RS_WorldSessionComponent(std::move(name)), _callback(std::move(callback)) {}
 
-std::shared_ptr<RS_WorldSessionHandle> RS_WorldSessionComponentGeneric::getHandle() const {
+std::shared_ptr<RS_WorldHandle> RS_WorldSessionComponentGeneric::getHandle() const {
     return _access ? _access->handle() : nullptr;
 }
 

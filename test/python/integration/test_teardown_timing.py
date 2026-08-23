@@ -81,6 +81,7 @@ def test_removing_a_recorder_mid_write_leaves_a_closed_file():
         try:
             size = _wait_for_a_written_file(path)
             task = handle.remove_recorder("rec")
+            task.wait()
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
             assert "rec" not in handle.get_world_characterization_names().recorders
             assert handle.is_running() is True
@@ -107,11 +108,14 @@ def test_a_recorder_name_can_be_taken_again_after_it_is_removed():
         assert handle.wait_for_running() is True
         try:
             _wait_for_a_written_file(first)
-            assert handle.remove_recorder("rec").state() == rs.RSE_WORLD_TASK_SUCCESS
+            removed = handle.remove_recorder("rec")
+            removed.wait()
+            assert removed.state() == rs.RSE_WORLD_TASK_SUCCESS
 
             task = handle.add_recorder(
                 rs.RSC_RecorderVariant(rsc.recorder.RecorderHDF5("rec", path=second))
             )
+            task.wait()
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
             assert "rec" in handle.get_world_characterization_names().recorders
             _wait_for_a_written_file(second)
@@ -133,9 +137,9 @@ def test_a_recorder_survives_being_added_and_removed_in_a_row():
         try:
             _wait_for_a_written_file(path)
             for index in range(10):
-                assert (
-                    handle.remove_recorder("rec").state() == rs.RSE_WORLD_TASK_SUCCESS
-                )
+                removed = handle.remove_recorder("rec")
+                removed.wait()
+                assert removed.state() == rs.RSE_WORLD_TASK_SUCCESS
                 task = handle.add_recorder(
                     rs.RSC_RecorderVariant(
                         rsc.recorder.RecorderHDF5(
@@ -143,6 +147,7 @@ def test_a_recorder_survives_being_added_and_removed_in_a_row():
                         )
                     )
                 )
+                task.wait()
                 assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
             assert handle.is_running() is True
         finally:
@@ -195,8 +200,10 @@ def test_an_entity_a_record_hangs_off_is_removed_only_after_the_record():
     handle, _ = origin.hello(_make_world("held_entity"))
     assert handle.wait_for_running() is True
     try:
-        controller = rs.RSC_ControllerVariant(rsc.controller.ControllerCallback("c"))
-        assert handle.add_controller(controller).state() == rs.RSE_WORLD_TASK_SUCCESS
+        controller = rs.RSC_ControllerVariant(rsc.controller.ControllerLocal("c"))
+        added = handle.add_controller(controller)
+        added.wait()
+        assert added.state() == rs.RSE_WORLD_TASK_SUCCESS
 
         record = rs.RSC_RecordVariant(
             rsc.record.IntersectRegionSphereRigidBodyLinked(
@@ -276,7 +283,7 @@ def test_a_structure_falling_out_of_range_is_purged_with_what_hangs_off_it():
                 source_controller_reference="c",
             )
         ],
-        controllers=[rsc.controller.ControllerCallback("c")],
+        controllers=[rsc.controller.ControllerLocal("c")],
         simulation=rsc.simulation.Simulation(
             runtime=rsc.simulation.Runtime(log_level="warn")
         ),

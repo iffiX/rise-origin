@@ -12,7 +12,8 @@
 #include <string>
 #include <vector>
 
-#include "rise_origin/core/rs_world_session.h"
+#include "rise_origin/core/rs_world_session_access.h"
+#include "rise_origin/utils/concurrency/rs_thread_pool.h"
 #include "rise_origin/utils/math/rs_color.h"
 #include "rise_origin/utils/math/rs_float.h"
 #include "rise_origin/utils/math/rs_quat.h"
@@ -20,6 +21,43 @@
 #include "rise_origin/utils/rs_def.h"
 
 namespace rise {
+
+/**
+ * @brief A session participant. Components manifest presence in onAttach, push this step's work
+ * onto the shared pool in onCallback, and tear down in onDetach.
+ */
+class RS_WorldSessionComponent {
+   public:
+    explicit RS_WorldSessionComponent(std::string name) : _name(std::move(name)) {}
+
+    virtual ~RS_WorldSessionComponent() = default;
+
+    /**
+     * @brief Name this component is attached under, and the first segment of every name it makes.
+     */
+    [[nodiscard]] const std::string &name() const { return _name; }
+
+    /**
+     * @brief Take ownership of the component's access; manifest presence; start threads.
+     */
+    virtual void onAttach(RS_WorldSessionAccess access) = 0;
+
+    /**
+     * @brief React to a control step by pushing this step's jobs onto the shared pool and returning
+     * without blocking. The session waits on the pool once after every component has pushed. Read
+     * this scope's controllers through the stored access.
+     */
+    virtual void onCallback(RBigFloat time, RS_ThreadPool &pool) = 0;
+
+    /**
+     * @brief Tear down.
+     */
+    virtual void onDetach() = 0;
+
+   protected:
+    /// Name this component is attached under.
+    std::string _name;
+};
 
 /**
  * @brief Runs a user callback over the controllers in its scope each step.
@@ -32,9 +70,9 @@ class RS_WorldSessionComponentGeneric : public RS_WorldSessionComponent {
     explicit RS_WorldSessionComponentGeneric(std::string name, Callback callback = {});
 
     /**
-     * @brief This component's scoped world handle.
+     * @brief This component's world handle.
      */
-    [[nodiscard]] std::shared_ptr<RS_WorldSessionHandle> getHandle() const;
+    [[nodiscard]] std::shared_ptr<RS_WorldHandle> getHandle() const;
 
     /**
      * @brief Set the per-step callback; replaces any previous one.
@@ -72,8 +110,7 @@ class RS_WorldSessionComponentCamera : public RS_WorldSessionComponent {
         RFloat focus_distance = 1.0,
         RFloat min_distance = 0.05,
         RFloat max_distance = RS_MAX_FLOAT,
-        RFloat zoom_factor = 0.95,
-        bool is_remote = false
+        RFloat zoom_factor = 0.95
     );
 
     void onAttach(RS_WorldSessionAccess access) override;
@@ -93,7 +130,6 @@ class RS_WorldSessionComponentCamera : public RS_WorldSessionComponent {
    private:
     std::string _camera_name;
     std::string _controller_name;
-    bool _is_remote;
 
     Callback _callback;
 
@@ -182,8 +218,7 @@ class RS_WorldSessionComponentVR : public RS_WorldSessionComponent {
         RFloat turn_speed = 90.0,
         RFloat stick_dead_zone = 0.2,
         RFloat boost = 3.0,
-        RFloat hud_follow_tau = 0.25,
-        bool is_remote = false
+        RFloat hud_follow_tau = 0.25
     );
     ~RS_WorldSessionComponentVR() override;
 
@@ -222,7 +257,6 @@ class RS_WorldSessionComponentVR : public RS_WorldSessionComponent {
     std::string _vr_controller_name;
     std::string _ray_controller_name[2];
     std::string _ray_sensor_name[2];
-    bool _is_remote;
     RVec3rf _position;
     RVec3rf _focus;
     RSize _samples_per_pixel;
@@ -298,8 +332,8 @@ class RS_MCPImpl;
  * @brief The signature of a Python authored tool: full handle plus argument json in, result json
  * out.
  */
-using RS_MCPToolHandler = std::function<
-    std::string(std::shared_ptr<RS_WorldSessionHandle> handle, std::string arguments)>;
+using RS_MCPToolHandler =
+    std::function<std::string(std::shared_ptr<RS_WorldHandle> handle, std::string arguments)>;
 
 /**
  * @brief MCP server component that lets an AI client read, change, see, and be embodied in the

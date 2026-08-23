@@ -41,6 +41,18 @@ class RS_NdMemory {
         ManagedMemoryPtr(RS_MemoryPtr ptr, bool is_managed = true)
             : ptr(ptr), is_managed(is_managed) {}
 
+        void resize(RBigSize new_bytes, RBigSize copy_bytes) {
+            if (!is_managed) {
+                RS_THROW(RS_MemoryException("Cannot resize a borrowed memory"));
+            }
+            RS_MemoryPtr new_ptr = new_bytes == 0
+                                       ? RS_MemoryPtr(nullptr, 0, 0, ptr.device(), ptr.provider())
+                                       : ptr.provider()->allocate(new_bytes);
+            if (copy_bytes != 0) new_ptr.copyFrom(ptr, copy_bytes);
+            ptr.free();
+            ptr = new_ptr;
+        }
+
         void free() {
             if (is_managed) {
                 ptr.free();
@@ -466,22 +478,12 @@ class RS_NdMemory {
             for (auto& dim_size : new_shape) new_total_size *= dim_size;
             for (auto& dim_size : shape) old_total_size *= dim_size;
 
-            if (new_total_size != 0) {
-                auto mem_ptr = data->ptr.provider()->allocate(new_total_size * sizeof(T));
-                if (old_total_size != 0 && copy) {
-                    mem_ptr.copyFrom(data->ptr, sizeof(T) * RS_MIN(old_total_size, new_total_size));
-                }
-                shape = new_shape;
-                auto old_mem_ptr = data->ptr;
-                old_mem_ptr.free();
-                data->ptr = mem_ptr;
-            } else {
-                shape = new_shape;
-                data.reset();
-            }
+            RBigSize copy_total_size = copy ? RS_MIN(old_total_size, new_total_size) : 0;
+            data->resize(sizeof(T) * new_total_size, sizeof(T) * copy_total_size);
+            shape = new_shape;
         } else {
+            data->resize(0, 0);
             shape.clear();
-            data.reset();
         }
         _updateStride();
     }

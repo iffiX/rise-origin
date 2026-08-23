@@ -114,7 +114,7 @@ def _build_world():
         resources=resources,
         essences=essences,
         entities=entities,
-        controllers=[rsc.controller.ControllerCallback("cam_ctrl")],
+        controllers=[rsc.controller.ControllerLocal("cam_ctrl")],
         simulation=simulation,
     )
 

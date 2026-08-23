@@ -186,7 +186,7 @@ def build():
         "rod",
         materials=materials,
         structures=[rod_structure],
-        controllers=[rsc.controller.ControllerCallback(CONTROLLER)],
+        controllers=[rsc.controller.ControllerLocal(CONTROLLER)],
     )
 
 

@@ -40,6 +40,14 @@ RS_ENUM(
 class RS_KernelManager;
 
 /**
+ * @brief One texture whose registration has not reached the kernel data yet.
+ */
+struct RS_KernelTextureManagerPendingCommit {
+    /// Name the call named.
+    std::string name;
+};
+
+/**
  * @brief Pool manager for procedural textures, keyed by name.
  *
  * Lifecycle (uniform reference pattern):
@@ -102,6 +110,11 @@ class RS_KernelTextureManager {
      *        texture with a live reference and free it for every one with no reference left.
      */
     void commit();
+
+    /**
+     * @brief Textures added or removed since the last commit(), in the order they were called.
+     */
+    const std::vector<RS_KernelTextureManagerPendingCommit> &getPendingCommits() const;
 
     /**
      * @brief Grid slot handle for a referenced grid texture; RS_NULL_HANDLE otherwise. Valid
@@ -176,23 +189,41 @@ class RS_KernelTextureManager {
     /// Whether any entry is dirty, so commit() can skip the scan when nothing changed.
     bool _is_dirty = false;
 
-    /// Initialize this manager's context data: the grid pool table and its layout.
+    /// Textures added or removed since the last commit().
+    std::vector<RS_KernelTextureManagerPendingCommit> _pending_commits;
+
+    /**
+     * @brief Returns whether the name waits for the next commit(), which hides it from a finder.
+     */
+    bool _isNameStaged(const std::string &name) const;
+
+    /**
+     * @brief Initialize this manager's context data: the grid pool table and its layout.
+     */
     void _initKernelData();
 
-    /// Free this manager's context data.
+    /**
+     * @brief Free this manager's context data.
+     */
     void _freeKernelData();
 
-    /// Allocate a device grid slot for grid_id and write the grid params; returns its offset.
+    /**
+     * @brief Allocate a device grid slot for grid_id and write the grid params; returns its offset.
+     */
     RHandle _uploadGrid(
         const rsc::RSC_TextureGrid &grid,
         RIndex grid_id,
         RSE_TextureColorSpace color_space
     );
 
-    /// Free the device grid slot for grid_id.
+    /**
+     * @brief Free the device grid slot for grid_id.
+     */
     void _releaseGrid(RIndex grid_id);
 
-    /// Decode a color into linear working space per its color space.
+    /**
+     * @brief Decode a color into linear working space per its color space.
+     */
     static RColor3f _decodeColor(const RColor3f &color, RSE_TextureColorSpace color_space) {
         return color_space == RSE_TEXTURE_COLOR_SPACE_SRGB ? color.srgbToLinear() : color;
     }

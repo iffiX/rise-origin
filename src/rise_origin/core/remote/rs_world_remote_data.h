@@ -4,14 +4,26 @@
 #ifndef RS_WORLD_REMOTE_DATA_H
 #define RS_WORLD_REMOTE_DATA_H
 
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "rise_origin/utils/data/rs_any.h"
 #include "rise_origin/utils/data/rs_bytes.h"
 #include "rise_origin/utils/rs_def.h"
 #include "rise_origin/utils/rs_exception.h"
 
 namespace rise {
+
+/// Largest payload a handshake may carry, read before the peer has said who it is.
+inline constexpr RBigSize RS_WORLD_REMOTE_MAX_HELLO_SIZE = RBigSize(64) << 10;
+
+/// Largest payload a frame may carry once the peer is known.
+inline constexpr RBigSize RS_WORLD_REMOTE_MAX_FRAME_SIZE = RBigSize(4) << 30;
+
+/// Most frames one connection may have waiting to go out, past which the peer is
+/// considered disconnected.
+inline constexpr RSize RS_WORLD_REMOTE_MAX_WAITING_FRAME_NUM = 256;
 
 /**
  * @brief Kind of message a remote frame carries.
@@ -25,7 +37,8 @@ RS_ENUM(
     (RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_REQUEST, 3),
     (RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_RESPONSE, 4),
     (RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_REQUEST, 5),
-    (RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_RESPONSE, 6)
+    (RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_RESPONSE, 6),
+    (RSE_WORLD_REMOTE_MESSAGE_TYPE_HEARTBEAT, 7)
 );
 
 #pragma pack(push, 1)
@@ -46,27 +59,6 @@ struct RS_WorldRemoteMessageHeader {
     RBigSize size = 0;
 };
 #pragma pack(pop)
-
-/**
- * @brief First message of the handshake, sent by the client.
- */
-struct RS_WorldRemoteClientHello {
-    /// Engine version the client was built from.
-    std::string engine_version;
-
-    /// Account the client connects under.
-    std::string username;
-
-    /// Token the server checks before it serves the client.
-    std::string password;
-
-    template <typename Serializer>
-    void serialize(Serializer& s) {
-        s("engine_version", engine_version);
-        s("username", username);
-        s("password", password);
-    }
-};
 
 /**
  * @brief One message of the world's log, as it travels.
@@ -94,9 +86,36 @@ struct RS_WorldRemoteHandleMessage {
 };
 
 /**
+ * @brief First message of the handshake, sent by the client.
+ */
+struct RS_WorldRemoteClientHello {
+    /// Engine version the client was built from.
+    std::string engine_version;
+
+    /// Account the client connects under.
+    std::string username;
+
+    /// Token the server checks before it serves the client.
+    std::string password;
+
+    template <typename Serializer>
+    void serialize(Serializer& s) {
+        s("engine_version", engine_version);
+        s("username", username);
+        s("password", password);
+    }
+};
+
+/**
  * @brief Second message of the handshake, sent by the server once the client is accepted.
  */
 struct RS_WorldRemoteServerHello {
+    /// Whether the client was admitted, and whether every field below means anything.
+    bool is_admitted = false;
+
+    /// Why the client was refused, empty when it was admitted.
+    std::string error;
+
     /// Session the server allocated for this client.
     RBigIndex session_id = 0;
 
@@ -112,24 +131,30 @@ struct RS_WorldRemoteServerHello {
     /// Threads the server uses for encoding, also sets the decode thread num on the client.
     RSize video_encode_thread_num = 0;
 
+    /// How long a quiet connection waits before it sends a heartbeat.
+    RFloat heartbeat_interval_seconds = 0;
+
+    /// How long without a frame before the other end is declared gone.
+    RFloat heartbeat_timeout_seconds = 0;
+
     /// Status the world stood at when the client was admitted.
     RIndex status = 0;
-
-    /// Entries the world's message log retains.
-    RSize message_buffer_size = 0;
 
     /// Log as it stood when the client was admitted, so it can read what it missed.
     std::vector<RS_WorldRemoteHandleMessage> message;
 
     template <typename Serializer>
     void serialize(Serializer& s) {
+        s("is_admitted", is_admitted);
+        s("error", error);
         s("session_id", session_id);
         s("engine_version", engine_version);
         s("is_encoding_enabled", is_encoding_enabled);
         s("video_encode_min_pixel_num", video_encode_min_pixel_num);
         s("video_encode_thread_num", video_encode_thread_num);
+        s("heartbeat_interval_seconds", heartbeat_interval_seconds);
+        s("heartbeat_timeout_seconds", heartbeat_timeout_seconds);
         s("status", status);
-        s("message_buffer_size", message_buffer_size);
         s("message", message);
     }
 };
@@ -165,6 +190,19 @@ struct RS_WorldRemoteHandleRequest {
 };
 
 /**
+ * @brief One handle call with its argument already read, made by the io thread that read the frame.
+ * @note This never travels. It exists so a call is read once, whether it runs now or waits in a
+ * transaction.
+ */
+struct RS_WorldRemoteHandleParsedRequest {
+    /// Handle method the client is calling.
+    std::string method;
+
+    /// Argument the method expects, already read; empty when the method takes none.
+    std::shared_ptr<RS_Any> argument;
+};
+
+/**
  * @brief Answer to one handle call.
  */
 struct RS_WorldRemoteHandleResponse {
@@ -183,6 +221,9 @@ struct RS_WorldRemoteHandleResponse {
     /// Why the call failed, empty when it succeeded.
     std::string error;
 
+    /// Name of the exception kind, empty when it succeeded.
+    std::string error_kind;
+
     template <typename Serializer>
     void serialize(Serializer& s) {
         s("is_ok", is_ok);
@@ -190,6 +231,7 @@ struct RS_WorldRemoteHandleResponse {
         s("created_gid", created_gid);
         s("created_name", created_name);
         s("error", error);
+        s("error_kind", error_kind);
     }
 };
 
@@ -246,57 +288,6 @@ struct RS_WorldRemoteHandleNameAndRSCArgument {
     void serialize(Serializer& s) {
         s("name", name);
         s("rsc", rsc);
-    }
-};
-
-/**
- * @brief Argument of a handle call that takes a count.
- */
-struct RS_WorldRemoteHandleSizeArgument {
-    /// Count the call sets.
-    RSize size = 0;
-
-    template <typename Serializer>
-    void serialize(Serializer& s) {
-        s("size", size);
-    }
-};
-
-/**
- * @brief Argument of a handle call that takes a severity.
- */
-struct RS_WorldRemoteHandleLevelArgument {
-    /// Lowest severity the call accepts.
-    RIndex level = 0;
-
-    template <typename Serializer>
-    void serialize(Serializer& s) {
-        s("level", level);
-    }
-};
-
-/**
- * @brief Argument of a handle call that reads the message log.
- */
-struct RS_WorldRemoteHandleMessageArgument {
-    /// Most messages the call returns.
-    RSize max_count = 0;
-
-    /// First message index to read.
-    RBigIndex oldest_index = 0;
-
-    /// Index after the last message to read.
-    RBigIndex newest_index = 0;
-
-    /// Lowest severity the call accepts.
-    RIndex level = 0;
-
-    template <typename Serializer>
-    void serialize(Serializer& s) {
-        s("max_count", max_count);
-        s("oldest_index", oldest_index);
-        s("newest_index", newest_index);
-        s("level", level);
     }
 };
 

@@ -5,14 +5,14 @@
 import pickle
 
 import rise_origin as rs
-from rise_origin.rsc.controller import ControllerCallback
+from rise_origin.rsc.controller import ControllerLocal
 
 
 def test_controller_name():
-    assert ControllerCallback("brain").name == "brain"
+    assert ControllerLocal("brain").name == "brain"
 
 
 def test_controller_in_variant_pickles():
-    variant = rs.RSC_ControllerVariant(ControllerCallback("brain"))
+    variant = rs.RSC_ControllerVariant(ControllerLocal("brain"))
     restored = pickle.loads(pickle.dumps(variant))
     assert restored.value.name == "brain"

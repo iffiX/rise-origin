@@ -2,6 +2,7 @@
 // Copyright 2026 Muhan Li (iffi/iffiX)
 
 #include <algorithm>
+#include <new>
 #include <set>
 
 #include "rise_origin/device/platform/rs_platform.h"
@@ -119,6 +120,12 @@ void RS_KernelManager::initKernel(RSE_FloatType context_mem_accuracy) {
     markKernelModified();
     kernel.host_data = new RS_KernelHostData();
     kernel.ctx_accuracy = context_mem_accuracy;
+
+    // Initialize context.
+    castKernelPtrAndCall(&kernel, [](auto k_ptr) {
+        using KernelType = std::decay_t<decltype(*k_ptr)>;
+        new (&k_ptr->ctx) typename KernelType::ContextType();
+    });
 
     _kernel_spatial_manager.init(this);
     _kernel_texture_manager.init(this);
@@ -1225,12 +1232,15 @@ RS_WorldTask RS_KernelManager::removeResource(const std::string& name) {
 
 RSC_ResourceVariant RS_KernelManager::findResource(const std::string& name) {
     RS_KernelManagerCommandExecutionGuard guard(this);
+    if (_isResourceStaged(name))
+        RS_THROW(RS_NotFoundException("Resource {} is not registered in the kernel manager", name));
     auto cfg = _kernel_texture_manager.findTextureRSC(name);
     return cfg.visit([](auto& c) { return RSC_ResourceVariant(c); });
 }
 
 RIndex RS_KernelManager::findResourceGID(const std::string& name) {
     RS_KernelManagerCommandExecutionGuard guard(this);
+    if (_isResourceStaged(name)) return RS_NULL_INDEX;
     if (auto it = _resource_gids.find(name); it != _resource_gids.end()) return it->second;
     return RS_NULL_INDEX;
 }
@@ -1238,7 +1248,7 @@ RIndex RS_KernelManager::findResourceGID(const std::string& name) {
 std::string RS_KernelManager::findResourceName(RIndex gid) {
     RS_KernelManagerCommandExecutionGuard guard(this);
     for (const auto& [name, one] : _resource_gids) {
-        if (one == gid) return name;
+        if (one == gid) return _isResourceStaged(name) ? "" : name;
     }
     return "";
 }
@@ -1264,6 +1274,7 @@ RS_WorldTask RS_KernelManager::removeEssence(const std::string& name) {
 
 RSC_EssenceVariant RS_KernelManager::findEssence(const std::string& name) {
     RS_KernelManagerCommandExecutionGuard guard(this);
+    if (_isEssenceStaged(name)) RS_THROW(RS_NotFoundException("Essence '{}' not found", name));
     // Materials and their unary and pair properties are the essences materialised on the kernel;
     // the material manager owns the name->data lookup for each.
     if (const auto* mat = _kernel_material_manager.getMaterialRSCByName(name)) {
@@ -1280,6 +1291,7 @@ RSC_EssenceVariant RS_KernelManager::findEssence(const std::string& name) {
 
 RIndex RS_KernelManager::findEssenceGID(const std::string& name) {
     RS_KernelManagerCommandExecutionGuard guard(this);
+    if (_isEssenceStaged(name)) return RS_NULL_INDEX;
     if (auto it = _essence_gids.find(name); it != _essence_gids.end()) return it->second;
     return RS_NULL_INDEX;
 }
@@ -1287,7 +1299,7 @@ RIndex RS_KernelManager::findEssenceGID(const std::string& name) {
 std::string RS_KernelManager::findEssenceName(RIndex gid) {
     RS_KernelManagerCommandExecutionGuard guard(this);
     for (const auto& [name, one] : _essence_gids) {
-        if (one == gid) return name;
+        if (one == gid) return _isEssenceStaged(name) ? "" : name;
     }
     return "";
 }
@@ -1348,6 +1360,7 @@ bool RS_KernelManager::isEntityFrozen(const std::string& name) {
 
 RSC_EntityVariant RS_KernelManager::findEntity(const std::string& name) {
     RS_KernelManagerCommandExecutionGuard guard(this);
+    if (_isEntityStaged(name)) RS_THROW(RS_NotFoundException("Entity '{}' not found", name));
     if (auto it = _kernel_structure_voxel_managers.find(name);
         it != _kernel_structure_voxel_managers.end())
         return it->second->getRSC().visit([](auto& c) { return RSC_EntityVariant(c); });
@@ -1389,6 +1402,7 @@ RSC_EntityVariant RS_KernelManager::findEntity(const std::string& name) {
 
 RIndex RS_KernelManager::findEntityGID(const std::string& name) {
     RS_KernelManagerCommandExecutionGuard guard(this);
+    if (_isEntityStaged(name)) return RS_NULL_INDEX;
     if (_kernel_floor_manager) {
         bool matched = false;
         _kernel_floor_manager->getRSC().visit([&](auto& c) {
@@ -1412,14 +1426,16 @@ std::string RS_KernelManager::findEntityName(RIndex gid) {
     if (gid == RS_WORLD_RSC_FLOOR_GID && _kernel_floor_manager) {
         std::string name;
         _kernel_floor_manager->getRSC().visit([&](auto& c) { name = c.name; });
-        return name;
+        return _isEntityStaged(name) ? "" : name;
     }
     if (gid == RS_WORLD_RSC_COSMIC_BACKGROUND_GID && _kernel_cosmic_background_manager) {
         std::string name;
         _kernel_cosmic_background_manager->getRSC().visit([&](auto& c) { name = c.name; });
-        return name;
+        return _isEntityStaged(name) ? "" : name;
     }
-    if (auto it = _entity_names.find(gid); it != _entity_names.end()) return it->second;
+    if (auto it = _entity_names.find(gid); it != _entity_names.end()) {
+        return _isEntityStaged(it->second) ? "" : it->second;
+    }
     return "";
 }
 
@@ -1437,6 +1453,7 @@ RS_WorldTask RS_KernelManager::removeRecord(const std::string& name) {
 
 RSC_RecordVariant RS_KernelManager::findRecord(const std::string& name) {
     RS_KernelManagerCommandExecutionGuard guard(this);
+    if (_isRecordStaged(name)) RS_THROW(RS_NotFoundException("Record '{}' not found", name));
     for (auto& [_, rm] : _kernel_intersect_region_managers) {
         if (rm->getRecordName() == name) {
             return rm->getRSC().visit([](auto& c) { return RSC_RecordVariant(c); });
@@ -1447,6 +1464,7 @@ RSC_RecordVariant RS_KernelManager::findRecord(const std::string& name) {
 
 RIndex RS_KernelManager::findRecordGID(const std::string& name) {
     RS_KernelManagerCommandExecutionGuard guard(this);
+    if (_isRecordStaged(name)) return RS_NULL_INDEX;
     if (auto it = _record_gids.find(name); it != _record_gids.end()) return it->second;
     return RS_NULL_INDEX;
 }
@@ -1454,7 +1472,7 @@ RIndex RS_KernelManager::findRecordGID(const std::string& name) {
 std::string RS_KernelManager::findRecordName(RIndex gid) {
     RS_KernelManagerCommandExecutionGuard guard(this);
     for (const auto& [name, one] : _record_gids) {
-        if (one == gid) return name;
+        if (one == gid) return _isRecordStaged(name) ? "" : name;
     }
     return "";
 }
@@ -1473,6 +1491,7 @@ RS_WorldTask RS_KernelManager::removeSignal(const std::string& name) {
 
 RSC_SignalVariant RS_KernelManager::findSignal(const std::string& name) {
     RS_KernelManagerCommandExecutionGuard guard(this);
+    if (_isSignalStaged(name)) RS_THROW(RS_NotFoundException("Signal '{}' not found", name));
     for (auto& [_, fm] : _kernel_force_managers) {
         if (fm->getSignalName() == name) {
             return RSC_SignalVariant(fm->getRSC().as<RSC_Force>());
@@ -1493,6 +1512,7 @@ RSC_SignalVariant RS_KernelManager::findSignal(const std::string& name) {
 
 RIndex RS_KernelManager::findSignalGID(const std::string& name) {
     RS_KernelManagerCommandExecutionGuard guard(this);
+    if (_isSignalStaged(name)) return RS_NULL_INDEX;
     if (auto it = _signal_gids.find(name); it != _signal_gids.end()) return it->second;
     return RS_NULL_INDEX;
 }
@@ -1500,7 +1520,7 @@ RIndex RS_KernelManager::findSignalGID(const std::string& name) {
 std::string RS_KernelManager::findSignalName(RIndex gid) {
     RS_KernelManagerCommandExecutionGuard guard(this);
     for (const auto& [name, one] : _signal_gids) {
-        if (one == gid) return name;
+        if (one == gid) return _isSignalStaged(name) ? "" : name;
     }
     return "";
 }
@@ -1780,17 +1800,24 @@ void RS_KernelManager::_kernelSynchronizationThreadFunc() {
             try {
                 it->second(arg, task);
                 if (!_is_transaction_open) {
-                    for (auto& [promise, result] : _pending_results)
-                        if (promise) promise->set_value(result);
+                    // Every command flushes, not only the ones that stage a sub manager, so a
+                    // resource or an essence added on its own reaches the kernel data too.
+                    _flushPendingCommits();
+                    for (auto& [pending_task, result] : _pending_results)
+                        if (pending_task) pending_task->set_value(result);
                     _pending_results.clear();
                 }
             } catch (const std::exception& e) {
                 RS_LOG(_logger, error, "While executing command {}: {}.", function_name, e.what());
                 if (_message_sink) _message_sink(RSE_WORLD_MESSAGE_ERROR, e.what());
+
+                // The command queues its own task here once it has an answer for it, so the task
+                // just answered above is one of these and is passed over rather than answered
+                // twice.
                 if (task) task->set_value(RS_WorldTaskDataFailed{e.what()});
-                for (auto& [promise, result] : _pending_results)
-                    if (promise)
-                        promise->set_value(
+                for (auto& [pending_task, result] : _pending_results)
+                    if (pending_task && pending_task != task)
+                        pending_task->set_value(
                             RS_WorldTaskDataFailed{"aborted because of previous unsuccessful task"}
                         );
                 _pending_results.clear();
@@ -2585,7 +2612,6 @@ void RS_KernelManager::_removeSignal(const std::string& name, TaskPromise task) 
  *****************************************************************/
 void RS_KernelManager::_stageCommit(RSE_KernelManagerType type, const std::string& name) {
     _pending_commits.push_back({type, name});
-    if (!_is_transaction_open) _flushPendingCommits();
 }
 
 void RS_KernelManager::_retractPendingCommit(RSE_KernelManagerType type, const std::string& name) {
@@ -2657,6 +2683,61 @@ void RS_KernelManager::_flushOneCommit(RSE_KernelManagerType type, const std::st
                 it->second->commit();
             break;
     }
+    }
+}
+
+bool RS_KernelManager::_isResourceStaged(const std::string& name) const {
+    for (const auto& pc : _kernel_texture_manager.getPendingCommits()) {
+        if (pc.name == name) return true;
+    }
+    return false;
+}
+
+bool RS_KernelManager::_isEssenceStaged(const std::string& name) const {
+    for (const auto& pc : _kernel_material_manager.getPendingCommits()) {
+        if (pc.name == name) return true;
+    }
+    return false;
+}
+
+bool RS_KernelManager::_isEntityStaged(const std::string& name) const {
+    for (const auto& pc : _pending_commits) {
+        if (pc.name != name) continue;
+        switch (pc.type) {
+            case RSE_KERNEL_MANAGER_STRUCTURE_VOXEL:
+            case RSE_KERNEL_MANAGER_CAMERA_PERSPECTIVE:
+            case RSE_KERNEL_MANAGER_CAMERA_STEREO:
+            case RSE_KERNEL_MANAGER_RAY_SENSOR:
+            case RSE_KERNEL_MANAGER_FLOOR:
+            case RSE_KERNEL_MANAGER_COSMIC_BACKGROUND:
+                return true;
+            default:
+                break;
+        }
+    }
+    return false;
+}
+
+bool RS_KernelManager::_isRecordStaged(const std::string& name) const {
+    for (const auto& pc : _pending_commits) {
+        if (pc.name == name && pc.type == RSE_KERNEL_MANAGER_INTERSECT_REGION) return true;
+    }
+    return false;
+}
+
+bool RS_KernelManager::_isSignalStaged(const std::string& name) const {
+    for (const auto& pc : _pending_commits) {
+        if (pc.name != name) continue;
+        switch (pc.type) {
+            case RSE_KERNEL_MANAGER_FORCE:
+            case RSE_KERNEL_MANAGER_TORQUE:
+            case RSE_KERNEL_MANAGER_TRANSFORM:
+                return true;
+            default:
+                break;
+        }
+    }
+    return false;
 }
 
 void RS_KernelManager::_queueResult(TaskPromise task, RS_WorldTaskData data) {

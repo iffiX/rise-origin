@@ -123,7 +123,7 @@ def build() -> "rsc.World":
         ),
     ]
 
-    controllers = [rsc.controller.ControllerCallback(CONTROLLER)]
+    controllers = [rsc.controller.ControllerLocal(CONTROLLER)]
     signals = [
         rsc.signal.Force(
             "push",

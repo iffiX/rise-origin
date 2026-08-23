@@ -12,30 +12,30 @@ namespace rise {
 
 namespace rsc {
 
-bool RSC_ControllerCallback::operator==(const RSC_ControllerCallback& other) const {
+bool RSC_ControllerLocal::operator==(const RSC_ControllerLocal& other) const {
     return RSC_ControllerBase::operator==(other) && is_host == other.is_host;
 }
 
-void RSC_ControllerCallback::_validate(RS_RSCValidator& validator) const {
+void RSC_ControllerLocal::_validate(RS_RSCValidator& validator) const {
     RSC_ControllerBase::_validate(validator);
 }
 
-void RSC_ControllerCallback::_read(const RS_RSCFileTreeReader& tree) {
+void RSC_ControllerLocal::_read(const RS_RSCFileTreeReader& tree) {
     RSC_ControllerBase::_read(tree);
     is_host = tree.get<bool>("is_host", is_host);
 }
 
-void RSC_ControllerCallback::_write(RS_RSCFileTreeWriter& tree) const {
+void RSC_ControllerLocal::_write(RS_RSCFileTreeWriter& tree) const {
     RSC_ControllerBase::_write(tree);
     tree.add("is_host", is_host);
 }
 
-void RSC_ControllerCallback::_deserialize(RS_RSCArchive& archive) {
+void RSC_ControllerLocal::_deserialize(RS_RSCArchive& archive) {
     RSC_ControllerBase::_deserialize(archive);
     archive.deserialize("is_host", is_host);
 }
 
-void RSC_ControllerCallback::_serialize(RS_RSCArchive& archive) const {
+void RSC_ControllerLocal::_serialize(RS_RSCArchive& archive) const {
     RSC_ControllerBase::_serialize(archive);
     archive.serialize("is_host", is_host);
 }

@@ -29,6 +29,8 @@ std::string RS_WorldRemoteHandle::getInfo(const std::string &info_name) {
     return _getResult<RS_WorldRemoteHandleStringResult>(_call("getInfo", argument)).value;
 }
 
+bool RS_WorldRemoteHandle::isLocal() { return false; }
+
 /*****************************************************************
  * State
  *****************************************************************/
@@ -97,9 +99,6 @@ RS_WorldMessage RS_WorldRemoteHandle::waitForMessage(RSE_WorldMessageLevel level
 RSize RS_WorldRemoteHandle::getMessageBufferSize() { return _client->getWorldMessageBufferSize(); }
 
 void RS_WorldRemoteHandle::setMessageBufferSize(RSize max_messages) {
-    RS_WorldRemoteHandleSizeArgument argument;
-    argument.size = max_messages;
-    _call("setMessageBufferSize", argument);
     _client->setWorldMessageBufferSize(max_messages);
 }
 
@@ -401,12 +400,30 @@ RS_WorldTask RS_WorldRemoteHandle::_callTask(const std::string &method) {
 RS_Bytes RS_WorldRemoteHandle::_call(const RS_WorldRemoteHandleRequest &request) {
     RS_WorldRemoteHandleResponse response;
     _client->callHandle(request, response);
-    if (!response.is_ok) {
-        RS_THROW(RS_CommunicationException(
-            "Handle method [{}] failed on the server: {}", request.method, response.error
-        ));
-    }
+    if (!response.is_ok) _rethrowHandleException(request.method, response);
     return response.result;
+}
+
+void RS_WorldRemoteHandle::_rethrowHandleException(
+    const std::string &method,
+    const RS_WorldRemoteHandleResponse &response
+) {
+    const std::string &kind = response.error_kind;
+    if (kind == "RS_NotFoundException") RS_THROW(RS_NotFoundException(response.error));
+    if (kind == "RS_DuplicateException") RS_THROW(RS_DuplicateException(response.error));
+    if (kind == "RS_InvalidAccessException") RS_THROW(RS_InvalidAccessException(response.error));
+    if (kind == "RS_InvalidCharacterizationException")
+        RS_THROW(RS_InvalidCharacterizationException(response.error));
+    if (kind == "RS_InvalidArgumentException")
+        RS_THROW(RS_InvalidArgumentException(response.error));
+    if (kind == "RS_InvalidOperationException")
+        RS_THROW(RS_InvalidOperationException(response.error));
+    if (kind == "RS_NotSupportedException") RS_THROW(RS_NotSupportedException(response.error));
+    if (kind == "RS_SerializationException") RS_THROW(RS_SerializationException(response.error));
+    if (kind == "RS_ExecutionException") RS_THROW(RS_ExecutionException(response.error));
+    RS_THROW(RS_CommunicationException(
+        "Handle method [{}] failed on the server: {}", method, response.error
+    ));
 }
 
 }  // namespace rise

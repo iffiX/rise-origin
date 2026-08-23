@@ -3,7 +3,7 @@
 
 #include "rise_origin/rise_origin.h"
 
-#include <condition_variable>
+#include <atomic>
 #include <future>
 #include <iostream>
 #include <memory>
@@ -23,14 +23,20 @@ using namespace rise;
 using namespace rise::rsc;
 using namespace rise::device;
 
+/// Atomic flag for limiting one world per process.
+static std::atomic<bool> rs_is_world_live{false};
+
 class RiseOriginImpl {
    public:
     RS_DeviceLocation local_device{};
 
     // One session at a time, local or remote, open from hello or connect until its cleanup ends.
     std::mutex session_mutex{};
-    std::condition_variable session_ready{};
     bool is_session_live = false;
+
+    // Whether this engine holds the process's one world.
+    bool is_world_held = false;
+
     std::shared_ptr<RS_WorldCoordinator> coordinator{};
     std::shared_ptr<RS_WorldGuest> guest{};
     std::thread free_thread{};
@@ -64,9 +70,25 @@ class RiseOriginImpl {
         auto log_level = parseLogLevel(world.simulation->runtime.log_level);
 
         {
-            std::unique_lock lock(session_mutex);
-            session_ready.wait(lock, [this] { return !is_session_live; });
+            std::lock_guard lock(session_mutex);
+            if (is_session_live) {
+                RS_THROW(RS_ExecutionException(
+                    "A world is already running on this engine instance, stop it before saying "
+                    "hello again"
+                ));
+            }
             is_session_live = true;
+        }
+
+        if (rs_is_world_live.exchange(true)) {
+            _endSession();
+            RS_THROW(RS_ExecutionException(
+                "A world is already running in this process, stop it before saying hello again"
+            ));
+        }
+        {
+            std::lock_guard lock(session_mutex);
+            is_world_held = true;
         }
 
         if (!logging::get("root")) {
@@ -78,7 +100,7 @@ class RiseOriginImpl {
         _logLocalGreeting(logging::get("root"), world, local_device);
 
         // A world that never started holds the session no longer, so the next hello or connect on
-        // this engine is served rather than waiting on one that failed.
+        // this engine is served rather than refused for one that failed.
         try {
             coordinator = make_shared<RS_WorldCoordinator>(local_device);
             coordinator->init();
@@ -99,12 +121,7 @@ class RiseOriginImpl {
     }
 
     [[nodiscard]] std::pair<std::shared_ptr<RS_WorldHandle>, std::shared_ptr<RS_WorldCallback>>
-    connect(
-        const std::string &url,
-        const std::string &username,
-        const std::string &password,
-        RFloat server_timeout_seconds
-    ) {
+    connect(const std::string &url, const std::string &username, const std::string &password) {
         if (!logging::get("root")) {
             auto logger = std::make_shared<logging::logger>("root");
             register_logger(logger);
@@ -112,19 +129,23 @@ class RiseOriginImpl {
         }
 
         {
-            std::unique_lock lock(session_mutex);
-            session_ready.wait(lock, [this] { return !is_session_live; });
+            std::lock_guard lock(session_mutex);
+            if (is_session_live) {
+                RS_THROW(RS_ExecutionException(
+                    "A world is already running on this engine instance, stop it before connecting "
+                    "again"
+                ));
+            }
             is_session_live = true;
         }
 
         // A connection that was never made holds the session no longer, so the next hello or
-        // connect on this engine is served rather than waiting on one that failed.
+        // connect on this engine is served rather than refused for one that failed.
         try {
             guest = make_shared<RS_WorldGuest>();
             guest->init();
 
-            auto [handle, callback] =
-                guest->connect(url, username, password, server_timeout_seconds);
+            auto [handle, callback] = guest->connect(url, username, password);
 
             world_handle = handle;
             _logRemoteGreeting(
@@ -174,11 +195,12 @@ class RiseOriginImpl {
      * @brief Give up the session, so the next hello or connect is served.
      */
     void _endSession() {
-        {
-            std::lock_guard lock(session_mutex);
-            is_session_live = false;
+        std::lock_guard lock(session_mutex);
+        if (is_world_held) {
+            is_world_held = false;
+            rs_is_world_live = false;
         }
-        session_ready.notify_all();
+        is_session_live = false;
     }
 
     static void _logLocalGreeting(
@@ -282,10 +304,9 @@ std::pair<std::shared_ptr<RS_WorldHandle>, std::shared_ptr<RS_WorldCallback>> Ri
 std::pair<std::shared_ptr<RS_WorldHandle>, std::shared_ptr<RS_WorldCallback>> RiseOrigin::connect(
     const std::string &url,
     const std::string &username,
-    const std::string &password,
-    RFloat server_timeout_seconds
+    const std::string &password
 ) {
-    return _rise_impl->connect(url, username, password, server_timeout_seconds);
+    return _rise_impl->connect(url, username, password);
 }
 
 void RiseOrigin::stop() { _rise_impl->stop(); }

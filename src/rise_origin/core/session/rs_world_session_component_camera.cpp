@@ -30,13 +30,11 @@ RS_WorldSessionComponentCamera::RS_WorldSessionComponentCamera(
     RFloat focus_distance,
     RFloat min_distance,
     RFloat max_distance,
-    RFloat zoom_factor,
-    bool is_remote
+    RFloat zoom_factor
 )
     : RS_WorldSessionComponent(std::move(name)),
-      _camera_name(makeWorldSessionEphemeralName(_name, "camera")),
-      _controller_name(makeWorldSessionEphemeralName(_name, "controller")),
-      _is_remote(is_remote),
+      _camera_name(makeWorldSessionName(_name, "camera")),
+      _controller_name(makeWorldSessionName(_name, "controller")),
       _callback(std::move(callback)),
       _width(width),
       _height(height),
@@ -273,12 +271,12 @@ rsc::RSC_EntityVariant RS_WorldSessionComponentCamera::_makeCamera() const {
 }
 
 rsc::RSC_ControllerVariant RS_WorldSessionComponentCamera::_makeController() const {
-    if (_is_remote) {
+    if (!_access->handle()->isLocal()) {
         rsc::RSC_ControllerRemote controller;
         controller.name = _controller_name;
         return rsc::RSC_ControllerVariant(controller);
     }
-    rsc::RSC_ControllerCallback controller;
+    rsc::RSC_ControllerLocal controller;
     controller.name = _controller_name;
     return rsc::RSC_ControllerVariant(controller);
 }

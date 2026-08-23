@@ -180,7 +180,7 @@ def build():
         "flexor",
         materials=materials,
         structures=[flexor],
-        controllers=[rsc.controller.ControllerCallback(CONTROLLER)],
+        controllers=[rsc.controller.ControllerLocal(CONTROLLER)],
         # Tight rigid-soft coupling needs a finer constraint step and gentler
         # joint position correction to keep the bonded muscle tissue stable.
         time=rsc.simulation.Time(dt_rigidbody_contact_and_constraint_update=0.0005),

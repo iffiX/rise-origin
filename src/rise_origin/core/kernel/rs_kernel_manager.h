@@ -668,7 +668,7 @@ class RS_KernelManager {
      * Commits and results
      *****************************************************************/
     /**
-     * @brief Stage a built manager for commit; commits immediately when no transaction is open.
+     * @brief Stage a built manager for commit.
      */
     void _stageCommit(RSE_KernelManagerType type, const std::string &name);
 
@@ -687,6 +687,15 @@ class RS_KernelManager {
      * present in its map.
      */
     void _flushOneCommit(RSE_KernelManagerType type, const std::string &name);
+
+    /**
+     * @brief Returns whether an open transaction touched the name, which hides it from a finder.
+     */
+    bool _isResourceStaged(const std::string &name) const;
+    bool _isEssenceStaged(const std::string &name) const;
+    bool _isEntityStaged(const std::string &name) const;
+    bool _isRecordStaged(const std::string &name) const;
+    bool _isSignalStaged(const std::string &name) const;
 
     /**
      * @brief Stage the running command's task result, delivered once its commit is done; skipped

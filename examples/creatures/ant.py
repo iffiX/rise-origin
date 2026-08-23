@@ -189,7 +189,7 @@ def build():
         "ant",
         materials=materials,
         structures=[ant],
-        controllers=[rsc.controller.ControllerCallback(CONTROLLER)],
+        controllers=[rsc.controller.ControllerLocal(CONTROLLER)],
     )
 
 

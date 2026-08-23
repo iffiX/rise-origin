@@ -89,8 +89,8 @@ class RS_MCPImpl {
     )
         : _access(std::move(access)),
           _name(std::move(name)),
-          _body_name(makeWorldSessionEphemeralName(_name, "body")),
-          _body_eye_name(makeWorldSessionEphemeralName(_name, "body", "eye")),
+          _body_name(makeWorldSessionName(_name, "body")),
+          _body_eye_name(makeWorldSessionName(_name, "body", "eye")),
           _host(std::move(host)),
           _port(port),
           _token(std::move(token)),
@@ -179,7 +179,7 @@ class RS_MCPImpl {
 
     struct APITaskState {
         std::mutex mutex;
-        std::condition_variable cv;
+        std::condition_variable produced_cv;
         bool is_produced = false;
         APITaskKind kind = APITaskKind::IMMEDIATE;
         RS_JSON immediate;
@@ -215,12 +215,12 @@ class RS_MCPImpl {
                 _state->future = produced._state->future;
                 _state->is_produced = true;
             }
-            _state->cv.notify_all();
+            _state->produced_cv.notify_all();
         }
 
         bool waitFor(std::chrono::milliseconds timeout) const {
             std::unique_lock lock(_state->mutex);
-            _state->cv.wait_for(lock, timeout, [this] { return _state->is_produced; });
+            _state->produced_cv.wait_for(lock, timeout, [this] { return _state->is_produced; });
             return _isFinished();
         }
 
@@ -1144,7 +1144,7 @@ class RS_MCPImpl {
     }
 
     static void _addCubeGlassMaterial(
-        std::shared_ptr<RS_WorldSessionHandle> handle,
+        std::shared_ptr<RS_WorldHandle> handle,
         const std::string &material,
         RColor3f color,
         RFloat roughness
@@ -1248,10 +1248,8 @@ class RS_MCPImpl {
         _pending_joint[controller].push_back(joint);
     }
 
-    void _ensureTransformDriver(
-        std::shared_ptr<RS_WorldSessionHandle> handle,
-        const std::string &structure
-    ) {
+    void
+    _ensureTransformDriver(std::shared_ptr<RS_WorldHandle> handle, const std::string &structure) {
         std::string controller_name = _getDriverName("transform", structure);
         if (!_markWired(controller_name)) return;
         rsc::RSC_Transform signal;
@@ -1260,15 +1258,12 @@ class RS_MCPImpl {
         signal.source_controller_reference = controller_name;
 
         handle->beginModificationTransaction();
-        _addCallbackController(handle, controller_name);
+        _addController(handle, controller_name);
         handle->addSignal(rsc::RSC_SignalVariant(signal));
         handle->endModificationTransaction();
     }
 
-    void _ensureForceDriver(
-        std::shared_ptr<RS_WorldSessionHandle> handle,
-        const std::string &structure
-    ) {
+    void _ensureForceDriver(std::shared_ptr<RS_WorldHandle> handle, const std::string &structure) {
         std::string controller_name = _getDriverName("force", structure);
         if (!_markWired(controller_name)) return;
         rsc::RSC_Force signal;
@@ -1280,15 +1275,12 @@ class RS_MCPImpl {
         signal.segment_bid = 0;
 
         handle->beginModificationTransaction();
-        _addCallbackController(handle, controller_name);
+        _addController(handle, controller_name);
         handle->addSignal(rsc::RSC_SignalVariant(signal));
         handle->endModificationTransaction();
     }
 
-    void _ensureTorqueDriver(
-        std::shared_ptr<RS_WorldSessionHandle> handle,
-        const std::string &structure
-    ) {
+    void _ensureTorqueDriver(std::shared_ptr<RS_WorldHandle> handle, const std::string &structure) {
         std::string controller_name = _getDriverName("torque", structure);
         if (!_markWired(controller_name)) return;
         rsc::RSC_Torque signal;
@@ -1300,7 +1292,7 @@ class RS_MCPImpl {
         signal.segment_bid = 0;
 
         handle->beginModificationTransaction();
-        _addCallbackController(handle, controller_name);
+        _addController(handle, controller_name);
         handle->addSignal(rsc::RSC_SignalVariant(signal));
         handle->endModificationTransaction();
     }
@@ -1310,21 +1302,26 @@ class RS_MCPImpl {
         return _wired_controllers.insert(controller_name).second;
     }
 
-    static void _addCallbackController(
-        std::shared_ptr<RS_WorldSessionHandle> handle,
+    static RS_WorldTask _addController(
+        const std::shared_ptr<RS_WorldHandle> &handle,
         const std::string &controller_name
     ) {
-        rsc::RSC_ControllerCallback controller;
+        if (!handle->isLocal()) {
+            rsc::RSC_ControllerRemote controller;
+            controller.name = controller_name;
+            return handle->addController(rsc::RSC_ControllerVariant(controller));
+        }
+        rsc::RSC_ControllerLocal controller;
         controller.name = controller_name;
-        handle->addController(rsc::RSC_ControllerVariant(controller));
+        return handle->addController(rsc::RSC_ControllerVariant(controller));
     }
 
     std::string _getCameraName(const std::string &camera) const {
-        return makeWorldSessionEphemeralName(_name, "camera", camera);
+        return makeWorldSessionName(_name, "camera", camera);
     }
 
     std::string _getDriverName(const std::string &kind, const std::string &structure) const {
-        return makeWorldSessionEphemeralName(_name, kind, structure);
+        return makeWorldSessionName(_name, kind, structure);
     }
 
     std::string _getVoxelControllerName(const std::string &structure) {
@@ -2750,9 +2747,6 @@ class RS_MCPImpl {
             std::string controller_name = makeWorldSessionSubName(camera_name, "controller");
             bool is_frozen = params.value("frozen", true);
 
-            rsc::RSC_ControllerCallback controller;
-            controller.name = controller_name;
-
             rsc::RSC_EntityVariant camera_rsc;
             if (_getString(params, "kind") == "mounted") {
                 rsc::RSC_CameraPerspectiveRigidBodyLinked camera;
@@ -2777,7 +2771,7 @@ class RS_MCPImpl {
             // for all of it.
             auto handle = impl._access.handle();
             handle->beginModificationTransaction();
-            RS_WorldTask first = handle->addController(rsc::RSC_ControllerVariant(controller));
+            RS_WorldTask first = _addController(handle, controller_name);
             handle->addEntity(camera_rsc);
             RS_WorldTask last = is_frozen ? handle->freezeEntity(camera_name) : first;
             handle->endModificationTransaction();
@@ -2883,9 +2877,6 @@ class RS_MCPImpl {
             RFloat half = size * voxel_size * 0.5f;
             RFloat reach = size * voxel_size;
 
-            rsc::RSC_ControllerCallback body_controller;
-            body_controller.name = transform_controller;
-
             rsc::RSC_StructureVoxel cube =
                 _makeCubeStructure(body, material, size, voxel_size, position);
             cube.record->rigid_body_record_range =
@@ -2906,9 +2897,6 @@ class RS_MCPImpl {
             proximity.radius = sensing_radius;
             proximity.target_controller_reference = transform_controller;
 
-            rsc::RSC_ControllerCallback controller;
-            controller.name = eye_controller;
-
             rsc::RSC_CameraPerspectiveRigidBodyLinked eye;
             eye.name = impl._body_eye_name;
             eye.structure_name = body;
@@ -2927,11 +2915,11 @@ class RS_MCPImpl {
             auto handle = impl._access.handle();
             handle->beginModificationTransaction();
             _addCubeGlassMaterial(handle, material, color, roughness);
-            handle->addController(rsc::RSC_ControllerVariant(body_controller));
+            _addController(handle, transform_controller);
             handle->addEntity(rsc::RSC_EntityVariant(cube));
             handle->addSignal(rsc::RSC_SignalVariant(transform_signal));
             handle->addRecord(rsc::RSC_RecordVariant(proximity));
-            handle->addController(rsc::RSC_ControllerVariant(controller));
+            _addController(handle, eye_controller);
             handle->addEntity(rsc::RSC_EntityVariant(eye));
             RS_WorldTask last = handle->freezeEntity(impl._body_eye_name);
             handle->endModificationTransaction();

@@ -5,89 +5,88 @@
 #define RS_WORLD_REMOTE_SERVER_SESSION_H
 
 #include <atomic>
-#include <boost/asio/ip/tcp.hpp>
-#include <boost/asio/ssl.hpp>
-#include <chrono>
 #include <condition_variable>
 #include <deque>
-#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
-#include "core/user/rs_world_user_database.h"
+#include "core/user/rs_world_user_data.h"
+#include "rise_origin/core/common/rs_world_record_metadata.h"
+#include "rise_origin/core/common/rs_world_signal_metadata.h"
 #include "rise_origin/core/rs_world_controller.h"
-#include "rise_origin/core/rs_world_session.h"
-#include "rise_origin/rsc/rs_rsc_archive.h"
 #include "rise_origin/rsc/rsc_simulation.h"
-#include "rise_origin/utils/concurrency/rs_thread_queue.h"
-#include "rise_origin/utils/data/rs_bytes.h"
 #include "rise_origin/utils/memory/rs_nd_memory.h"
 #include "rise_origin/utils/rs_def.h"
 #include "rise_origin/utils/rs_logging.h"
-#include "rise_origin/utils/serialization/rs_fast_serialization.h"
 #include "rs_remote_control_codec.h"
 #include "rs_world_remote_data.h"
 
 namespace rise {
 
 class RS_MemoryProvider;
+class RS_WorldRemoteServer;
 
 /**
- * @brief Serves one connected client, its own codec, and its own scoped view of the world.
+ * @brief What became of one step a session was asked to send.
+ * @details DROPPED is the endpoint keeping up with itself and says nothing about the client, so a
+ * step is simply skipped and the session goes on. FAILED is the session's own end: the caller stops
+ * it and closes the connection.
+ */
+RS_ENUM(
+    RSE_RemoteServerSessionSendControlState,
+    uint8_t,
+    (RSE_REMOTE_SERVER_SESSION_SEND_CONTROL_SUCCESS, 0),
+    (RSE_REMOTE_SERVER_SESSION_SEND_CONTROL_DROPPED, 1),
+    (RSE_REMOTE_SERVER_SESSION_SEND_CONTROL_FAILED, 2)
+);
+
+/**
+ * @brief Holds one client's codec, its buffers, and the calls it makes inside a transaction.
+ * @note The session owns no thread and reaches neither a socket nor the world. Every thread that
+ * touches it belongs to the server, so each method says which one calls it.
  */
 class RS_WorldRemoteServerSession {
    public:
     RS_WorldRemoteServerSession(
         RBigIndex id,
-        boost::asio::ip::tcp::socket socket,
-        boost::asio::ssl::context *tls_context,
         const rsc::RSC_SimulationRemote &config,
         RS_MemoryProvider *host_provider,
-        RS_WorldUserDatabase *user_database
+        RS_WorldRemoteServer *server
     );
 
     RS_WorldRemoteServerSession(const RS_WorldRemoteServerSession &) = delete;
     RS_WorldRemoteServerSession &operator=(const RS_WorldRemoteServerSession &) = delete;
 
+    /*****************************************************************
+     * Life and identity
+     *****************************************************************/
     /**
-     * @brief Takes the logger, the codec, the buffers and the queues, and secures the connection.
-     * @throws RS_CommunicationException when the encrypted connection cannot be established.
+     * @brief Takes the logger and the buffers the session holds for its whole life.
      */
     void init();
 
     /**
-     * @brief Takes the client in, gives it a handle carrying its account's authority, replies, and
-     *        starts reading.
-     * @throws RS_CommunicationException when the answering hello cannot be sent.
+     * @brief Takes the account this client connected under and what kind of account it is.
      */
-    void start(
-        const std::shared_ptr<RS_WorldHandle> &handle,
-        const std::string &user_name,
-        RSE_WorldSessionScope scope,
-        std::function<void()> on_disconnect
-    );
+    void start(const std::string &user_name, RSE_WorldUserType user_type);
 
     /**
-     * @brief Closes the connection, leaving every thread to leave on its own.
-     * @note It joins nothing, so the world's own thread may end a client that stopped answering.
-     * @throws Nothing.
+     * @brief Marks the session gone and wakes the step waiting on it.
      */
     void stop();
 
     /**
-     * @brief Joins the reader, drains the queues, and freezes what this account holds.
-     * @throws Nothing.
+     * @brief Waits for the tasks still running, then gives up the buffers.
      */
     void free();
 
     /**
-     * @brief Returns whether the client is still connected.
+     * @brief Returns whether the session is still live.
      */
     [[nodiscard]] bool isConnected() const;
 
@@ -102,41 +101,26 @@ class RS_WorldRemoteServerSession {
     [[nodiscard]] const std::string &getUserName() const;
 
     /**
-     * @brief Returns why the last step did not work, empty when one has not failed.
+     * @brief Returns what kind of account this client connected under.
      */
-    [[nodiscard]] std::string getError() const;
+    [[nodiscard]] RSE_WorldUserType getUserType() const;
 
+    /*****************************************************************
+     * Control, called by the world thread
+     *****************************************************************/
     /**
-     * @brief Reads the client's hello and checks the engine version it was built from.
-     * @throws RS_CommunicationException when the hello cannot be read, and when the client was
-     * built from a version this world cannot serve.
+     * @brief Packs this step, and answers when the engine's memory is free again.
+     * @details The controllers point into the engine's own buffers, which live only until the
+     * caller stops waiting on the answer. When is_snapshot_needed is false the codec reads those
+     * buffers, so the answer comes when the encode is done. When it is true the step is copied out
+     * of them first and the answer comes after that copy, so the encode which follows is nobody's
+     * wait. An asynchronous endpoint sets it, since its step must not wait for the codec.
      */
-    RS_WorldRemoteClientHello readHello();
-
-    /**
-     * @brief Sends the status the world reached.
-     */
-    void sendStatus(RSE_WorldStatus status);
-
-    /**
-     * @brief Sends the messages the world logged.
-     */
-    void sendMessages(const std::vector<RS_WorldMessage> &messages);
-
-    /**
-     * @brief Packs this step for the client, and answers whether the session is still worth waiting
-     *        for.
-     * @details A session is sent a step whether or not it owns a controller, so a client is in
-     * lockstep with the world from the moment it is admitted. The controllers are read while the
-     * caller waits on the returned future, and only until then.
-     */
-    std::future<bool>
-    sendControl(RBigFloat time, const std::vector<RS_WorldController> &controllers);
-
-    /**
-     * @brief Returns whether a control pack has arrived.
-     */
-    [[nodiscard]] bool hasControl() const;
+    std::future<RSE_RemoteServerSessionSendControlState> sendControl(
+        RBigFloat time,
+        const std::vector<RS_WorldController> &controllers,
+        bool is_snapshot_needed
+    );
 
     /**
      * @brief Waits for a control pack, and returns whether one arrived before the timeout.
@@ -144,16 +128,94 @@ class RS_WorldRemoteServerSession {
     bool waitControl(RFloat timeout_seconds);
 
     /**
-     * @brief Unpacks the control pack into the signals of the controllers this session owns, and
-     *        returns whether it could be read.
+     * @brief Unpacks the control pack into the signals of the given controllers.
      */
-    bool recvControl(std::vector<RS_WorldController> &controllers);
+    std::future<bool> recvControl(std::vector<RS_WorldController> &controllers);
+
+    /*****************************************************************
+     * Control, called by the io thread
+     *****************************************************************/
+    /**
+     * @brief Hands the pack waiting to go out over, and returns its place or RS_NULL_INDEX.
+     */
+    RIndex takeSendPack(RS_NdMemory<RByte> &pack);
+
+    /**
+     * @brief Gives the pack at the given place back.
+     */
+    void freeSendPack(RIndex index);
+
+    /**
+     * @brief Takes a control frame, and wakes the step waiting for it.
+     */
+    void putRecvPack(const RByte *data, RBigSize size);
+
+    /*****************************************************************
+     * Handle calls, called by the io thread
+     *****************************************************************/
+    /**
+     * @brief Submits one call to the server, or holds it until the client closes its transaction.
+     * @details A transaction waits here rather than on the world, so the world's command
+     * execution is never left open by a client that goes quiet.
+     */
+    void putHandleRequest(RBigIndex request_id, const RS_WorldRemoteHandleParsedRequest &request);
 
    private:
+    /*****************************************************************
+     * State
+     *****************************************************************/
     /**
-     * @brief What one of the outgoing packs is doing.
+     * @brief What one pack is doing.
      */
-    enum class PackState { FREE, FILLING, WAITING, SENDING };
+    enum class PackState { FREE, FILLING, READY, TAKEN };
+
+    /**
+     * @brief One pack of bytes and what it is doing.
+     */
+    struct Pack {
+        /// The bytes.
+        RS_NdMemory<RByte> memory;
+
+        /// What the pack is doing.
+        PackState state = PackState::FREE;
+
+        /// When the pack last became ready, so the two can be told apart by age.
+        RBigIndex ready_order = 0;
+    };
+
+    /**
+     * @brief One operation running on this session's buffers, which a free waits for.
+     */
+    struct BufferOperation {
+        /// Session the operation runs on.
+        RS_WorldRemoteServerSession *session = nullptr;
+
+        /// Whether the operation has ended.
+        bool is_finished = false;
+
+        /** @note Construction require caller to already hold buffer mutex. */
+        explicit BufferOperation(RS_WorldRemoteServerSession *session);
+
+        ~BufferOperation();
+
+        void finish();
+
+        void finishWithoutLock();
+    };
+
+    /**
+     * @brief One step taken out of the engine's memory, waiting to be encoded.
+     */
+    struct StagingControllers {
+        /// Memory every record and signal of the step was copied into.
+        RS_NdMemory<RByte> memory;
+
+        /// The step's controllers, stored in the memory above.
+        std::vector<RS_WorldController> controllers;
+
+        /// World time of the step.
+        RBigFloat time = 0;
+    };
 
     /// Logger, only made when a root logger exists.
     std::shared_ptr<logging::logger> _logger;
@@ -161,269 +223,124 @@ class RS_WorldRemoteServerSession {
     /// Session id.
     RBigIndex _id = 0;
 
-    /// Memory provider every frame buffer draws from.
+    /// Memory provider every buffer draws from.
     RS_MemoryProvider *_host_provider = nullptr;
 
-    /// Whether the client is still connected.
-    std::atomic<bool> _is_connected{false};
-
-    /// Whether the session has already been torn down, so it is torn down once.
-    std::atomic<bool> _is_stopped{false};
-
-    /// When the reader last took bytes from this client, as steady clock nanoseconds.
-    std::atomic<RBigIndex> _last_read_time{0};
-
-    /// Plain connection, used when the endpoint runs no TLS.
-    boost::asio::ip::tcp::socket _socket;
-
-    /// Encryption the endpoint holds, null when it runs no TLS.
-    boost::asio::ssl::context *_tls_context = nullptr;
-
-    /// Encrypted connection, used when the endpoint runs TLS.
-    std::unique_ptr<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>> _tls_stream;
+    /// Endpoint this session submits its work to.
+    RS_WorldRemoteServer *_server = nullptr;
 
     /// This client's codec.
     RS_RemoteControlCodec _codec;
 
-    /// Whether this session's codec compresses fields and video encodes camera rgb.
-    bool _is_encoding_enabled = false;
-
-    /// Cameras whose width times height is at or below this carry rgb as a field, not video.
-    RSize _video_encode_min_pixel_num = 0;
-
-    /// Threads this session gives one camera rgb stream.
-    RSize _video_encode_thread_num = 0;
-
-    /// Seconds a synchronous step waits for this client before treating it as dead.
-    RFloat _client_timeout_seconds = 0;
-
     /// Account this client connected under.
     std::string _user_name;
 
-    /// Client disconnect callback.
-    std::function<void()> _on_disconnect;
+    /// What kind of account this client connected under.
+    RSE_WorldUserType _user_type = RSE_WORLD_USER_TYPE_REGULAR;
 
-    /// Why the last step did not work.
-    std::string _error;
+    /// Whether the session is still live.
+    std::atomic<bool> _is_connected{false};
 
-    /// Guards the reason.
-    mutable std::mutex _error_mutex;
+    //----------------------------------------------------------------
+    // Buffer management
+    //----------------------------------------------------------------
+    /// Guards every pack state and the counts below.
+    mutable std::mutex _buffer_mutex;
 
-    /// Who may connect and what each of them holds, owned by the world.
-    RS_WorldUserDatabase *_user_database = nullptr;
+    /// Wakes the step waiting for a control frame, and a free waiting for the tasks.
+    std::condition_variable _buffer_ready_cv;
 
-    /// This client's view of the world, built when it is admitted.
-    std::shared_ptr<RS_WorldSessionHandle> _handle;
+    /// Encoded steps, waiting to go out.
+    Pack _send_packs[2];
 
-    /// Guards the owned controllers.
-    mutable std::mutex _owned_controller_mutex;
+    /// Control frames that came in, waiting to be decoded.
+    Pack _recv_packs[2];
 
-    /// Controllers this session owns, refilled every step.
-    std::vector<RS_WorldController> _owned_controller;
+    /// Whether an encode task is running, so this session only ever has one.
+    bool _is_encoding = false;
 
-    /// Reads frames from the client.
-    std::thread _read_thread;
+    /// Whether an encode failed, which ends the session on the step that follows.
+    bool _has_encoding_failure = false;
 
-    /// Writes frames to the client, one task per frame.
-    std::unique_ptr<RS_ThreadQueue> _write_queue;
+    /// Operations running on this session's buffers.
+    RSize _running_buffer_operation_num = 0;
 
-    /// Packs the steps, so every session encodes its own at once.
-    std::unique_ptr<RS_ThreadQueue> _encode_queue;
+    /// Stamp the next pack that becomes ready takes.
+    RBigIndex _next_ready_order = 1;
 
-    /// Serves the handle calls the client makes, so neither reading nor the step waits on one.
-    std::unique_ptr<RS_ThreadQueue> _handle_queue;
-
-    /// Waits for the commands the client issued, so neither other thread blocks on one.
-    std::unique_ptr<RS_ThreadQueue> _task_queue;
-
-    /// Waits for the commands that change what this account holds, and settles the record.
-    std::unique_ptr<RS_ThreadQueue> _ownership_queue;
-
-    /// Guards the held calls and whether the client has a transaction open.
+    //----------------------------------------------------------------
+    // Transaction management
+    //----------------------------------------------------------------
+    /// Guards the transaction and the calls it holds.
     std::mutex _transaction_mutex;
 
     /// Whether the client opened a transaction and has not closed it.
     bool _is_transaction_open = false;
 
-    /// When the client last said anything about its transaction, so a stalled one is dropped.
-    std::chrono::steady_clock::time_point _transaction_time;
+    /// Calls waiting for the client to close its transaction, in the order they arrived.
+    std::deque<std::pair<RBigIndex, RS_WorldRemoteHandleParsedRequest>> _transaction_requests;
 
-    /// Calls held until the client closes its transaction, in the order they arrived.
-    std::deque<std::pair<RBigIndex, RS_WorldRemoteHandleRequest>> _transaction_request;
+    /// RSCs the open transaction names, which a read of its own must not see.
+    std::unordered_set<std::string> _transaction_rsc_names;
 
-    /// Outgoing packs, the writer holds one while the codec fills the other.
-    RS_NdMemory<RByte> _send_pack[2];
-
-    /// What each outgoing pack is doing.
-    PackState _send_pack_state[2] = {PackState::FREE, PackState::FREE};
-
-    /// Guards the outgoing packs.
-    std::mutex _send_mutex;
-
-    /// Latest control pack from the client.
-    RS_NdMemory<RByte> _recv_pack;
-
-    /// Whether the control pack has arrived and not been read yet.
-    bool _has_recv_pack = false;
-
-    /// Guards the control pack.
-    mutable std::mutex _recv_mutex;
-
-    /// Wakes the step when the control pack arrives.
-    std::condition_variable _recv_ready;
-
+    /*****************************************************************
+     * Control
+     *****************************************************************/
     /**
-     * @brief Reads one frame and acts on it, a control pack into the slot and a handle call
-     *        through the scoped handle.
+     * @brief Takes this step out of the engine's memory into memory of its own.
      */
-    void _readThreadFunc();
-
-    /**
-     * @brief Closes the connection, whatever state it is in.
-     */
-    void _closeSocket();
-
-    /**
-     * @brief Writes down why the last step did not work.
-     */
-    void _setError(const std::string &error);
-
-    /**
-     * @brief Writes down that the client was heard from just now.
-     */
-    void _setLastReadTime();
-
-    /**
-     * @brief Reads one frame, blocking until it arrives, and returns whether it did.
-     */
-    bool _readMessage(RS_WorldRemoteMessageHeader &header, RS_NdMemory<RByte> &payload);
-
-    /**
-     * @brief Writes one frame, blocking until it is sent, and returns whether it was.
-     */
-    bool
-    _writeMessage(RSE_WorldRemoteMessageType type, RBigIndex request_id, const RS_Bytes &payload);
-
-    /**
-     * @brief Gives one frame to the writer, which ends the connection when it cannot be sent.
-     */
-    void
-    _queueWriteMessage(RSE_WorldRemoteMessageType type, RBigIndex request_id, RS_Bytes payload);
-
-    /**
-     * @brief Gives the pack the codec just filled to the writer, which sends whichever is ready
-     *        when it runs, so a pack overtaken by a newer one is simply dropped.
-     */
-    void _queueWritePack();
-
-    /**
-     * @brief Serves one handle call, or holds it when the client has a transaction open.
-     * @details A transaction opened by a client is held here rather than on the world, so the
-     * world's api lock is taken for the dispatch and never across the wire.
-     */
-    void
-    _serveOrHoldHandleRequest(RBigIndex request_id, const RS_WorldRemoteHandleRequest &request);
-
-    /**
-     * @brief Runs one handle call on the scoped handle, and queues its response or its command.
-     */
-    void _serveHandleRequest(RBigIndex request_id, const RS_WorldRemoteHandleRequest &request);
-
-    /**
-     * @brief Runs everything the client held, in the order it arrived, as one transaction.
-     */
-    void _dispatchTransaction(
-        const std::deque<std::pair<RBigIndex, RS_WorldRemoteHandleRequest>> &held
+    bool _copyControl(
+        RBigFloat time,
+        const std::vector<RS_WorldController> &controllers,
+        StagingControllers &staging
     );
 
     /**
-     * @brief Drops a transaction the client stopped feeding, failing every call it held.
+     * @brief Encodes one step into a send pack, and says the pack is ready.
      */
-    void _dropStaleTransaction();
+    RSE_RemoteServerSessionSendControlState
+    _encodeControl(RBigFloat time, const std::vector<RS_WorldController> &controllers);
 
     /**
-     * @brief Queues one running command, so the waiter answers it once it finishes.
+     * @brief Reads one control pack into the signals of the given controllers.
      */
-    void _queueTask(RBigIndex request_id, RS_WorldTask task);
+    bool _decodeControl(std::vector<RS_WorldController> &controllers);
 
     /**
-     * @brief Queues one response to go out.
+     * @brief Returns the place of the first pack in the given state, or RS_NULL_INDEX.
      */
-    void _queueResponse(RBigIndex request_id, RS_WorldRemoteHandleResponse &response);
+    static RIndex _findFirstPackIndexWithState(Pack (&packs)[2], PackState state);
 
     /**
-     * @brief Refuses a name another account holds, which the world would refuse anyway.
+     * @brief Returns the place of the pack that became ready last, or RS_NULL_INDEX.
      */
-    void _checkOwnership(RSE_WorldUserObjectType type, const std::string &name);
+    static RIndex _findNewestReadyPackIndex(Pack (&packs)[2]);
 
     /**
-     * @brief Waits for the command and writes to the record only what actually happened, so a name
-     *        is never held by an account whose object was never made.
+     * @brief Takes the pack that became ready last and frees the rest, so a reader is given the
+     *        newest of what arrived and never the ones it passed over.
      */
-    void _queueResolveOwnership(
-        RSE_WorldUserObjectType type,
-        const std::string &name,
-        const RS_WorldTask &task,
-        bool is_added
-    );
+    static RIndex _takeNewestReadyPackIndex(Pack (&packs)[2]);
 
     /**
-     * @brief Fills the owned controllers from the given ones.
+     * @brief Takes a free pack, or the one that became ready first, and marks it filling, so what
+     *        is overwritten is the oldest of what nobody read yet.
      */
-    void _getOwnedControllers(const std::vector<RS_WorldController> &controllers);
+    static RIndex _takeWritablePackIndex(Pack (&packs)[2]);
 
     /**
-     * @brief Freezes everything this client made, so it stands untouched until the client is back.
-     */
-    void _freezeOwnedEntities();
-
-    /**
-     * @brief Writes one message of the world's log as it travels.
-     */
-    static RS_WorldRemoteHandleMessage _getMessageData(const RS_WorldMessage &message);
-
-    /**
-     * @brief Reads the name a variant of characterizations carries.
+     * @brief Returns the bytes one record or signal takes, rounded up to its alignment.
      */
     template <typename Variant>
-    static std::string _getRSCName(const Variant &variant) {
-        return variant.visit([](const auto &held) -> std::string { return held.name; });
-    }
+    static RBigSize _getGroupSize(const Variant &group, RBigSize align_size);
 
     /**
-     * @brief Reads a variant of characterizations out of an argument's bytes.
+     * @brief Lays one record or signal over the given memory and copies every byte into it.
+     * @details A record is not always one block, since its objects can come from different buffers,
+     * so the root head and each object are copied one at a time.
      */
     template <typename Variant>
-    static Variant _getRSCArgument(const RS_Bytes &bytes) {
-        Variant variant;
-        rsc::RS_RSCArchive::fromBytesVariant(
-            _getArgument<RS_WorldRemoteHandleRSCArgument>(bytes).rsc.toView(), variant
-        );
-        return variant;
-    }
-
-    /**
-     * @brief Reads an argument out of its bytes.
-     */
-    template <typename Argument>
-    static Argument _getArgument(const RS_Bytes &bytes) {
-        Argument argument;
-        RS_FastDeserializer deserializer;
-        deserializer.setData(bytes.toView());
-        deserializer("argument", argument);
-        return argument;
-    }
-
-    /**
-     * @brief Writes a result to its bytes.
-     */
-    template <typename Result>
-    static RS_Bytes _getResultBytes(Result &result) {
-        RS_Bytes bytes;
-        RS_FastSerializer serializer{RS_FastSerializationContainer(bytes)};
-        serializer("result", result);
-        return bytes;
-    }
+    static void _copyGroup(const Variant &source, Variant &target, const RS_MemoryPtr &memory);
 };
 
 }  // namespace rise

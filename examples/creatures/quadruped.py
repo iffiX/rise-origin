@@ -280,7 +280,7 @@ def build():
         "quadruped",
         materials=materials,
         structures=[quadruped, camera],
-        controllers=[rsc.controller.ControllerCallback(CONTROLLER)],
+        controllers=[rsc.controller.ControllerLocal(CONTROLLER)],
         # Tight rigid-soft coupling needs a finer constraint step and gentler
         # joint position correction to keep the bonded skin shells stable.
         time=rsc.simulation.Time(dt_rigidbody_contact_and_constraint_update=0.0005),

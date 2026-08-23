@@ -110,7 +110,7 @@ def build():
     return _common.make_world(
         "urdf_franka",
         structures=[panda],
-        controllers=[rsc.controller.ControllerCallback(CONTROLLER)],
+        controllers=[rsc.controller.ControllerLocal(CONTROLLER)],
         essences=essences,
         resources=resources,
     )

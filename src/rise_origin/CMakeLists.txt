@@ -17,10 +17,11 @@ endif ()
 # Sources
 ################################################################
 rise_find_sources(RS_RISE_ORIGIN_CORE_CU_SRC RECURSIVE DIRS core EXTENSIONS cu)
-# The remote endpoint runs Boost.Asio, whose executor traits do not survive nvcc, so its
-# networking sources are plain C++ and stay out of the .cu sweep above. The remote world
-# handle speaks to that endpoint, so it is plain C++ too.
-rise_find_sources(RS_RISE_ORIGIN_CORE_CPP_SRC DIRS core core/remote core/handle EXTENSIONS cpp)
+# Only what reaches a kernel needs nvcc. Everything that talks to the world through its api
+# stays plain C++, which keeps it out of the .cu sweep above and off the device compiler.
+# The remote endpoint has to be here anyway, since Boost.Asio's executor traits do not
+# survive nvcc.
+rise_find_sources(RS_RISE_ORIGIN_CORE_CPP_SRC RECURSIVE DIRS core EXTENSIONS cpp)
 rise_find_sources(RS_RISE_ORIGIN_DEVICE_SRC RECURSIVE DIRS device EXTENSIONS cu)
 rise_find_sources(RS_RISE_ORIGIN_RSC_SRC RECURSIVE DIRS rsc EXTENSIONS cpp)
 rise_find_sources(RS_RISE_ORIGIN_INTERFACE_SRC RECURSIVE DIRS interface EXTENSIONS cpp)
@@ -71,7 +72,7 @@ target_compile_options(rise_origin_core PUBLIC ${RISE_DEVICE_OPTIONS}
 ################################################################
 # VR session component: OpenXR + Vulkan
 ################################################################
-# The VR component (rs_world_session_component_vr.cu) compiles to nothing unless
+# The VR component (rs_world_session_component_vr.cpp) compiles to nothing unless
 # this macro is set, mirroring the device-backend gating, so the default build
 # carries no OpenXR or Vulkan dependency.
 if (RISE_ORIGIN_BUILD_CORE_WITH_VR)
@@ -84,7 +85,7 @@ endif ()
 ################################################################
 # MCP server session component
 ################################################################
-# The MCP component (rs_world_session_component_mcp.cu) compiles to nothing unless
+# The MCP component (rs_world_session_component_mcp.cpp) compiles to nothing unless
 # this macro is set. It uses the header-only cpp-httplib and stb_image_write in
 # lib/, so it links no new library except the Windows socket library.
 if (RISE_ORIGIN_BUILD_CORE_WITH_MCP)

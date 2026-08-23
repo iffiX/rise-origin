@@ -88,7 +88,7 @@ def rich_world():
         records=[rsc.record.IntersectRegionSphere("zone", radius=2.0)],
         signals=[rsc.signal.Force("push", structure_name="s1")],
         recorders=[rsc.recorder.RecorderHDF5("rec", path="/tmp/o.h5")],
-        controllers=[rsc.controller.ControllerCallback("brain")],
+        controllers=[rsc.controller.ControllerLocal("brain")],
         simulation=simulation,
     )
 

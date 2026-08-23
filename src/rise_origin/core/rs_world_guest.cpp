@@ -26,11 +26,10 @@ std::pair<std::shared_ptr<RS_WorldRemoteHandle>, std::shared_ptr<RS_WorldCallbac
 RS_WorldGuest::connect(
     const std::string &url,
     const std::string &username,
-    const std::string &password,
-    RFloat server_timeout_seconds
+    const std::string &password
 ) {
     try {
-        client->connect(url, username, password, server_timeout_seconds);
+        client->connect(url, username, password);
     } catch (const RS_BaseException &failure) {
         RS_LOG(logging::get("root"), error, "{}.", failure.what());
         disconnect();

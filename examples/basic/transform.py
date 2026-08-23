@@ -89,7 +89,7 @@ def build():
                 ],
             )
         )
-        controllers.append(rsc.controller.ControllerCallback(_controller_name(i)))
+        controllers.append(rsc.controller.ControllerLocal(_controller_name(i)))
         signals.append(
             rsc.signal.Transform(
                 _signal_name(i),

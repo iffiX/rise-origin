@@ -287,7 +287,9 @@ void initRSPYSimulation(nb::module_ &m) {
         .def_rw("is_synchronous", &RSC_SimulationRemote::is_synchronous)
         .def_rw("bind_address", &RSC_SimulationRemote::bind_address)
         .def_rw("port", &RSC_SimulationRemote::port)
-        .def_rw("client_timeout_seconds", &RSC_SimulationRemote::client_timeout_seconds)
+        .def_rw("control_timeout_seconds", &RSC_SimulationRemote::control_timeout_seconds)
+        .def_rw("heartbeat_interval_seconds", &RSC_SimulationRemote::heartbeat_interval_seconds)
+        .def_rw("heartbeat_timeout_seconds", &RSC_SimulationRemote::heartbeat_timeout_seconds)
         .def_rw("security", &RSC_SimulationRemote::security)
         .def_rw("codec", &RSC_SimulationRemote::codec);
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Muhan Li (iffi/iffiX)
 
+#include "rs_world_coordinator.h"
+
 #include <memory>
 #include <thread>
 #include <utility>
@@ -11,7 +13,6 @@
 #include "rise_origin/utils/rs_exception.h"
 #include "rise_origin/utils/rs_iterators.h"
 #include "rise_origin/utils/string/rs_format.h"
-#include "rs_world_coordinator.h"
 
 using namespace std;
 using namespace rise::device;
@@ -124,11 +125,9 @@ RS_WorldCoordinator::start(RSC_World world_rsc) {
         // The server outlives the world thread, which is joined before the server is freed, so the
         // held function reaches a server that is still there.
         remote_callback = make_shared<RS_WorldCallback>(world_rsc.name);
-        remote_callback->setCallback(
-            [server = remote_server.get()](RBigFloat time, vector<RS_WorldController> controllers) {
-                server->exchange(time, controllers);
-            }
-        );
+        remote_callback->setCallback([server = remote_server.get()](
+                                         RBigFloat time, vector<RS_WorldController> controllers
+                                     ) { server->exchange(time, controllers); });
     }
 
     is_running = true;

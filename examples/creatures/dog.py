@@ -344,7 +344,7 @@ def build():
         materials=materials,
         structures=[dog, ball, *cameras],
         signals=[push],
-        controllers=[rsc.controller.ControllerCallback(CONTROLLER)],
+        controllers=[rsc.controller.ControllerLocal(CONTROLLER)],
         rigid_body=rsc.simulation.RigidBody(constraint_position_correction_ratio=0.3),
     )
 

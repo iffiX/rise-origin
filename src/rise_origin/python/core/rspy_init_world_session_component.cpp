@@ -86,8 +86,7 @@ void initRSPYWorldSessionComponent(nb::module_ &m) {
                         RFloat focus_distance,
                         RFloat min_distance,
                         RFloat max_distance,
-                        RFloat zoom_factor,
-                        bool is_remote) {
+                        RFloat zoom_factor) {
                 RS_WorldSessionComponentCamera::Callback cpp_callback;
                 if (!callback.is_none()) {
                     auto holder = RSPY_PythonFunctionHolder::make(std::move(callback));
@@ -116,8 +115,7 @@ void initRSPYWorldSessionComponent(nb::module_ &m) {
                     focus_distance,
                     min_distance,
                     max_distance,
-                    zoom_factor,
-                    is_remote
+                    zoom_factor
                 );
             }),
             nb::arg("name"),
@@ -134,7 +132,6 @@ void initRSPYWorldSessionComponent(nb::module_ &m) {
             nb::arg("min_distance") = 0.05,
             nb::arg("max_distance") = RS_MAX_FLOAT,
             nb::arg("zoom_factor") = 0.95,
-            nb::arg("is_remote") = false,
             R"doc(
             Orbit-camera component: injects one free perspective camera and drives its pose.
         )doc"
@@ -194,8 +191,7 @@ void initRSPYWorldSessionComponent(nb::module_ &m) {
                         RFloat turn_speed,
                         RFloat stick_dead_zone,
                         RFloat boost,
-                        RFloat hud_follow_tau,
-                        bool is_remote) {
+                        RFloat hud_follow_tau) {
                 return std::make_shared<RS_WorldSessionComponentVR>(
                     std::move(name),
                     position,
@@ -209,8 +205,7 @@ void initRSPYWorldSessionComponent(nb::module_ &m) {
                     turn_speed,
                     stick_dead_zone,
                     boost,
-                    hud_follow_tau,
-                    is_remote
+                    hud_follow_tau
                 );
             }),
             nb::arg("name"),
@@ -226,7 +221,6 @@ void initRSPYWorldSessionComponent(nb::module_ &m) {
             nb::arg("stick_dead_zone") = 0.2,
             nb::arg("boost") = 3.0,
             nb::arg("hud_follow_tau") = 0.25,
-            nb::arg("is_remote") = false,
             R"doc(
             Stereo VR component: injects one stereo camera and presents it to an OpenXR headset.
             The wearer starts standing at position with their room's forward turned toward focus.
@@ -275,7 +269,7 @@ void initRSPYWorldSessionComponent(nb::module_ &m) {
                nb::object handler) {
                 auto holder = RSPY_PythonFunctionHolder::make(std::move(handler));
                 RS_MCPToolHandler cpp_handler = [holder](
-                                                    std::shared_ptr<RS_WorldSessionHandle> handle,
+                                                    std::shared_ptr<RS_WorldHandle> handle,
                                                     std::string arguments
                                                 ) -> std::string {
                     if (!holder->isCallable()) return {};

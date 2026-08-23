@@ -277,7 +277,7 @@ class WorldChatRun:
             essences=essences,
             resources=resources,
             entities=entities,
-            controllers=[rsc_controller.ControllerCallback(self.brain_name)],
+            controllers=[rsc_controller.ControllerLocal(self.brain_name)],
         )
         logging.getLogger("world").info(
             "built '%s' in %.1fs: %d trees, %d stones, %d frozen on start",

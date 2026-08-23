@@ -152,34 +152,34 @@ class RS_RemoteControlCodec {
         RS_WorldSignalVariant &signal
     );
 
-    /// One sub-object's metadata and the memory it describes.
-    struct SubObject {
-        RS_WorldObjectedClassMetaDataBase::ObjectInfo *info;
+    /// One object's metadata and the memory it describes.
+    struct Object {
+        RS_WorldObjectGroupMetaDataBase::ObjectInfo *info;
         RS_MemoryPtr memory;
     };
 
     /**
-     * @brief Packs an objected class, its memory fields then its metadata field.
+     * @brief Packs an object group, its memory fields then its metadata field.
      */
     template <typename MetaData, typename Data>
-    void _packObject(
+    void _packGroup(
         RS_FastPacker &packer,
         const std::string_view &prefix,
         RIndex index,
         MetaData &metadata,
         const Data &data,
-        std::initializer_list<SubObject> sub_object
+        std::initializer_list<Object> objects
     );
 
     /**
-     * @brief Unpacks an objected class into the memory it already points at.
+     * @brief Unpacks an object group into the memory it already points at.
      */
     template <typename MetaData, typename Data>
-    void _unpackObject(
+    void _unpackGroup(
         const RS_FastUnpacker &unpacker,
         MetaData &metadata,
         Data &data,
-        std::initializer_list<SubObject> sub_object
+        std::initializer_list<Object> objects
     );
 
     /**
@@ -196,14 +196,14 @@ class RS_RemoteControlCodec {
     _unpackMetaData(const RS_FastUnpacker &unpacker, const std::string &name, MetaData &metadata);
 
     /**
-     * @brief Packs a sub-object.
+     * @brief Packs an object.
      */
-    void _packSubObject(RS_FastPacker &packer, const std::string &name, const RS_MemoryPtr &memory);
+    void _packObject(RS_FastPacker &packer, const std::string &name, const RS_MemoryPtr &memory);
 
     /**
-     * @brief Unpacks a sub-object.
+     * @brief Unpacks an object.
      */
-    void _unpackSubObject(
+    void _unpackObject(
         const RS_FastUnpacker &unpacker,
         const std::string &name,
         const RS_MemoryPtr &memory
@@ -259,10 +259,10 @@ class RS_RemoteControlCodec {
     static std::string _getFieldName(const std::string_view &prefix, RIndex index);
 
     /**
-     * @brief Returns the field name of a sub-object.
+     * @brief Returns the field name of an object.
      */
     static std::string
-    _getFieldName(const std::string_view &prefix, RIndex index, RIndex sub_object_index);
+    _getFieldName(const std::string_view &prefix, RIndex index, RIndex object_index);
 };
 
 }  // namespace rise

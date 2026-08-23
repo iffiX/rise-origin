@@ -50,8 +50,8 @@ void initRSPYWorldSession(nb::module_ &m) {
                 scope: The component's power over the world.
 
             Raises:
-                RS_InvalidArgumentException: When the name is empty or carries anything outside
-                    a-z, A-Z and _.
+                RS_InvalidArgumentException: When the name is empty, begins with a digit, or
+                    carries anything outside a-z, A-Z, 0-9 and _.
                 RS_DuplicateException: When the name is the session's own or is already attached.
         )doc"
         )
@@ -74,13 +74,6 @@ void initRSPYWorldSession(nb::module_ &m) {
             &RS_WorldSession::getCoreComponent,
             R"doc(
             The Core component, which owns the initial world and carries the user callback.
-        )doc"
-        )
-        .def(
-            "get_handle",
-            [](RS_WorldSession &session) { return RSPY_WorldHandle(session.getHandle()); },
-            R"doc(
-            A fresh scoped handle to drive lifecycle (terminate, wait_for_end, ...).
         )doc"
         )
         .def(

@@ -114,7 +114,7 @@ using RSC_RecorderVariant = RS_Variant<RSC_RecorderHDF5>;
  * an entity. It can be a controller that gets passed through the in-process world callback,
  * or over network etc.
  */
-using RSC_ControllerVariant = RS_Variant<RSC_ControllerCallback, RSC_ControllerRemote>;
+using RSC_ControllerVariant = RS_Variant<RSC_ControllerLocal, RSC_ControllerRemote>;
 
 /**
  * @brief A world, top-level container of everything.

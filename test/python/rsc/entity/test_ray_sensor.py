@@ -100,7 +100,7 @@ def _build_world(captured):
         "ray_sensor",
         essences=essences,
         entities=entities,
-        controllers=[rsc.controller.ControllerCallback("probe_ctrl")],
+        controllers=[rsc.controller.ControllerLocal("probe_ctrl")],
         simulation=simulation,
     )
 

@@ -111,6 +111,14 @@ class RS_KernelManager;
  */
 
 /**
+ * @brief One material or material property whose registration has not reached the kernel data yet.
+ */
+struct RS_KernelMaterialManagerPendingCommit {
+    /// Name the call named.
+    std::string name;
+};
+
+/**
  * @brief Singular manager for materials and their properties.
  *
  * @details Owns materials, per-material unary properties (physical + optical),
@@ -202,6 +210,12 @@ class RS_KernelMaterialManager {
      *        against host state. Run after the texture manager commit() so grid handles resolve.
      */
     void commit();
+
+    /**
+     * @brief Materials and properties added or removed since the last commit(), in the order they
+     *        were called.
+     */
+    const std::vector<RS_KernelMaterialManagerPendingCommit> &getPendingCommits() const;
 
     /**
      * @brief Get the use count of a material.
@@ -381,10 +395,18 @@ class RS_KernelMaterialManager {
     /// Target table dimension for the next reassemble.
     RSize _pending_table_dim = 0;
 
+    /// Materials and properties added or removed since the last commit().
+    std::vector<RS_KernelMaterialManagerPendingCommit> _pending_commits;
+
     RSize _current_table_dim = 0;
     float _default_u_static = 0.5f;
     float _default_u_dynamic = 0.5f;
     float _default_restitution = 0.5f;
+
+    /**
+     * @brief Returns whether the name waits for the next commit(), which hides it from a finder.
+     */
+    bool _isNameStaged(const std::string &name) const;
 
     void _createLutTables();
 

@@ -22,6 +22,13 @@ namespace rise {
  *****************************************************************/
 RS_KernelMaterialManager::RS_KernelMaterialManager() { _createLutTables(); }
 
+bool RS_KernelMaterialManager::_isNameStaged(const string& name) const {
+    for (const auto& pc : _pending_commits) {
+        if (pc.name == name) return true;
+    }
+    return false;
+}
+
 void RS_KernelMaterialManager::_createLutTables() {
     _unary_lut = {
         {"density",
@@ -245,6 +252,7 @@ void RS_KernelMaterialManager::addMaterial(const RSC_Material& material) {
     // reference.
     _pending_table_dim = RS_MAX(_pending_table_dim, static_cast<RSize>(material_gid + 1));
     _is_tables_dirty = true;
+    _pending_commits.push_back({material.name});
 }
 
 RIndex RS_KernelMaterialManager::findMaterial(const string& name) const {
@@ -336,6 +344,7 @@ void RS_KernelMaterialManager::removeMaterial(const string& name) {
     _material_registrations.erase(it);
     _material_use_count.erase(material_gid);
     _material_is_emissive_at_init.erase(material_gid);
+    _pending_commits.push_back({name});
     // Device 2D-table cells for removed gid are stale but harmless; gid is never reissued.
 }
 
@@ -386,6 +395,7 @@ void RS_KernelMaterialManager::dereferenceMaterial(const string& name) {
 }
 
 void RS_KernelMaterialManager::commit() {
+    _pending_commits.clear();
     if (!_is_tables_dirty && _dirty_vision_materials.empty()) return;
     _kernel_manager->enterKernelDataCriticalZone();
 
@@ -424,6 +434,11 @@ void RS_KernelMaterialManager::commit() {
     _dirty_vision_materials.clear();
 
     _kernel_manager->exitKernelDataCriticalZone();
+}
+
+const std::vector<RS_KernelMaterialManagerPendingCommit>&
+RS_KernelMaterialManager::getPendingCommits() const {
+    return _pending_commits;
 }
 
 RSize RS_KernelMaterialManager::getMaterialUseCount(const string& name) const {
@@ -543,6 +558,7 @@ void RS_KernelMaterialManager::addMaterialProperty(const UnaryPropertyVariant& p
                 _dirty_vision_materials.insert(material_gid);
             }
         }
+        _pending_commits.push_back({prop_name});
     });
 }
 
@@ -615,6 +631,7 @@ void RS_KernelMaterialManager::addMaterialProperty(const PairPropertyVariant& pr
 
         // The table cell is written when the next commit() reassembles the tables.
         _is_tables_dirty = true;
+        _pending_commits.push_back({prop_name});
     });
 }
 
@@ -668,6 +685,7 @@ void RS_KernelMaterialManager::removeMaterialProperty(const string& property_nam
             _resolveVisionSlot(material_gid);
             _dirty_vision_materials.insert(material_gid);
         }
+        _pending_commits.push_back({property_name});
         return;
     }
     if (auto it = _pair_property_name_to_loc.find(property_name);
@@ -690,6 +708,7 @@ void RS_KernelMaterialManager::removeMaterialProperty(const string& property_nam
         _material_pair_properties.at(key).erase(ti);
         _pair_property_name_to_loc.erase(it);
         _material_property_registrations.erase(property_name);
+        _pending_commits.push_back({property_name});
         // Device 2D-table cell stays until overwritten by a fresh pair property.
         return;
     }
@@ -697,6 +716,7 @@ void RS_KernelMaterialManager::removeMaterialProperty(const string& property_nam
 }
 
 const rsc::RSC_Material* RS_KernelMaterialManager::getMaterialRSCByName(const string& name) const {
+    if (_isNameStaged(name)) return nullptr;
     auto it = _material_registrations.find(name);
     if (it == _material_registrations.end()) return nullptr;
     auto mit = _materials.find(it->second.gid());
@@ -705,6 +725,7 @@ const rsc::RSC_Material* RS_KernelMaterialManager::getMaterialRSCByName(const st
 
 const RS_KernelMaterialManager::UnaryPropertyVariant*
 RS_KernelMaterialManager::getMaterialUnaryPropertyRSCByName(const string& name) const {
+    if (_isNameStaged(name)) return nullptr;
     auto loc_it = _unary_property_name_to_loc.find(name);
     if (loc_it == _unary_property_name_to_loc.end()) return nullptr;
     auto pit = _material_unary_properties.find(loc_it->second.first);
@@ -721,6 +742,7 @@ RS_KernelMaterialManager::getMaterialUnaryPropertyRSCByName(const string& name) 
 
 const RS_KernelMaterialManager::PairPropertyVariant*
 RS_KernelMaterialManager::getMaterialPairPropertyRSCByName(const string& name) const {
+    if (_isNameStaged(name)) return nullptr;
     auto loc_it = _pair_property_name_to_loc.find(name);
     if (loc_it == _pair_property_name_to_loc.end()) return nullptr;
     auto pit = _material_pair_properties.find(loc_it->second.first);

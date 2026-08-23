@@ -37,8 +37,8 @@ if _EXAMPLES not in sys.path:
     sys.path.insert(0, _EXAMPLES)
 import _common  # noqa: E402
 
-from scene import biomes, layout, materials  # noqa: E402  (scene = examples/scene)
-from scene.constants import (  # noqa: E402
+from lab import biomes, layout, materials  # noqa: E402  (lab = examples/lab)
+from lab.constants import (  # noqa: E402
     CELL_W,
     CELL_H,
     WALL_T,
@@ -61,10 +61,10 @@ from scene.constants import (  # noqa: E402
     INSPECT_NO_INTERNAL_WALLS,
     cell_origin_w,
 )
-from scene.layout import Biome  # noqa: E402
-from scene.objects import fixtures, equipment  # noqa: E402
-from scene.emitter import WorldEmitter  # noqa: E402
-from scene.world import World  # noqa: E402
+from lab.layout import Biome  # noqa: E402
+from lab.objects import fixtures, equipment  # noqa: E402
+from lab.emitter import WorldEmitter  # noqa: E402
+from lab.world import World  # noqa: E402
 
 # Cell interior dimensions in fine voxels.
 CW = CELL_W * WO_RATIO  # 200

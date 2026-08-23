@@ -468,7 +468,7 @@ def build():
         materials=materials,
         structures=[_make_table()],
         records=[_make_drain()],
-        controllers=[rsc.controller.ControllerCallback(CONTROLLER)],
+        controllers=[rsc.controller.ControllerLocal(CONTROLLER)],
     )
 
 

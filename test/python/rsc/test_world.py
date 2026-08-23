@@ -24,7 +24,7 @@ def test_builders_are_accessible_directly():
         records=[rsc.record.IntersectRegionSphere("zone", radius=1.0)],
         signals=[rsc.signal.Force("push", structure_name="dog")],
         recorders=[rsc.recorder.RecorderHDF5("rec", path="/tmp/o.h5")],
-        controllers=[rsc.controller.ControllerCallback("brain")],
+        controllers=[rsc.controller.ControllerLocal("brain")],
     )
     # The container exposes each entry as its concrete type, not the wrapping variant.
     assert len(world.resources) == 1

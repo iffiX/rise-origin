@@ -76,7 +76,7 @@ def build():
     return _common.make_world(
         "mjcf_ant",
         structures=[ant],
-        controllers=[rsc.controller.ControllerCallback(CONTROLLER)],
+        controllers=[rsc.controller.ControllerLocal(CONTROLLER)],
         essences=essences,
         resources=resources,
     )

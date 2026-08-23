@@ -78,6 +78,7 @@ def test_a_world_naming_a_missing_material_never_runs():
 
     # Every mutator short-circuits, since there is no world behind the handle.
     task = handle.add_entity(rs.RSC_EntityVariant(rsc.entity.FloorFlat("floor")))
+    task.wait()
     assert task.state() == rs.RSE_WORLD_TASK_FAIL
 
 
@@ -149,6 +150,7 @@ def test_a_recorder_pointed_at_a_directory_fails_its_task():
                 rsc.recorder.RecorderHDF5("rec", path=tempfile.gettempdir())
             )
         )
+        task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_FAIL
         assert _get_error(task) != ""
         assert "rec" not in handle.get_world_characterization_names().recorders
@@ -185,6 +187,7 @@ def test_a_duplicate_recorder_name_fails_its_task_and_keeps_the_file():
             task = handle.add_recorder(
                 rs.RSC_RecorderVariant(rsc.recorder.RecorderHDF5("rec", path=path))
             )
+            task.wait()
             assert task.state() == rs.RSE_WORLD_TASK_FAIL
             assert "already in use" in _get_error(task)
             assert os.path.getsize(path) >= written_size
@@ -199,9 +202,13 @@ def test_a_duplicate_controller_name_fails_its_task():
     handle, _ = origin.hello(_make_world("duplicate_controller"))
     assert handle.wait_for_running() is True
     try:
-        controller = rs.RSC_ControllerVariant(rsc.controller.ControllerCallback("c"))
-        assert handle.add_controller(controller).state() == rs.RSE_WORLD_TASK_SUCCESS
+        controller = rs.RSC_ControllerVariant(rsc.controller.ControllerLocal("c"))
+        first = handle.add_controller(controller)
+        first.wait()
+        assert first.state() == rs.RSE_WORLD_TASK_SUCCESS
+
         task = handle.add_controller(controller)
+        task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_FAIL
         assert "already in use" in _get_error(task)
         assert handle.get_world_characterization_names().controllers.count("c") == 1
@@ -258,8 +265,9 @@ def test_a_valid_add_still_works_after_a_run_of_refusals():
             ).wait()
 
         task = handle.add_controller(
-            rs.RSC_ControllerVariant(rsc.controller.ControllerCallback("after"))
+            rs.RSC_ControllerVariant(rsc.controller.ControllerLocal("after"))
         )
+        task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
         assert "after" in handle.get_world_characterization_names().controllers
     finally:

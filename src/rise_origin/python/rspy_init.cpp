@@ -113,16 +113,11 @@ class RSPY_RiseOrigin {
         return {RSPY_WorldHandle(handle), RSPY_WorldCallback(callback)};
     }
 
-    std::pair<RSPY_WorldHandle, RSPY_WorldCallback> connect(
-        const std::string &url,
-        const std::string &username,
-        const std::string &password,
-        RFloat server_timeout_seconds
-    ) {
+    std::pair<RSPY_WorldHandle, RSPY_WorldCallback>
+    connect(const std::string &url, const std::string &username, const std::string &password) {
         // A connected world is not this process's to reap, so it joins no clean-up queue. Waiting
         // for it to end would outlive the connection rather than the world.
-        auto [handle, callback] =
-            _rise_origin.connect(url, username, password, server_timeout_seconds);
+        auto [handle, callback] = _rise_origin.connect(url, username, password);
         return {RSPY_WorldHandle(handle), RSPY_WorldCallback(callback)};
     }
 
@@ -210,7 +205,8 @@ class RSPY_RiseOrigin {
             handle->waitForEnd();
 
             // The gil is taken before the mutex, since every call coming from Python already holds
-            // the gil when it asks for the mutex, and taking them the other way round will deadlock.
+            // the gil when it asks for the mutex, and taking them the other way round will
+            // deadlock.
             {
                 nb::gil_scoped_acquire gil;
                 std::lock_guard sim_lock(_simulation_mutex);
@@ -320,7 +316,6 @@ NB_MODULE(_core, m) {
             nb::arg("url"),
             nb::arg("username"),
             nb::arg("password"),
-            nb::arg("server_timeout_seconds") = 10.0,
             nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Connect to a world running on an already launched remote instance.
@@ -331,7 +326,6 @@ NB_MODULE(_core, m) {
                      instance secures its endpoint.
                 username: Client username.
                 password: Client password.
-                server_timeout_seconds: Server timeout in seconds.
 
             Returns:
                 A tuple of the world handle and the rebindable world callback.

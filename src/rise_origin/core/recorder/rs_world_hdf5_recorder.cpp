@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Muhan Li (iffi/iffiX)
 
-#include "rise_origin/utils/rs_exception.h"
 #include "rs_world_hdf5_recorder.h"
+
+#include "rise_origin/utils/rs_exception.h"
 
 #if !H5_VERSION_GE(1, 10, 1)
 #error "Minimum HDF5 version required is 1.10.1"

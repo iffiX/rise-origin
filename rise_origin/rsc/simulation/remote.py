@@ -141,8 +141,12 @@ class Remote(RSC_SimulationRemote):
             sends the latest and never waits.
         bind_address: Network address the server listens on.
         port: Network port the server listens on.
-        client_timeout_seconds: Seconds a synchronous step waits before treating
-            the client as dead and dropping it.
+        control_timeout_seconds: Seconds one synchronous step waits for a client's
+            control before stepping without it.
+        heartbeat_interval_seconds: Seconds a quiet connection waits before sending
+            a heartbeat.
+        heartbeat_timeout_seconds: Seconds without a frame before the other end is
+            taken as gone.
         security: Optional channel encryption.
         codec: How records and signals are turned into bytes.
     """
@@ -154,7 +158,9 @@ class Remote(RSC_SimulationRemote):
         is_synchronous: Optional[bool] = None,
         bind_address: Optional[str] = None,
         port: Optional[int] = None,
-        client_timeout_seconds: Optional[float] = None,
+        control_timeout_seconds: Optional[float] = None,
+        heartbeat_interval_seconds: Optional[float] = None,
+        heartbeat_timeout_seconds: Optional[float] = None,
         security: Optional[RemoteSecurity] = None,
         codec: Optional[RemoteCodec] = None,
     ) -> None:
@@ -165,7 +171,9 @@ class Remote(RSC_SimulationRemote):
             is_synchronous=is_synchronous,
             bind_address=bind_address,
             port=port,
-            client_timeout_seconds=client_timeout_seconds,
+            control_timeout_seconds=control_timeout_seconds,
+            heartbeat_interval_seconds=heartbeat_interval_seconds,
+            heartbeat_timeout_seconds=heartbeat_timeout_seconds,
             security=security,
             codec=codec,
         )

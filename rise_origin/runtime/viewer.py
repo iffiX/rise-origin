@@ -150,7 +150,6 @@ class Viewer:
             camera_min_distance,
             camera_max_distance,
             camera_zoom_factor,
-            self._is_remote,
         )
         self._keys: set = set()
         self._is_stop_requested = False

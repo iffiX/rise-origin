@@ -61,7 +61,7 @@ class RS_World {
     std::mutex recorder_sync_mutex;
     std::condition_variable recorder_sync_cv;
 
-    /// Registered callback controllers, keyed by name.
+    /// Registered controllers, keyed by name.
     std::unordered_map<std::string, rsc::RSC_ControllerVariant> controllers;
     std::mutex controllers_mutex;
     std::unordered_map<std::string, RIndex> controller_gids;
@@ -113,7 +113,8 @@ class RS_World {
     void waitForEnd();
 
     /**
-     * @brief Block until the status differs from last_status, then return the status it reached.
+     * @brief Block until the status differs from last_status or the world ends, then return the
+     *        status it reached.
      */
     RSE_WorldStatus waitForStatusChange(const RSE_WorldStatus &last_status);
 
@@ -227,7 +228,7 @@ class RS_World {
      *****************************************************************/
 
     /**
-     * @brief Register a callback controller from the variant.
+     * @brief Register a controller from the variant.
      * @throws RS_InvalidCharacterizationException if the characterization is not valid.
      * @throws RS_DuplicateException if a controller already carries the name.
      */

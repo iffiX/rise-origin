@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Muhan Li (iffi/iffiX)
 
-#include "rise_origin/core/kernel/rs_kernel_manager.h"
 #include "rs_world_raw_handle.h"
+
+#include "rise_origin/core/kernel/rs_kernel_manager.h"
 
 using namespace std;
 using namespace rise::rsc;
@@ -11,13 +12,24 @@ namespace rise {
 
 RS_WorldRawHandle::RS_WorldRawHandle(const std::shared_ptr<RS_World>& world) : _world(world) {}
 
+/*****************************************************************
+ * Identity
+ *****************************************************************/
 std::string RS_WorldRawHandle::name() { return _world->name; }
 
+/*****************************************************************
+ * Info
+ *****************************************************************/
 std::string RS_WorldRawHandle::getInfo(const std::string& info_name) {
     if (_world->waitForLive()) return _world->kernel_manager->getInfo(info_name);
     return "";
 }
 
+bool RS_WorldRawHandle::isLocal() { return true; }
+
+/*****************************************************************
+ * State
+ *****************************************************************/
 bool RS_WorldRawHandle::isPending() {
     auto [status, status_info] = _world->getStatusAndStatusInfo();
     return status == RSE_WORLD_UNINITIALIZED || status == RSE_WORLD_INITIALIZING;
@@ -69,6 +81,9 @@ RSE_WorldStatus RS_WorldRawHandle::waitForStatusChange(RSE_WorldStatus last_stat
     return _world->waitForStatusChange(last_status);
 }
 
+/*****************************************************************
+ * Messages
+ *****************************************************************/
 RBigIndex RS_WorldRawHandle::getNewestMessageIndex() { return _world->getNewestMessageIndex(); }
 
 RBigIndex RS_WorldRawHandle::getOldestMessageIndex() { return _world->getOldestMessageIndex(); }
@@ -92,6 +107,9 @@ void RS_WorldRawHandle::setMessageBufferSize(RSize max_messages) {
     _world->setMessageBufferSize(max_messages);
 }
 
+/*****************************************************************
+ * Modification transactions
+ *****************************************************************/
 void RS_WorldRawHandle::beginModificationTransaction() {
     // released by endModificationTransaction() so the span stays contiguous
     _world->api_mutex.lock();
@@ -108,6 +126,9 @@ void RS_WorldRawHandle::endModificationTransaction() {
     _world->api_mutex.unlock();
 }
 
+/*****************************************************************
+ * Root
+ *****************************************************************/
 RSC_World RS_WorldRawHandle::getWorld() {
     if (!_world->waitForLive()) return {};
     RSC_World world = _world->kernel_manager->getWorld();
@@ -156,6 +177,9 @@ RS_WorldTask RS_WorldRawHandle::setSimulation(const RSC_Simulation& simulation) 
     return _world->kernel_manager->setSimulationRSC(simulation);
 }
 
+/*****************************************************************
+ * Resource
+ *****************************************************************/
 RS_WorldTask RS_WorldRawHandle::addResource(const RSC_ResourceVariant& resource) {
     std::lock_guard api_lock(_world->api_mutex);
     if (!_world->waitForLive())
@@ -190,6 +214,9 @@ std::string RS_WorldRawHandle::findResourceName(RIndex gid) {
     return "";
 }
 
+/*****************************************************************
+ * Essence
+ *****************************************************************/
 RS_WorldTask RS_WorldRawHandle::addEssence(const RSC_EssenceVariant& essence) {
     std::lock_guard api_lock(_world->api_mutex);
     if (!_world->waitForLive())
@@ -237,6 +264,9 @@ std::string RS_WorldRawHandle::findEssenceName(RIndex gid) {
     return "";
 }
 
+/*****************************************************************
+ * Entity
+ *****************************************************************/
 RS_WorldTask RS_WorldRawHandle::addEntity(const RSC_EntityVariant& entity) {
     std::lock_guard api_lock(_world->api_mutex);
     if (!_world->waitForLive())
@@ -290,6 +320,9 @@ std::string RS_WorldRawHandle::findEntityName(RIndex gid) {
     return "";
 }
 
+/*****************************************************************
+ * Record
+ *****************************************************************/
 RS_WorldTask RS_WorldRawHandle::addRecord(const RSC_RecordVariant& record) {
     std::lock_guard api_lock(_world->api_mutex);
     if (!_world->waitForLive())
@@ -324,6 +357,9 @@ std::string RS_WorldRawHandle::findRecordName(RIndex gid) {
     return "";
 }
 
+/*****************************************************************
+ * Signal
+ *****************************************************************/
 RS_WorldTask RS_WorldRawHandle::addSignal(const RSC_SignalVariant& signal) {
     std::lock_guard api_lock(_world->api_mutex);
     if (!_world->waitForLive())
@@ -358,6 +394,9 @@ std::string RS_WorldRawHandle::findSignalName(RIndex gid) {
     return "";
 }
 
+/*****************************************************************
+ * Recorder
+ *****************************************************************/
 RS_WorldTask RS_WorldRawHandle::addRecorder(const RSC_RecorderVariant& recorder) {
     std::lock_guard api_lock(_world->api_mutex);
     if (!_world->waitForLive())
@@ -397,6 +436,9 @@ std::string RS_WorldRawHandle::findRecorderName(RIndex gid) {
     return "";
 }
 
+/*****************************************************************
+ * Controller
+ *****************************************************************/
 RS_WorldTask RS_WorldRawHandle::addController(const RSC_ControllerVariant& controller) {
     std::lock_guard api_lock(_world->api_mutex);
     if (!_world->waitForLive())

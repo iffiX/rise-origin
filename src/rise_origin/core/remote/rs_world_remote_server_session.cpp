@@ -3,158 +3,68 @@
 
 #include "rs_world_remote_server_session.h"
 
-#include <array>
-#include <boost/asio/read.hpp>
-#include <boost/asio/write.hpp>
 #include <chrono>
+#include <cstring>
 
-#include "rise_origin/rsc/rs_rsc_archive.h"
-#include "rise_origin/utils/serialization/rs_fast_serialization.h"
 #include "rise_origin/utils/string/rs_format.h"
-#include "rise_origin/utils/version/rs_version.h"
+#include "rs_world_remote_server.h"
 
 namespace rise {
 
-/// Bytes a reader takes at a time, so a long payload keeps saying the other end is still there.
-inline constexpr RBigSize RS_WORLD_REMOTE_READ_CHUNK_SIZE = 1 << 18;
-
 RS_WorldRemoteServerSession::RS_WorldRemoteServerSession(
     RBigIndex id,
-    boost::asio::ip::tcp::socket socket,
-    boost::asio::ssl::context *tls_context,
     const rsc::RSC_SimulationRemote &config,
     RS_MemoryProvider *host_provider,
-    RS_WorldUserDatabase *user_database
+    RS_WorldRemoteServer *server
 )
     : _id(id),
       _host_provider(host_provider),
-      _user_database(user_database),
-      _socket(std::move(socket)),
-      _codec(config.codec, host_provider),
-      _is_encoding_enabled(config.codec.is_encoding_enabled),
-      _video_encode_min_pixel_num(config.codec.video_encode_min_pixel_num),
-      _video_encode_thread_num(config.codec.video_encoder
-                                   .as<rsc::RSC_SimulationRemoteVideoEncoderSoftwareAv1>()
-                                   .thread_num),
-      _client_timeout_seconds(config.client_timeout_seconds),
-      _send_pack{RS_NdMemory<RByte>(0, host_provider), RS_NdMemory<RByte>(0, host_provider)},
-      _tls_context(tls_context),
-      _recv_pack(0, host_provider) {}
+      _server(server),
+      _codec(config.codec, host_provider) {}
 
 void RS_WorldRemoteServerSession::init() {
     if (logging::get("root")) {
         _logger = logging::get("root")->clone(format("world remote session {}", _id));
     }
+    for (Pack &pack : _send_packs) pack.memory = RS_NdMemory<RByte>(0, _host_provider);
+    for (Pack &pack : _recv_packs) pack.memory = RS_NdMemory<RByte>(0, _host_provider);
+}
 
-    // A client that vanished without closing says nothing at all, so the kernel is asked to probe
-    // for it and the reader is told by the failing read rather than waiting on it for ever.
-    boost::system::error_code keep_alive_error;
-    _socket.set_option(boost::asio::socket_base::keep_alive(true), keep_alive_error);
-    _setLastReadTime();
-
-    // Securing the connection is the first thing said over it, and it is done here rather than in
-    // the constructor so that a client which cannot be secured is refused instead of ending the
-    // thread that accepted it.
-    if (_tls_context != nullptr) {
-        _tls_stream = std::make_unique<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>>(
-            _socket, *_tls_context
-        );
-        boost::system::error_code error;
-        _tls_stream->handshake(boost::asio::ssl::stream_base::server, error);
-        if (error) {
-            RS_THROW(
-                RS_CommunicationException("Cannot secure the connection: {}", error.message())
-            );
-        }
-    }
-
-    _write_queue = std::make_unique<RS_ThreadQueue>();
-    _encode_queue = std::make_unique<RS_ThreadQueue>();
-    _handle_queue = std::make_unique<RS_ThreadQueue>();
-    _task_queue = std::make_unique<RS_ThreadQueue>();
-    _ownership_queue = std::make_unique<RS_ThreadQueue>();
+void RS_WorldRemoteServerSession::start(const std::string &user_name, RSE_WorldUserType user_type) {
+    _user_name = user_name;
+    _user_type = user_type;
     _is_connected = true;
 }
 
-void RS_WorldRemoteServerSession::start(
-    const std::shared_ptr<RS_WorldHandle> &handle,
-    const std::string &user_name,
-    RSE_WorldSessionScope scope,
-    std::function<void()> on_disconnect
-) {
-    _user_name = user_name;
-    _on_disconnect = std::move(on_disconnect);
-    RS_WorldUserOwnership ownership = _user_database->findOwnership(user_name);
-
-    // The client starts owning what it left behind, so coming back lands it on its own objects
-    // rather than on a name it can no longer make.
-    _handle = std::make_shared<RS_WorldSessionHandle>(
-        handle,
-        scope,
-        ownership.resources,
-        ownership.essences,
-        ownership.entities,
-        ownership.records,
-        ownership.signals,
-        ownership.recorders,
-        ownership.controllers
-    );
-    for (const std::string &name : ownership.entities) {
-        try {
-            _handle->unfreezeEntity(name);
-        } catch (const std::exception &error) {
-            RS_LOG(_logger, warn, "Cannot unfreeze entity [{}]: {}.", name, error.what());
-        }
-    }
-
-    RS_WorldRemoteServerHello answer;
-    answer.session_id = _id;
-    answer.engine_version = RS_ENGINE_VERSION;
-    answer.is_encoding_enabled = _is_encoding_enabled;
-    answer.video_encode_min_pixel_num = _video_encode_min_pixel_num;
-    answer.video_encode_thread_num = _video_encode_thread_num;
-    answer.status = RIndex(_handle->getStatus());
-    answer.message_buffer_size = _handle->getMessageBufferSize();
-    for (const RS_WorldMessage &message : _handle->getMessagesMatching()) {
-        answer.message.push_back(_getMessageData(message));
-    }
-
-    RS_Bytes payload;
-    RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
-    serializer("hello", answer);
-    if (!_writeMessage(RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDSHAKE, 0, payload)) {
-        RS_THROW(RS_CommunicationException("Cannot answer the handshake of '{}'", user_name));
-    }
-
-    _read_thread = std::thread(&RS_WorldRemoteServerSession::_readThreadFunc, this);
-}
-
 void RS_WorldRemoteServerSession::stop() {
-    // The reader clears the connected flag the moment the socket closes, so the teardown is guarded
-    // by its own flag rather than by that one.
-    if (_is_stopped.exchange(true)) return;
     _is_connected = false;
 
-    _closeSocket();
-    _recv_ready.notify_all();
+    // The step sleeps under this lock, so it is taken before the wake to make sure the step is
+    // either already waiting or has not read the flag yet.
+    std::lock_guard lock(_buffer_mutex);
+    _buffer_ready_cv.notify_all();
 }
 
 void RS_WorldRemoteServerSession::free() {
-    if (_read_thread.joinable()) _read_thread.join();
+    // A task encodes into the buffers this gives up, so they stay until it is done.
+    {
+        std::unique_lock lock(_buffer_mutex);
+        _buffer_ready_cv.wait(lock, [this] { return _running_buffer_operation_num == 0; });
 
-    // The socket is closed by now, so a frame still waiting would only fail; each queue drops what
-    // it holds and its own destructor waits for the one task already running.
-    if (_write_queue) _write_queue->clear();
-    if (_encode_queue) _encode_queue->clear();
-    if (_handle_queue) _handle_queue->clear();
-    if (_task_queue) _task_queue->clear();
-    _write_queue.reset();
-    _encode_queue.reset();
-    _handle_queue.reset();
-    _task_queue.reset();
-    _ownership_queue.reset();
+        for (Pack &pack : _send_packs) {
+            pack.memory = RS_NdMemory<RByte>();
+            pack.state = PackState::FREE;
+        }
+        for (Pack &pack : _recv_packs) {
+            pack.memory = RS_NdMemory<RByte>();
+            pack.state = PackState::FREE;
+        }
+    }
 
-    _freezeOwnedEntities();
+    std::lock_guard lock(_transaction_mutex);
+    _is_transaction_open = false;
+    _transaction_requests.clear();
+    _transaction_rsc_names.clear();
 }
 
 bool RS_WorldRemoteServerSession::isConnected() const { return _is_connected; }
@@ -163,805 +73,414 @@ RBigIndex RS_WorldRemoteServerSession::getId() const { return _id; }
 
 const std::string &RS_WorldRemoteServerSession::getUserName() const { return _user_name; }
 
-std::string RS_WorldRemoteServerSession::getError() const {
-    std::lock_guard lock(_error_mutex);
-    return _error;
-}
+RSE_WorldUserType RS_WorldRemoteServerSession::getUserType() const { return _user_type; }
 
-RS_WorldRemoteClientHello RS_WorldRemoteServerSession::readHello() {
-    RS_WorldRemoteMessageHeader header;
-    if (!_readMessage(header, _recv_pack)) {
-        RS_THROW(RS_CommunicationException("Cannot read the hello of client {}", _id));
-    }
-
-    RS_WorldRemoteClientHello hello;
-    RS_FastDeserializer deserializer;
-    deserializer.setData(RS_BytesView(_recv_pack.toMemoryPtr().as<RByte>(), _recv_pack.size()));
-    deserializer("hello", hello);
-
-    RS_Version client_version;
-    RS_Version server_version;
-    client_version.fromString(hello.engine_version);
-    server_version.fromString(RS_ENGINE_VERSION);
-    if (client_version.major != server_version.major ||
-        client_version.minor != server_version.minor) {
-        RS_THROW(RS_CommunicationException(
-            "Client engine version [{}] cannot be served by [{}]",
-            hello.engine_version,
-            RS_ENGINE_VERSION
-        ));
-    }
-    return hello;
-}
-
-void RS_WorldRemoteServerSession::sendStatus(RSE_WorldStatus status) {
-    RS_WorldRemoteStatus data;
-    data.status = RIndex(status);
-
-    RS_Bytes payload;
-    RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
-    serializer("status", data);
-
-    _queueWriteMessage(RSE_WORLD_REMOTE_MESSAGE_TYPE_STATUS, 0, std::move(payload));
-}
-
-void RS_WorldRemoteServerSession::sendMessages(const std::vector<RS_WorldMessage> &messages) {
-    if (messages.empty()) return;
-
-    RS_WorldRemoteHandleMessageResult data;
-    for (const RS_WorldMessage &message : messages)
-        data.message.push_back(_getMessageData(message));
-
-    RS_Bytes payload;
-    RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
-    serializer("message", data);
-
-    _queueWriteMessage(RSE_WORLD_REMOTE_MESSAGE_TYPE_MESSAGE, 0, std::move(payload));
-}
-
-std::future<bool> RS_WorldRemoteServerSession::sendControl(
+std::future<RSE_RemoteServerSessionSendControlState> RS_WorldRemoteServerSession::sendControl(
     RBigFloat time,
-    const std::vector<RS_WorldController> &controllers
+    const std::vector<RS_WorldController> &controllers,
+    bool is_snapshot_needed
 ) {
-    // The controllers are read on the encoding thread while the caller waits on this future, which
-    // is what lets every session pack its own step at once instead of one after another.
-    return _encode_queue->submitTask([this, time, &controllers]() -> bool {
-        if (!_is_connected) return false;
+    auto answer = std::make_shared<std::promise<RSE_RemoteServerSessionSendControlState>>();
+    std::future<RSE_RemoteServerSessionSendControlState> send_state = answer->get_future();
+    // In asynchronous mode the answer goes out before the encode, so an encode that failed is
+    // reported on the step that follows instead of never.
+    std::unique_lock lock(_buffer_mutex);
+    if (!_is_connected || _has_encoding_failure) {
+        answer->set_value(RSE_REMOTE_SERVER_SESSION_SEND_CONTROL_FAILED);
+        return send_state;
+    }
 
-        // Every step is where a client that stopped feeding its transaction is noticed, so nothing
-        // has to keep a clock of its own.
-        _dropStaleTransaction();
-        _getOwnedControllers(controllers);
+    // The task needs the buffers, so it holds an operation to prevent a free.
+    auto operation = std::make_shared<BufferOperation>(this);
+    lock.unlock();
 
-        // Find a not used pack slot, or replace a waiting one that is still not sent.
-        RIndex fill_index = RS_NULL_INDEX;
-        {
-            std::lock_guard lock(_send_mutex);
-            for (RIndex i = 0; i < 2; i++) {
-                if (_send_pack_state[i] == PackState::FREE) fill_index = i;
+    _server->submitControlTask([this, time, &controllers, is_snapshot_needed, answer, operation] {
+        if (!is_snapshot_needed) {
+            // The caller waits on the answer, so the codec reads the engine's memory right here.
+            answer->set_value(_encodeControl(time, controllers));
+        } else {
+            // A session has one codec, so it encodes one step at a time. A step that finds the
+            // last encode still running is dropped, which leaves the client the newest step this
+            // encoder can keep up with.
+            bool is_encoding = false;
+            {
+                std::lock_guard lock(_buffer_mutex);
+                is_encoding = _is_encoding;
+                if (!is_encoding) _is_encoding = true;
             }
-            if (fill_index == RS_NULL_INDEX) {
-                for (RIndex i = 0; i < 2; i++) {
-                    if (_send_pack_state[i] == PackState::WAITING) fill_index = i;
-                }
-            }
-            if (fill_index == RS_NULL_INDEX) {
-                _setError("Every outgoing pack is busy");
-                return false;
-            }
-            _send_pack_state[fill_index] = PackState::FILLING;
-        }
 
-        try {
-            _codec.encodeServer(time, _owned_controller, _send_pack[fill_index]);
-        } catch (const std::exception &error) {
-            std::lock_guard lock(_send_mutex);
-            _send_pack_state[fill_index] = PackState::FREE;
-            _setError(format("Cannot pack the step: {}", error.what()));
-            return false;
-        }
+            if (is_encoding) {
+                RS_LOG(_logger, warn, "Encoding not finished, this step is dropped.");
+                answer->set_value(RSE_REMOTE_SERVER_SESSION_SEND_CONTROL_DROPPED);
+            } else {
+                StagingControllers staging;
+                bool is_taken = _copyControl(time, controllers, staging);
 
-        {
-            std::lock_guard lock(_send_mutex);
-            _send_pack_state[fill_index] = PackState::WAITING;
+                // The answer covers taking the step out of the engine's memory and nothing more,
+                // since the caller is let go before the encode. What the encode makes of the step
+                // is written to the log rather than answered.
+                answer->set_value(
+                    is_taken ? RSE_REMOTE_SERVER_SESSION_SEND_CONTROL_SUCCESS
+                             : RSE_REMOTE_SERVER_SESSION_SEND_CONTROL_FAILED
+                );
+                if (is_taken) _encodeControl(staging.time, staging.controllers);
+
+                std::lock_guard lock(_buffer_mutex);
+                _is_encoding = false;
+            }
         }
-        _queueWritePack();
-        return true;
+        operation->finish();
     });
-}
-
-bool RS_WorldRemoteServerSession::hasControl() const {
-    std::lock_guard lock(_recv_mutex);
-    return _has_recv_pack;
+    return send_state;
 }
 
 bool RS_WorldRemoteServerSession::waitControl(RFloat timeout_seconds) {
-    std::unique_lock lock(_recv_mutex);
-    return _recv_ready.wait_for(lock, std::chrono::duration<RFloat>(timeout_seconds), [this] {
-        return _has_recv_pack || !_is_connected;
-    }) && _has_recv_pack;
+    std::unique_lock lock(_buffer_mutex);
+    _buffer_ready_cv.wait_for(lock, std::chrono::duration<RFloat>(timeout_seconds), [this] {
+        return _findFirstPackIndexWithState(_recv_packs, PackState::READY) != RS_NULL_INDEX ||
+               !_is_connected;
+    });
+    return _findFirstPackIndexWithState(_recv_packs, PackState::READY) != RS_NULL_INDEX;
 }
 
-bool RS_WorldRemoteServerSession::recvControl(std::vector<RS_WorldController> &controllers) {
-    // The read thread rebinds _recv_pack under the lock, make a stable reference first.
-    RS_NdMemory<RByte> pack;
-    {
-        std::lock_guard lock(_recv_mutex);
-        if (!_has_recv_pack) return false;
-        _has_recv_pack = false;
-        pack = _recv_pack;
+std::future<bool> RS_WorldRemoteServerSession::recvControl(
+    std::vector<RS_WorldController> &controllers
+) {
+    auto answer = std::make_shared<std::promise<bool>>();
+    std::future<bool> is_read = answer->get_future();
+    std::unique_lock lock(_buffer_mutex);
+    if (!_is_connected) {
+        answer->set_value(false);
+        return is_read;
     }
 
-    _getOwnedControllers(controllers);
-    if (_owned_controller.empty()) return true;
+    // The task needs the buffers, so it holds an operation to prevent a free.
+    auto operation = std::make_shared<BufferOperation>(this);
+    lock.unlock();
+
+    _server->submitControlTask([this, &controllers, answer, operation] {
+        answer->set_value(_decodeControl(controllers));
+
+        operation->finish();
+    });
+    return is_read;
+}
+
+RIndex RS_WorldRemoteServerSession::takeSendPack(RS_NdMemory<RByte> &pack) {
+    std::lock_guard lock(_buffer_mutex);
+    RIndex index = _takeNewestReadyPackIndex(_send_packs);
+    if (index == RS_NULL_INDEX) return RS_NULL_INDEX;
+
+    // The memory is shared rather than copied, so the caller keeps the bytes alive for as long as
+    // it holds them, and the state keeps the encoder off them.
+    pack = _send_packs[index].memory;
+    return index;
+}
+
+void RS_WorldRemoteServerSession::freeSendPack(RIndex index) {
+    if (index == RS_NULL_INDEX) return;
+    std::lock_guard lock(_buffer_mutex);
+    _send_packs[index].state = PackState::FREE;
+}
+
+void RS_WorldRemoteServerSession::putRecvPack(const RByte *data, RBigSize size) {
+    std::unique_lock lock(_buffer_mutex);
+    RIndex index = _takeWritablePackIndex(_recv_packs);
+    if (index == RS_NULL_INDEX) {
+        RS_LOG(_logger, warn, "Both control packs are being read, this one is dropped.");
+        return;
+    }
+    BufferOperation operation(this);
+    lock.unlock();
+
+    _recv_packs[index].memory.resize(size, false);
+    if (size > 0) std::memcpy(_recv_packs[index].memory.toMemoryPtr().as<RByte>(), data, size);
+
+    lock.lock();
+    _recv_packs[index].state = PackState::READY;
+    _recv_packs[index].ready_order = _next_ready_order++;
+    operation.finishWithoutLock();
+}
+
+void RS_WorldRemoteServerSession::putHandleRequest(
+    RBigIndex request_id,
+    const RS_WorldRemoteHandleParsedRequest &request
+) {
+    if (request.method == "beginModificationTransaction") {
+        {
+            std::lock_guard lock(_transaction_mutex);
+            _is_transaction_open = true;
+            _transaction_requests.clear();
+            _transaction_rsc_names.clear();
+        }
+        _server->answerHandleRequest(_id, request_id, "");
+        return;
+    }
+
+    if (request.method == "endModificationTransaction") {
+        std::deque<std::pair<RBigIndex, RS_WorldRemoteHandleParsedRequest>> transaction_requests;
+        {
+            std::lock_guard lock(_transaction_mutex);
+            _is_transaction_open = false;
+            transaction_requests.swap(_transaction_requests);
+            _transaction_rsc_names.clear();
+        }
+        _server->submitHandleTransaction(_id, request_id, std::move(transaction_requests));
+        return;
+    }
+
+    bool is_full = false;
+    bool is_in_transaction = false;
+    bool is_name_in_transaction = false;
+    {
+        std::lock_guard lock(_transaction_mutex);
+        if (_is_transaction_open) {
+            std::string name = RS_WorldRemoteServer::getHandleRequestRSCName(request);
+            if (RS_WorldRemoteServer::isHandleRequestWorldChangingCommand(request.method)) {
+                is_full = _transaction_requests.size() >= RS_WORLD_TRANSACTION_MAX_SIZE;
+                is_in_transaction = !is_full;
+                if (is_in_transaction) {
+                    _transaction_requests.emplace_back(request_id, request);
+                    if (!name.empty()) _transaction_rsc_names.insert(std::move(name));
+                }
+            } else {
+                // A read goes through, since holding it would leave the client waiting for an
+                // answer it must send the end to get. What the transaction is changing reads as
+                // not there, the way a staged name reads on the world itself.
+                is_name_in_transaction = !name.empty() && _transaction_rsc_names.count(name) > 0;
+            }
+        }
+    }
+
+    if (is_name_in_transaction) {
+        _server->answerHandleRequestAbsent(_id, request_id, request);
+        return;
+    }
+    if (is_full) {
+        _server->answerHandleRequest(
+            _id,
+            request_id,
+            format("A transaction holds at most {} calls", RS_WORLD_TRANSACTION_MAX_SIZE)
+        );
+        return;
+    }
+    if (is_in_transaction) return;
+
+    _server->submitHandleRequest(_id, request_id, request);
+}
+
+RS_WorldRemoteServerSession::BufferOperation::BufferOperation(RS_WorldRemoteServerSession *session)
+    : session(session) {
+    session->_running_buffer_operation_num++;
+}
+
+RS_WorldRemoteServerSession::BufferOperation::~BufferOperation() { finish(); }
+
+void RS_WorldRemoteServerSession::BufferOperation::finish() {
+    if (is_finished) return;
+    std::lock_guard lock(session->_buffer_mutex);
+    finishWithoutLock();
+}
+
+void RS_WorldRemoteServerSession::BufferOperation::finishWithoutLock() {
+    if (is_finished) return;
+    is_finished = true;
+    session->_running_buffer_operation_num--;
+    session->_buffer_ready_cv.notify_all();
+}
+
+bool RS_WorldRemoteServerSession::_copyControl(
+    RBigFloat time,
+    const std::vector<RS_WorldController> &controllers,
+    StagingControllers &staging
+) {
+    staging.time = time;
+
+    RBigSize staging_size = 0;
+    for (const RS_WorldController &controller : controllers) {
+        for (const RS_WorldRecordVariant &record : controller.records) {
+            staging_size += _getGroupSize(record, RS_WORLD_RECORD_ALIGN_SIZE);
+        }
+        for (const RS_WorldSignalVariant &signal : controller.signals) {
+            staging_size += _getGroupSize(signal, RS_WORLD_SIGNAL_ALIGN_SIZE);
+        }
+    }
 
     try {
-        _codec.decodeServer(pack, _owned_controller);
+        staging.memory = RS_NdMemory<RByte>(staging_size, _host_provider);
+
+        RBigSize offset = 0;
+        staging.controllers.reserve(controllers.size());
+        for (const RS_WorldController &controller : controllers) {
+            RS_WorldController copy;
+            copy.name = controller.name;
+            copy.records.reserve(controller.records.size());
+            copy.signals.reserve(controller.signals.size());
+
+            for (const RS_WorldRecordVariant &record : controller.records) {
+                RS_WorldRecordVariant target;
+                _copyGroup(record, target, staging.memory.toMemoryPtr() + offset);
+                offset += _getGroupSize(record, RS_WORLD_RECORD_ALIGN_SIZE);
+                copy.records.push_back(std::move(target));
+            }
+            for (const RS_WorldSignalVariant &signal : controller.signals) {
+                RS_WorldSignalVariant target;
+                _copyGroup(signal, target, staging.memory.toMemoryPtr() + offset);
+                offset += _getGroupSize(signal, RS_WORLD_SIGNAL_ALIGN_SIZE);
+                copy.signals.push_back(std::move(target));
+            }
+            staging.controllers.push_back(std::move(copy));
+        }
     } catch (const std::exception &error) {
-        _setError(format("Cannot read the control: {}", error.what()));
+        RS_LOG(_logger, warn, "Cannot take the step out: {}.", error.what());
         return false;
     }
     return true;
 }
 
-void RS_WorldRemoteServerSession::_readThreadFunc() {
-    while (_is_connected) {
-        RS_WorldRemoteMessageHeader header;
-        RS_NdMemory<RByte> payload(0, _host_provider);
-        if (!_readMessage(header, payload)) break;
-
-        if (header.type == RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_RESPONSE) {
-            std::lock_guard lock(_recv_mutex);
-            _recv_pack = payload;
-            _has_recv_pack = true;
-            _recv_ready.notify_one();
-        } else if (header.type == RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_REQUEST) {
-            RS_WorldRemoteHandleRequest request;
-            RS_FastDeserializer deserializer;
-            deserializer.setData(RS_BytesView(payload.toMemoryPtr().as<RByte>(), payload.size()));
-            deserializer("request", request);
-            // Handing the call to its own thread keeps this one free to take the client's control
-            // frame, which a synchronous step is waiting for while the call runs.
-            RBigIndex request_id = header.request_id;
-            _handle_queue->detachTask([this, request_id, request = std::move(request)] {
-                RS_LOG(_logger, debug, "Serving handle call {} [{}].", request_id, request.method);
-                _serveOrHoldHandleRequest(request_id, request);
-            });
-        }
-    }
-    RS_LOG(_logger, info, "Client disconnected.");
-    _is_connected = false;
-    _recv_ready.notify_all();
-    if (_on_disconnect) _on_disconnect();
-}
-
-void RS_WorldRemoteServerSession::_closeSocket() {
-    boost::system::error_code error;
-    _socket.shutdown(boost::asio::ip::tcp::socket::shutdown_both, error);
-    _socket.close(error);
-}
-
-void RS_WorldRemoteServerSession::_setError(const std::string &error) {
-    RS_LOG(_logger, warn, "{}.", error);
-    std::lock_guard lock(_error_mutex);
-    _error = error;
-}
-
-void RS_WorldRemoteServerSession::_setLastReadTime() {
-    _last_read_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                          std::chrono::steady_clock::now().time_since_epoch()
-    )
-                          .count();
-}
-
-bool RS_WorldRemoteServerSession::_readMessage(
-    RS_WorldRemoteMessageHeader &header,
-    RS_NdMemory<RByte> &payload
-) {
-    boost::system::error_code error;
-    if (_tls_stream != nullptr) {
-        boost::asio::read(*_tls_stream, boost::asio::buffer(&header, sizeof(header)), error);
-    } else {
-        boost::asio::read(_socket, boost::asio::buffer(&header, sizeof(header)), error);
-    }
-    if (error) return false;
-    _setLastReadTime();
-
-    payload.resize(header.size, false);
-    if (header.size == 0) return true;
-
-    RByte *data = payload.toMemoryPtr().as<RByte>();
-    for (RBigSize read_size = 0; read_size < header.size;) {
-        RBigSize chunk_size =
-            RS_MIN(RBigSize(RS_WORLD_REMOTE_READ_CHUNK_SIZE), header.size - read_size);
-        boost::asio::mutable_buffer buffer(data + read_size, chunk_size);
-        if (_tls_stream != nullptr) {
-            boost::asio::read(*_tls_stream, buffer, error);
-        } else {
-            boost::asio::read(_socket, buffer, error);
-        }
-        if (error) return false;
-        _setLastReadTime();
-        read_size += chunk_size;
-    }
-    return true;
-}
-
-bool RS_WorldRemoteServerSession::_writeMessage(
-    RSE_WorldRemoteMessageType type,
-    RBigIndex request_id,
-    const RS_Bytes &payload
-) {
-    RS_WorldRemoteMessageHeader header;
-    header.type = type;
-    header.request_id = request_id;
-    header.size = payload.size();
-
-    std::array<boost::asio::const_buffer, 2> buffer = {
-        boost::asio::buffer(&header, sizeof(header)),
-        boost::asio::buffer(payload.ptr(), payload.size())
-    };
-
-    boost::system::error_code error;
-    if (_tls_stream != nullptr) {
-        boost::asio::write(*_tls_stream, buffer, error);
-    } else {
-        boost::asio::write(_socket, buffer, error);
-    }
-    return !error;
-}
-
-void RS_WorldRemoteServerSession::_queueWriteMessage(
-    RSE_WorldRemoteMessageType type,
-    RBigIndex request_id,
-    RS_Bytes payload
-) {
-    if (!_write_queue) return;
-    _write_queue->detachTask([this, type, request_id, payload = std::move(payload)] {
-        if (_writeMessage(type, request_id, payload)) return;
-        _setError("The connection ended while sending");
-        _is_connected = false;
-        _recv_ready.notify_all();
-    });
-}
-
-void RS_WorldRemoteServerSession::_queueWritePack() {
-    if (!_write_queue) return;
-    _write_queue->detachTask([this] {
-        RIndex index = RS_NULL_INDEX;
-        {
-            std::lock_guard lock(_send_mutex);
-            for (RIndex i = 0; i < 2; i++) {
-                if (_send_pack_state[i] == PackState::WAITING) index = i;
-            }
-            // Both slots are either empty or being filled, so there is nothing to send.
-            if (index == RS_NULL_INDEX) return;
-            _send_pack_state[index] = PackState::SENDING;
-        }
-
-        RS_Bytes payload(_send_pack[index].toMemoryPtr().as<RByte>(), _send_pack[index].size());
-        bool is_written = _writeMessage(RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_REQUEST, 0, payload);
-
-        {
-            std::lock_guard lock(_send_mutex);
-            _send_pack_state[index] = PackState::FREE;
-        }
-        if (is_written) return;
-        _setError("The connection ended while sending the step");
-        _is_connected = false;
-        _recv_ready.notify_all();
-    });
-}
-
-void RS_WorldRemoteServerSession::_serveOrHoldHandleRequest(
-    RBigIndex request_id,
-    const RS_WorldRemoteHandleRequest &request
-) {
-    std::unique_lock lock(_transaction_mutex);
-
-    if (request.method == "beginModificationTransaction") {
-        _is_transaction_open = true;
-        _transaction_time = std::chrono::steady_clock::now();
-        _transaction_request.clear();
-        lock.unlock();
-
-        RS_WorldRemoteHandleResponse response;
-        response.is_ok = true;
-        _queueResponse(request_id, response);
-        return;
-    }
-
-    if (request.method == "endModificationTransaction") {
-        _is_transaction_open = false;
-        std::deque<std::pair<RBigIndex, RS_WorldRemoteHandleRequest>> held;
-        held.swap(_transaction_request);
-        lock.unlock();
-
-        _dispatchTransaction(held);
-
-        RS_WorldRemoteHandleResponse response;
-        response.is_ok = true;
-        _queueResponse(request_id, response);
-        return;
-    }
-
-    // Nothing a client says inside its transaction is acted on until it closes it, so its calls
-    // keep the order it made them in and the world sees them as one.
-    if (_is_transaction_open) {
-        _transaction_time = std::chrono::steady_clock::now();
-        _transaction_request.emplace_back(request_id, request);
-        return;
-    }
-    lock.unlock();
-
-    _serveHandleRequest(request_id, request);
-}
-
-void RS_WorldRemoteServerSession::_dispatchTransaction(
-    const std::deque<std::pair<RBigIndex, RS_WorldRemoteHandleRequest>> &held
-) {
-    if (held.empty()) return;
-
-    // The world's api lock is taken here and given up at the end of this call, so it is held for
-    // the dispatch and never for as long as a client takes to send its next word.
-    _handle->beginModificationTransaction();
-    for (const auto &[request_id, request] : held) _serveHandleRequest(request_id, request);
-    _handle->endModificationTransaction();
-}
-
-void RS_WorldRemoteServerSession::_dropStaleTransaction() {
-    std::deque<std::pair<RBigIndex, RS_WorldRemoteHandleRequest>> held;
-    {
-        std::lock_guard lock(_transaction_mutex);
-        if (!_is_transaction_open) return;
-
-        // A client in lockstep sends a control frame every step, so the wait is measured from what
-        // it last said about its transaction rather than from what it last sent.
-        std::chrono::duration<RFloat> waited = std::chrono::steady_clock::now() - _transaction_time;
-        if (waited.count() < _client_timeout_seconds) return;
-
-        _is_transaction_open = false;
-        held.swap(_transaction_request);
-    }
-
-    RS_LOG(_logger, warn, "Transaction of '{}' went stale and was dropped.", _user_name);
-    for (const auto &[request_id, request] : held) {
-        RS_WorldRemoteHandleResponse response;
-        response.is_ok = false;
-        response.error = "The transaction was dropped, since it was left open";
-        _queueResponse(request_id, response);
-    }
-}
-
-void RS_WorldRemoteServerSession::_serveHandleRequest(
-    RBigIndex request_id,
-    const RS_WorldRemoteHandleRequest &request
-) {
-    const std::string &method = request.method;
-    const RS_Bytes &bytes = request.argument;
-
-    RS_WorldRemoteHandleResponse response;
-    response.is_ok = true;
-    try {
-        // Identity and info.
-        if (method == "name") {
-            RS_WorldRemoteHandleStringResult result;
-            result.value = _handle->name();
-            response.result = _getResultBytes(result);
-        } else if (method == "getInfo") {
-            RS_WorldRemoteHandleStringResult result;
-            result.value =
-                _handle->getInfo(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name);
-            response.result = _getResultBytes(result);
-
-            // State. Reading and waiting on the status are answered by the client, off the
-            // status this session sends, so only the commands travel.
-        } else if (method == "pause") {
-            _handle->pause();
-        } else if (method == "resume") {
-            _handle->resume();
-        } else if (method == "terminate") {
-            _handle->terminate();
-
-            // Messages.
-        } else if (method == "setMessageBufferSize") {
-            _handle->setMessageBufferSize(
-                _getArgument<RS_WorldRemoteHandleSizeArgument>(bytes).size
-            );
-
-            // Modification transactions.
-        } else if (method == "beginModificationTransaction") {
-            _handle->beginModificationTransaction();
-        } else if (method == "endModificationTransaction") {
-            _handle->endModificationTransaction();
-
-            // Root.
-        } else if (method == "getWorld") {
-            RS_WorldRemoteHandleRSCResult result;
-            result.rsc = rsc::RS_RSCArchive::toBytesAny(_handle->getWorld());
-            response.result = _getResultBytes(result);
-        } else if (method == "getWorldCharacterizationNames") {
-            RS_WorldCharacterizationNames result = _handle->getWorldCharacterizationNames();
-            response.result = _getResultBytes(result);
-        } else if (method == "getModifiableCharacterizationNames") {
-            RS_WorldCharacterizationNames result = _handle->getModifiableCharacterizationNames();
-            response.result = _getResultBytes(result);
-        } else if (method == "getOwnedCharacterizationNames") {
-            RS_WorldCharacterizationNames result = _handle->getOwnedCharacterizationNames();
-            response.result = _getResultBytes(result);
-        } else if (method == "setSimulation") {
-            auto argument = _getArgument<RS_WorldRemoteHandleRSCArgument>(bytes);
-            _queueTask(
-                request_id,
-                _handle->setSimulation(
-                    rsc::RS_RSCArchive::fromBytes<rsc::RSC_Simulation>(argument.rsc.toView())
-                )
-            );
-            return;
-
-            // Resource.
-        } else if (method == "addResource") {
-            auto value = _getRSCArgument<rsc::RSC_ResourceVariant>(bytes);
-            std::string name = _getRSCName(value);
-            _checkOwnership(RSE_WORLD_USER_OBJECT_TYPE_RESOURCE, name);
-            RS_WorldTask task = _handle->addResource(value);
-            _queueResolveOwnership(RSE_WORLD_USER_OBJECT_TYPE_RESOURCE, name, task, true);
-            _queueTask(request_id, task);
-            return;
-        } else if (method == "removeResource") {
-            std::string name = _getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name;
-            RS_WorldTask task = _handle->removeResource(name);
-            _queueResolveOwnership(RSE_WORLD_USER_OBJECT_TYPE_RESOURCE, name, task, false);
-            _queueTask(request_id, task);
-            return;
-        } else if (method == "findResource") {
-            RS_WorldRemoteHandleRSCResult result;
-            result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                _handle->findResource(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name)
-            );
-            response.result = _getResultBytes(result);
-        } else if (method == "findResourceGID") {
-            RS_WorldRemoteHandleIndexResult result;
-            result.value = _handle->findResourceGID(
-                _getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name
-            );
-            response.result = _getResultBytes(result);
-        } else if (method == "findResourceName") {
-            RS_WorldRemoteHandleStringResult result;
-            result.value =
-                _handle->findResourceName(_getArgument<RS_WorldRemoteHandleGidArgument>(bytes).gid);
-            response.result = _getResultBytes(result);
-
-            // Essence.
-        } else if (method == "addEssence") {
-            auto value = _getRSCArgument<rsc::RSC_EssenceVariant>(bytes);
-            std::string name = _getRSCName(value);
-            _checkOwnership(RSE_WORLD_USER_OBJECT_TYPE_ESSENCE, name);
-            RS_WorldTask task = _handle->addEssence(value);
-            _queueResolveOwnership(RSE_WORLD_USER_OBJECT_TYPE_ESSENCE, name, task, true);
-            _queueTask(request_id, task);
-            return;
-        } else if (method == "updateEssence") {
-            auto argument = _getArgument<RS_WorldRemoteHandleNameAndRSCArgument>(bytes);
-            rsc::RSC_EssenceVariant essence;
-            rsc::RS_RSCArchive::fromBytesVariant(argument.rsc.toView(), essence);
-            _queueTask(request_id, _handle->updateEssence(argument.name, essence));
-            return;
-        } else if (method == "removeEssence") {
-            std::string name = _getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name;
-            RS_WorldTask task = _handle->removeEssence(name);
-            _queueResolveOwnership(RSE_WORLD_USER_OBJECT_TYPE_ESSENCE, name, task, false);
-            _queueTask(request_id, task);
-            return;
-        } else if (method == "findEssence") {
-            RS_WorldRemoteHandleRSCResult result;
-            result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                _handle->findEssence(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name)
-            );
-            response.result = _getResultBytes(result);
-        } else if (method == "findEssenceGID") {
-            RS_WorldRemoteHandleIndexResult result;
-            result.value =
-                _handle->findEssenceGID(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name);
-            response.result = _getResultBytes(result);
-        } else if (method == "findEssenceName") {
-            RS_WorldRemoteHandleStringResult result;
-            result.value =
-                _handle->findEssenceName(_getArgument<RS_WorldRemoteHandleGidArgument>(bytes).gid);
-            response.result = _getResultBytes(result);
-
-            // Entity.
-        } else if (method == "addEntity") {
-            auto value = _getRSCArgument<rsc::RSC_EntityVariant>(bytes);
-            std::string name = _getRSCName(value);
-            _checkOwnership(RSE_WORLD_USER_OBJECT_TYPE_ENTITY, name);
-            RS_WorldTask task = _handle->addEntity(value);
-            _queueResolveOwnership(RSE_WORLD_USER_OBJECT_TYPE_ENTITY, name, task, true);
-            _queueTask(request_id, task);
-            return;
-        } else if (method == "removeEntity") {
-            std::string name = _getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name;
-            RS_WorldTask task = _handle->removeEntity(name);
-            _queueResolveOwnership(RSE_WORLD_USER_OBJECT_TYPE_ENTITY, name, task, false);
-            _queueTask(request_id, task);
-            return;
-        } else if (method == "freezeEntity") {
-            _queueTask(
-                request_id,
-                _handle->freezeEntity(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name)
-            );
-            return;
-        } else if (method == "unfreezeEntity") {
-            _queueTask(
-                request_id,
-                _handle->unfreezeEntity(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name)
-            );
-            return;
-        } else if (method == "findEntity") {
-            RS_WorldRemoteHandleRSCResult result;
-            result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                _handle->findEntity(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name)
-            );
-            response.result = _getResultBytes(result);
-        } else if (method == "isEntityFrozen") {
-            RS_WorldRemoteHandleBoolResult result;
-            result.value =
-                _handle->isEntityFrozen(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name);
-            response.result = _getResultBytes(result);
-        } else if (method == "findEntityGID") {
-            RS_WorldRemoteHandleIndexResult result;
-            result.value =
-                _handle->findEntityGID(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name);
-            response.result = _getResultBytes(result);
-        } else if (method == "findEntityName") {
-            RS_WorldRemoteHandleStringResult result;
-            result.value =
-                _handle->findEntityName(_getArgument<RS_WorldRemoteHandleGidArgument>(bytes).gid);
-            response.result = _getResultBytes(result);
-
-            // Record.
-        } else if (method == "addRecord") {
-            auto value = _getRSCArgument<rsc::RSC_RecordVariant>(bytes);
-            std::string name = _getRSCName(value);
-            _checkOwnership(RSE_WORLD_USER_OBJECT_TYPE_RECORD, name);
-            RS_WorldTask task = _handle->addRecord(value);
-            _queueResolveOwnership(RSE_WORLD_USER_OBJECT_TYPE_RECORD, name, task, true);
-            _queueTask(request_id, task);
-            return;
-        } else if (method == "removeRecord") {
-            std::string name = _getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name;
-            RS_WorldTask task = _handle->removeRecord(name);
-            _queueResolveOwnership(RSE_WORLD_USER_OBJECT_TYPE_RECORD, name, task, false);
-            _queueTask(request_id, task);
-            return;
-        } else if (method == "findRecord") {
-            RS_WorldRemoteHandleRSCResult result;
-            result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                _handle->findRecord(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name)
-            );
-            response.result = _getResultBytes(result);
-        } else if (method == "findRecordGID") {
-            RS_WorldRemoteHandleIndexResult result;
-            result.value =
-                _handle->findRecordGID(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name);
-            response.result = _getResultBytes(result);
-        } else if (method == "findRecordName") {
-            RS_WorldRemoteHandleStringResult result;
-            result.value =
-                _handle->findRecordName(_getArgument<RS_WorldRemoteHandleGidArgument>(bytes).gid);
-            response.result = _getResultBytes(result);
-
-            // Signal.
-        } else if (method == "addSignal") {
-            auto value = _getRSCArgument<rsc::RSC_SignalVariant>(bytes);
-            std::string name = _getRSCName(value);
-            _checkOwnership(RSE_WORLD_USER_OBJECT_TYPE_SIGNAL, name);
-            RS_WorldTask task = _handle->addSignal(value);
-            _queueResolveOwnership(RSE_WORLD_USER_OBJECT_TYPE_SIGNAL, name, task, true);
-            _queueTask(request_id, task);
-            return;
-        } else if (method == "removeSignal") {
-            std::string name = _getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name;
-            RS_WorldTask task = _handle->removeSignal(name);
-            _queueResolveOwnership(RSE_WORLD_USER_OBJECT_TYPE_SIGNAL, name, task, false);
-            _queueTask(request_id, task);
-            return;
-        } else if (method == "findSignal") {
-            RS_WorldRemoteHandleRSCResult result;
-            result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                _handle->findSignal(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name)
-            );
-            response.result = _getResultBytes(result);
-        } else if (method == "findSignalGID") {
-            RS_WorldRemoteHandleIndexResult result;
-            result.value =
-                _handle->findSignalGID(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name);
-            response.result = _getResultBytes(result);
-        } else if (method == "findSignalName") {
-            RS_WorldRemoteHandleStringResult result;
-            result.value =
-                _handle->findSignalName(_getArgument<RS_WorldRemoteHandleGidArgument>(bytes).gid);
-            response.result = _getResultBytes(result);
-
-            // Recorder.
-        } else if (method == "addRecorder") {
-            auto value = _getRSCArgument<rsc::RSC_RecorderVariant>(bytes);
-            std::string name = _getRSCName(value);
-            _checkOwnership(RSE_WORLD_USER_OBJECT_TYPE_RECORDER, name);
-            RS_WorldTask task = _handle->addRecorder(value);
-            _queueResolveOwnership(RSE_WORLD_USER_OBJECT_TYPE_RECORDER, name, task, true);
-            _queueTask(request_id, task);
-            return;
-        } else if (method == "removeRecorder") {
-            std::string name = _getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name;
-            RS_WorldTask task = _handle->removeRecorder(name);
-            _queueResolveOwnership(RSE_WORLD_USER_OBJECT_TYPE_RECORDER, name, task, false);
-            _queueTask(request_id, task);
-            return;
-        } else if (method == "findRecorder") {
-            RS_WorldRemoteHandleRSCResult result;
-            result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                _handle->findRecorder(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name)
-            );
-            response.result = _getResultBytes(result);
-        } else if (method == "findRecorderGID") {
-            RS_WorldRemoteHandleIndexResult result;
-            result.value = _handle->findRecorderGID(
-                _getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name
-            );
-            response.result = _getResultBytes(result);
-        } else if (method == "findRecorderName") {
-            RS_WorldRemoteHandleStringResult result;
-            result.value =
-                _handle->findRecorderName(_getArgument<RS_WorldRemoteHandleGidArgument>(bytes).gid);
-            response.result = _getResultBytes(result);
-
-            // Controller.
-        } else if (method == "addController") {
-            auto controller = _getRSCArgument<rsc::RSC_ControllerVariant>(bytes);
-            std::string name = _getRSCName(controller);
-            _checkOwnership(RSE_WORLD_USER_OBJECT_TYPE_CONTROLLER, name);
-            RS_WorldTask task = _handle->addController(controller);
-            _queueResolveOwnership(RSE_WORLD_USER_OBJECT_TYPE_CONTROLLER, name, task, true);
-            _queueTask(request_id, task);
-            return;
-        } else if (method == "removeController") {
-            std::string name = _getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name;
-            RS_WorldTask task = _handle->removeController(name);
-            _queueResolveOwnership(RSE_WORLD_USER_OBJECT_TYPE_CONTROLLER, name, task, false);
-            _queueTask(request_id, task);
-            return;
-        } else if (method == "findController") {
-            RS_WorldRemoteHandleRSCResult result;
-            result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                _handle->findController(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name)
-            );
-            response.result = _getResultBytes(result);
-        } else if (method == "findControllerGID") {
-            RS_WorldRemoteHandleIndexResult result;
-            result.value = _handle->findControllerGID(
-                _getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name
-            );
-            response.result = _getResultBytes(result);
-        } else if (method == "findControllerName") {
-            RS_WorldRemoteHandleStringResult result;
-            result.value = _handle->findControllerName(
-                _getArgument<RS_WorldRemoteHandleGidArgument>(bytes).gid
-            );
-            response.result = _getResultBytes(result);
-        } else {
-            RS_THROW(RS_CommunicationException("Handle method [{}] is unknown", method));
-        }
-    } catch (const std::exception &error) {
-        RS_LOG(_logger, warn, "Handle call [{}] failed: {}.", method, error.what());
-        response.is_ok = false;
-        response.result = RS_Bytes();
-        response.error = error.what();
-    }
-    _queueResponse(request_id, response);
-}
-
-void RS_WorldRemoteServerSession::_queueTask(RBigIndex request_id, RS_WorldTask task) {
-    _task_queue->detachTask([this, request_id, task = std::move(task)] {
-        // The command runs on the world's own thread, so waiting here is what keeps the server of
-        // handle calls free to take this client's next one.
-        RS_WorldTaskData data = task.get();
-
-        RS_WorldRemoteHandleResponse response;
-        response.is_ok = !data.is<RS_WorldTaskDataFailed>();
-        if (data.is<RS_WorldTaskDataFailed>()) {
-            response.error = data.as<RS_WorldTaskDataFailed>().error;
-        } else if (data.is<RS_WorldTaskDataCreated>()) {
-            response.created_gid = data.as<RS_WorldTaskDataCreated>().gid;
-            response.created_name = data.as<RS_WorldTaskDataCreated>().name;
-        }
-        _queueResponse(request_id, response);
-    });
-}
-
-void RS_WorldRemoteServerSession::_queueResponse(
-    RBigIndex request_id,
-    RS_WorldRemoteHandleResponse &response
-) {
-    RS_Bytes payload;
-    RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
-    serializer("response", response);
-
-    _queueWriteMessage(
-        RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_RESPONSE, request_id, std::move(payload)
-    );
-}
-
-void RS_WorldRemoteServerSession::_checkOwnership(
-    RSE_WorldUserObjectType type,
-    const std::string &name
-) {
-    std::string owner = _user_database->findOwner(type, name);
-    if (!owner.empty() && owner != _user_name) {
-        RS_THROW(RS_InvalidAccessException("Name [{}] is held by another account", name));
-    }
-}
-
-void RS_WorldRemoteServerSession::_queueResolveOwnership(
-    RSE_WorldUserObjectType type,
-    const std::string &name,
-    const RS_WorldTask &task,
-    bool is_added
-) {
-    if (!_ownership_queue) return;
-    _ownership_queue->detachTask([this, type, name, task, is_added] {
-        // An account holds a name from the moment its object was made until the moment it is gone,
-        // so a command that did not happen leaves the record exactly as it was.
-        if (!task.isValid() || task.get().is<RS_WorldTaskDataFailed>()) return;
-        if (is_added) {
-            _user_database->setOwner(type, name, _user_name);
-        } else {
-            _user_database->clearOwner(type, name);
-        }
-    });
-}
-
-void RS_WorldRemoteServerSession::_getOwnedControllers(
+RSE_RemoteServerSessionSendControlState RS_WorldRemoteServerSession::_encodeControl(
+    RBigFloat time,
     const std::vector<RS_WorldController> &controllers
 ) {
-    std::lock_guard lock(_owned_controller_mutex);
-    _owned_controller.clear();
-    for (const RS_WorldController &controller : controllers) {
-        if (_handle->checkControllerOwnership(controller.name)) {
-            _owned_controller.push_back(controller);
+    RIndex index = RS_NULL_INDEX;
+    {
+        std::lock_guard lock(_buffer_mutex);
+        index = _takeWritablePackIndex(_send_packs);
+        if (index == RS_NULL_INDEX) {
+            RS_LOG(_logger, warn, "Both outgoing packs are being sent, this step is dropped.");
+            return RSE_REMOTE_SERVER_SESSION_SEND_CONTROL_DROPPED;
         }
     }
+
+    try {
+        _codec.encodeServer(time, controllers, _send_packs[index].memory);
+    } catch (const std::exception &error) {
+        std::lock_guard lock(_buffer_mutex);
+        _send_packs[index].state = PackState::FREE;
+        _has_encoding_failure = true;
+        RS_LOG(_logger, warn, "Cannot encode the control {}.", error.what());
+        return RSE_REMOTE_SERVER_SESSION_SEND_CONTROL_FAILED;
+    }
+
+    {
+        std::lock_guard lock(_buffer_mutex);
+        _send_packs[index].state = PackState::READY;
+        _send_packs[index].ready_order = _next_ready_order++;
+    }
+    _server->notifySendPackReady(_id);
+    return RSE_REMOTE_SERVER_SESSION_SEND_CONTROL_SUCCESS;
 }
 
-void RS_WorldRemoteServerSession::_freezeOwnedEntities() {
-    if (!_handle) return;
+bool RS_WorldRemoteServerSession::_decodeControl(std::vector<RS_WorldController> &controllers) {
+    RIndex index = RS_NULL_INDEX;
+    {
+        std::lock_guard lock(_buffer_mutex);
+        index = _takeNewestReadyPackIndex(_recv_packs);
+        if (index == RS_NULL_INDEX) return false;
+    }
 
-    RSize frozen_num = 0;
-    RS_WorldCharacterizationNames owned = _handle->getOwnedCharacterizationNames();
-    for (const std::string &name : owned.entities) {
+    bool is_read = true;
+    if (!controllers.empty()) {
         try {
-            _handle->freezeEntity(name);
-            frozen_num++;
+            _codec.decodeServer(_recv_packs[index].memory, controllers);
         } catch (const std::exception &error) {
-            RS_LOG(_logger, warn, "Cannot freeze entity [{}]: {}.", name, error.what());
+            RS_LOG(_logger, warn, "Cannot decode the control: {}.", error.what());
+            is_read = false;
         }
     }
-    if (frozen_num > 0) {
-        RS_LOG(_logger, info, "Froze {} entities of '{}'.", frozen_num, _user_name);
-    }
+
+    std::lock_guard lock(_buffer_mutex);
+    _recv_packs[index].state = PackState::FREE;
+    return is_read;
 }
 
-RS_WorldRemoteHandleMessage RS_WorldRemoteServerSession::_getMessageData(
-    const RS_WorldMessage &message
+RIndex
+RS_WorldRemoteServerSession::_findFirstPackIndexWithState(Pack (&packs)[2], PackState state) {
+    for (RIndex i = 0; i < 2; i++) {
+        if (packs[i].state == state) return i;
+    }
+    return RS_NULL_INDEX;
+}
+
+RIndex RS_WorldRemoteServerSession::_findNewestReadyPackIndex(Pack (&packs)[2]) {
+    RIndex index = RS_NULL_INDEX;
+    for (RIndex i = 0; i < 2; i++) {
+        if (packs[i].state != PackState::READY) continue;
+        if (index == RS_NULL_INDEX || packs[i].ready_order > packs[index].ready_order) index = i;
+    }
+    return index;
+}
+
+RIndex RS_WorldRemoteServerSession::_takeNewestReadyPackIndex(Pack (&packs)[2]) {
+    RIndex index = _findNewestReadyPackIndex(packs);
+    if (index == RS_NULL_INDEX) return RS_NULL_INDEX;
+
+    // Taking the newest is what makes every older one stale, so they are given up here rather than
+    // read after it and put the reader back in time.
+    for (RIndex i = 0; i < 2; i++) {
+        if (i != index && packs[i].state == PackState::READY) packs[i].state = PackState::FREE;
+    }
+    packs[index].state = PackState::TAKEN;
+    return index;
+}
+
+RIndex RS_WorldRemoteServerSession::_takeWritablePackIndex(Pack (&packs)[2]) {
+    RIndex index = _findFirstPackIndexWithState(packs, PackState::FREE);
+    if (index == RS_NULL_INDEX) {
+        for (RIndex i = 0; i < 2; i++) {
+            if (packs[i].state != PackState::READY) continue;
+            if (index == RS_NULL_INDEX || packs[i].ready_order < packs[index].ready_order) {
+                index = i;
+            }
+        }
+    }
+    if (index != RS_NULL_INDEX) packs[index].state = PackState::FILLING;
+    return index;
+}
+
+template <typename Variant>
+RBigSize RS_WorldRemoteServerSession::_getGroupSize(const Variant &group, RBigSize align_size) {
+    RBigSize group_size = 0;
+    group.visit([&group_size](const auto &held) {
+        typename RS_WorldMetaDataOf<std::decay_t<decltype(held)>>::Type metadata;
+        metadata.fromData(held);
+        group_size = metadata.required_memory_size;
+    });
+    return (group_size + align_size - 1) / align_size * align_size;
+}
+
+template <typename Variant>
+void RS_WorldRemoteServerSession::_copyGroup(
+    const Variant &source,
+    Variant &target,
+    const RS_MemoryPtr &memory
 ) {
-    RS_WorldRemoteHandleMessage data;
-    data.index = message.index;
-    data.time =
-        std::chrono::duration_cast<std::chrono::nanoseconds>(message.time.time_since_epoch())
-            .count();
-    data.level = RIndex(message.level);
-    data.text = message.text;
-    return data;
+    source.visit([&target, &memory](const auto &held) {
+        using Data = std::decay_t<decltype(held)>;
+        typename RS_WorldMetaDataOf<Data>::Type metadata;
+        metadata.fromData(held);
+
+        Data copy;
+        metadata.toData(memory, copy);
+
+        auto source_root = getRoot(metadata, held);
+        auto copy_root = getRoot(metadata, copy);
+        if (!source_root.memory.empty() && !copy_root.memory.empty()) {
+            copy_root.memory.copyFrom(source_root.memory, source_root.memory.size());
+        }
+
+        auto source_objects = getObjects(metadata, held);
+        auto copy_objects = getObjects(metadata, copy);
+        for (RIndex i = 0; i < RIndex(source_objects.size()); i++) {
+            RBigSize object_size = source_objects[i].info->required_memory_size;
+            if (object_size == 0 || source_objects[i].memory.empty() ||
+                copy_objects[i].memory.empty()) {
+                continue;
+            }
+            copy_objects[i].memory.copyFrom(source_objects[i].memory, object_size);
+        }
+        target = copy;
+    });
 }
 
 }  // namespace rise

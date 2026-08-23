@@ -90,7 +90,7 @@
 /*****************************************************************
  * World
  *****************************************************************/
-// Alignment of every sub-object inside a record or a signal memory chunk.
+// Alignment of every object inside a record or a signal memory chunk.
 #ifndef RS_WORLD_RECORD_ALIGN_SIZE
 #define RS_WORLD_RECORD_ALIGN_SIZE RS_DEVICE_MEMORY_ALIGN_SIZE
 #endif
@@ -102,6 +102,11 @@
 // written account may take the name.
 #ifndef RS_WORLD_LOCAL_ACCOUNT
 #define RS_WORLD_LOCAL_ACCOUNT "local"
+#endif
+
+// Most calls one modification transaction may hold before it refuses the next.
+#ifndef RS_WORLD_TRANSACTION_MAX_SIZE
+#define RS_WORLD_TRANSACTION_MAX_SIZE 256
 #endif
 
 // Number of entries the world message log retains before evicting the oldest.

@@ -61,7 +61,9 @@ void RS_World::waitForEnd() {
 
 RSE_WorldStatus RS_World::waitForStatusChange(const RSE_WorldStatus &last_status) {
     std::unique_lock lock(status_mutex);
-    status_cv.wait(lock, [this, last_status] { return status != last_status; });
+    status_cv.wait(lock, [this, last_status] {
+        return status != last_status || isWorldEnd(status);
+    });
     return status;
 }
 
@@ -294,11 +296,11 @@ std::unordered_map<std::string, RS_DeviceLocation> RS_World::getControllerDevice
     std::unordered_map<std::string, RS_DeviceLocation> devices;
     devices.reserve(controllers.size());
     for (auto &[name, controller] : controllers) {
-        // Only the callback controller can request a device readout; the remote sink always reads
-        // on host, so every other controller stays on the CPU.
+        // Only a local controller can ask for a device readout, since a socket cannot carry
+        // device memory, so every other controller stays on the CPU.
         bool is_host = true;
-        if (controller.is<rsc::RSC_ControllerCallback>()) {
-            is_host = controller.as<rsc::RSC_ControllerCallback>().is_host;
+        if (controller.is<rsc::RSC_ControllerLocal>()) {
+            is_host = controller.as<rsc::RSC_ControllerLocal>().is_host;
         }
         devices[name] = is_host ? RS_DeviceLocation(RSE_DEVICE_TYPE_CPU, 0) : run_device;
     }

@@ -75,7 +75,7 @@ def build():
     return _common.make_world(
         "intersection",
         materials=materials,
-        controllers=[rsc.controller.ControllerCallback(CONTROLLER)],
+        controllers=[rsc.controller.ControllerLocal(CONTROLLER)],
         gravity=0.0,
     )
 

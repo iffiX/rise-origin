@@ -212,6 +212,11 @@ class RS_WorldHandle {
      */
     virtual std::string getInfo(const std::string& info_name) = 0;
 
+    /**
+     * @brief Whether the world this handle controls runs in this process.
+     */
+    virtual bool isLocal() = 0;
+
     /*****************************************************************
      * State
      *****************************************************************/

@@ -22,6 +22,9 @@ namespace rise {
  * held behind a mutex so the engine thread can invoke it while a user or session rebinds it.
  * operator() snapshots the function under the lock and runs the snapshot unlocked, so a rebind
  * during a step takes effect on the next step instead of blocking the engine.
+ *
+ * An account reaches the controllers it holds and no others, whether it is the local account or a
+ * connected user, so two callbacks never share a controller.
  */
 class RS_WorldCallback {
    public:

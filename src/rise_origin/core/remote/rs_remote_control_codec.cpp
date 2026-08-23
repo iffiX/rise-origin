@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Muhan Li (iffi/iffiX)
 
+#include "rs_remote_control_codec.h"
+
 #include "rise_origin/utils/interchange/rs_json.h"
 #include "rise_origin/utils/memory/rs_memory.h"
 #include "rise_origin/utils/serialization/rs_fast_serialization.h"
 #include "rise_origin/utils/string/rs_format.h"
-#include "rs_remote_control_codec.h"
 
 namespace rise {
 
@@ -317,7 +318,9 @@ void RS_RemoteControlCodec::decodeClient(
         }
         object_num += RIndex(out[i].records.size() + out[i].signals.size());
     }
-    _unpacked_memory.resize(object_num);
+    // Only ever grows, since shrinking frees the memory the records of the step before are laid
+    // over, and a caller still reading them would be reading memory the provider gave away.
+    if (object_num > _unpacked_memory.size()) _unpacked_memory.resize(object_num);
 
     RIndex index = 0;
     for (RS_WorldController &controller : out) {
@@ -397,7 +400,7 @@ void RS_RemoteControlCodec::_packRecord(
         using T = std::decay_t<decltype(r)>;
         if constexpr (std::is_same_v<T, RS_WorldStructureVoxelRecord>) {
             RS_WorldStructureVoxelRecordMetaData metadata;
-            _packObject(
+            _packGroup(
                 packer,
                 "r",
                 index,
@@ -410,7 +413,7 @@ void RS_RemoteControlCodec::_packRecord(
             );
         } else if constexpr (std::is_same_v<T, RS_WorldCameraPerspectiveRecord>) {
             RS_WorldCameraPerspectiveRecordMetaData metadata;
-            _packObject(
+            _packGroup(
                 packer,
                 "r",
                 index,
@@ -425,7 +428,7 @@ void RS_RemoteControlCodec::_packRecord(
             );
         } else if constexpr (std::is_same_v<T, RS_WorldCameraStereoRecord>) {
             RS_WorldCameraStereoRecordMetaData metadata;
-            _packObject(
+            _packGroup(
                 packer,
                 "r",
                 index,
@@ -446,7 +449,7 @@ void RS_RemoteControlCodec::_packRecord(
             );
         } else if constexpr (std::is_same_v<T, RS_WorldRaySensorRecord>) {
             RS_WorldRaySensorRecordMetaData metadata;
-            _packObject(
+            _packGroup(
                 packer,
                 "r",
                 index,
@@ -462,7 +465,7 @@ void RS_RemoteControlCodec::_packRecord(
             );
         } else if constexpr (std::is_same_v<T, RS_WorldIntersectRegionRecord>) {
             RS_WorldIntersectRegionRecordMetaData metadata;
-            _packObject(
+            _packGroup(
                 packer, "r", index, metadata, r, {{&metadata.memberships, r.memberships.root}}
             );
         }
@@ -479,7 +482,7 @@ void RS_RemoteControlCodec::_unpackRecord(
         if constexpr (std::is_same_v<T, RS_WorldStructureVoxelRecord>) {
             RS_WorldStructureVoxelRecordMetaData metadata;
             _unpackMetaData(unpacker, _getMetaDataFieldName("r", index), metadata);
-            _unpackObject(
+            _unpackGroup(
                 unpacker,
                 metadata,
                 r,
@@ -491,7 +494,7 @@ void RS_RemoteControlCodec::_unpackRecord(
         } else if constexpr (std::is_same_v<T, RS_WorldCameraPerspectiveRecord>) {
             RS_WorldCameraPerspectiveRecordMetaData metadata;
             _unpackMetaData(unpacker, _getMetaDataFieldName("r", index), metadata);
-            _unpackObject(
+            _unpackGroup(
                 unpacker,
                 metadata,
                 r,
@@ -505,7 +508,7 @@ void RS_RemoteControlCodec::_unpackRecord(
         } else if constexpr (std::is_same_v<T, RS_WorldCameraStereoRecord>) {
             RS_WorldCameraStereoRecordMetaData metadata;
             _unpackMetaData(unpacker, _getMetaDataFieldName("r", index), metadata);
-            _unpackObject(
+            _unpackGroup(
                 unpacker,
                 metadata,
                 r,
@@ -525,7 +528,7 @@ void RS_RemoteControlCodec::_unpackRecord(
         } else if constexpr (std::is_same_v<T, RS_WorldRaySensorRecord>) {
             RS_WorldRaySensorRecordMetaData metadata;
             _unpackMetaData(unpacker, _getMetaDataFieldName("r", index), metadata);
-            _unpackObject(
+            _unpackGroup(
                 unpacker,
                 metadata,
                 r,
@@ -540,7 +543,7 @@ void RS_RemoteControlCodec::_unpackRecord(
         } else if constexpr (std::is_same_v<T, RS_WorldIntersectRegionRecord>) {
             RS_WorldIntersectRegionRecordMetaData metadata;
             _unpackMetaData(unpacker, _getMetaDataFieldName("r", index), metadata);
-            _unpackObject(unpacker, metadata, r, {{&metadata.memberships, r.memberships.root}});
+            _unpackGroup(unpacker, metadata, r, {{&metadata.memberships, r.memberships.root}});
         }
     });
 }
@@ -586,7 +589,7 @@ void RS_RemoteControlCodec::_packSignal(
         using T = std::decay_t<decltype(g)>;
         if constexpr (std::is_same_v<T, RS_WorldStructureVoxelSignal>) {
             RS_WorldStructureVoxelSignalMetaData metadata;
-            _packObject(
+            _packGroup(
                 packer,
                 "s",
                 index,
@@ -598,7 +601,7 @@ void RS_RemoteControlCodec::_packSignal(
             );
         } else if constexpr (std::is_same_v<T, RS_WorldCameraPerspectiveSignal>) {
             RS_WorldCameraPerspectiveSignalMetaData metadata;
-            _packObject(
+            _packGroup(
                 packer,
                 "s",
                 index,
@@ -610,7 +613,7 @@ void RS_RemoteControlCodec::_packSignal(
             );
         } else if constexpr (std::is_same_v<T, RS_WorldCameraStereoSignal>) {
             RS_WorldCameraStereoSignalMetaData metadata;
-            _packObject(
+            _packGroup(
                 packer,
                 "s",
                 index,
@@ -625,7 +628,7 @@ void RS_RemoteControlCodec::_packSignal(
             );
         } else if constexpr (std::is_same_v<T, RS_WorldRaySensorSignal>) {
             RS_WorldRaySensorSignalMetaData metadata;
-            _packObject(
+            _packGroup(
                 packer,
                 "s",
                 index,
@@ -636,17 +639,17 @@ void RS_RemoteControlCodec::_packSignal(
             );
         } else if constexpr (std::is_same_v<T, RS_WorldForceSignal>) {
             RS_WorldForceSignalMetaData metadata;
-            _packObject(
+            _packGroup(
                 packer, "s", index, metadata, g, {{&metadata.force_signals, g.force_signals.root}}
             );
         } else if constexpr (std::is_same_v<T, RS_WorldTorqueSignal>) {
             RS_WorldTorqueSignalMetaData metadata;
-            _packObject(
+            _packGroup(
                 packer, "s", index, metadata, g, {{&metadata.torque_signals, g.torque_signals.root}}
             );
         } else if constexpr (std::is_same_v<T, RS_WorldTransformSignal>) {
             RS_WorldTransformSignalMetaData metadata;
-            _packObject(
+            _packGroup(
                 packer,
                 "s",
                 index,
@@ -669,7 +672,7 @@ void RS_RemoteControlCodec::_unpackSignal(
         if constexpr (std::is_same_v<T, RS_WorldStructureVoxelSignal>) {
             RS_WorldStructureVoxelSignalMetaData metadata;
             _unpackMetaData(unpacker, _getMetaDataFieldName("s", index), metadata);
-            _unpackObject(
+            _unpackGroup(
                 unpacker,
                 metadata,
                 g,
@@ -680,7 +683,7 @@ void RS_RemoteControlCodec::_unpackSignal(
         } else if constexpr (std::is_same_v<T, RS_WorldCameraPerspectiveSignal>) {
             RS_WorldCameraPerspectiveSignalMetaData metadata;
             _unpackMetaData(unpacker, _getMetaDataFieldName("s", index), metadata);
-            _unpackObject(
+            _unpackGroup(
                 unpacker,
                 metadata,
                 g,
@@ -691,7 +694,7 @@ void RS_RemoteControlCodec::_unpackSignal(
         } else if constexpr (std::is_same_v<T, RS_WorldCameraStereoSignal>) {
             RS_WorldCameraStereoSignalMetaData metadata;
             _unpackMetaData(unpacker, _getMetaDataFieldName("s", index), metadata);
-            _unpackObject(
+            _unpackGroup(
                 unpacker,
                 metadata,
                 g,
@@ -705,7 +708,7 @@ void RS_RemoteControlCodec::_unpackSignal(
         } else if constexpr (std::is_same_v<T, RS_WorldRaySensorSignal>) {
             RS_WorldRaySensorSignalMetaData metadata;
             _unpackMetaData(unpacker, _getMetaDataFieldName("s", index), metadata);
-            _unpackObject(
+            _unpackGroup(
                 unpacker,
                 metadata,
                 g,
@@ -715,17 +718,17 @@ void RS_RemoteControlCodec::_unpackSignal(
         } else if constexpr (std::is_same_v<T, RS_WorldForceSignal>) {
             RS_WorldForceSignalMetaData metadata;
             _unpackMetaData(unpacker, _getMetaDataFieldName("s", index), metadata);
-            _unpackObject(unpacker, metadata, g, {{&metadata.force_signals, g.force_signals.root}});
+            _unpackGroup(unpacker, metadata, g, {{&metadata.force_signals, g.force_signals.root}});
         } else if constexpr (std::is_same_v<T, RS_WorldTorqueSignal>) {
             RS_WorldTorqueSignalMetaData metadata;
             _unpackMetaData(unpacker, _getMetaDataFieldName("s", index), metadata);
-            _unpackObject(
+            _unpackGroup(
                 unpacker, metadata, g, {{&metadata.torque_signals, g.torque_signals.root}}
             );
         } else if constexpr (std::is_same_v<T, RS_WorldTransformSignal>) {
             RS_WorldTransformSignalMetaData metadata;
             _unpackMetaData(unpacker, _getMetaDataFieldName("s", index), metadata);
-            _unpackObject(
+            _unpackGroup(
                 unpacker,
                 metadata,
                 g,
@@ -777,22 +780,23 @@ void RS_RemoteControlCodec::_allocateAndUnpackSignal(
 }
 
 template <typename MetaData, typename Data>
-void RS_RemoteControlCodec::_packObject(
+void RS_RemoteControlCodec::_packGroup(
     RS_FastPacker &packer,
     const std::string_view &prefix,
     RIndex index,
     MetaData &metadata,
     const Data &data,
-    std::initializer_list<SubObject> sub_object
+    std::initializer_list<Object> objects
 ) {
     metadata.fromData(data);
     if (metadata.is_valid) {
         if (!_is_encoding_enabled && data.is_contiguous) {
-            // One section holds every layer, so every layer names the one field it was stored in.
+            // One section holds the root and every object, so they all name the one field it was
+            // stored in.
             std::string name = _getFieldName(prefix, index);
             metadata.field_name = name;
-            for (const SubObject &sub : sub_object) sub.info->field_name = name;
-            _packSubObject(packer, name, data.root);
+            for (const Object &object : objects) object.info->field_name = name;
+            _packObject(packer, name, data.root);
         } else {
             RBigSize head_size = 0;
             if constexpr (std::is_base_of_v<RS_WorldRootRecord, Data>) {
@@ -802,13 +806,13 @@ void RS_RemoteControlCodec::_packObject(
             }
             if (head_size > 0) {
                 metadata.field_name = _getFieldName(prefix, index, 0);
-                _packSubObject(packer, metadata.field_name, data.root.slice(0, head_size));
+                _packObject(packer, metadata.field_name, data.root.slice(0, head_size));
             }
-            RIndex sub_object_index = 0;
-            for (const SubObject &sub : sub_object) {
-                RIndex i = sub_object_index++;
-                if (sub.memory.empty()) continue;
-                sub.info->field_name = _getFieldName(prefix, index, i + 1);
+            RIndex object_index = 0;
+            for (const Object &object : objects) {
+                RIndex i = object_index++;
+                if (object.memory.empty()) continue;
+                object.info->field_name = _getFieldName(prefix, index, i + 1);
 
                 // A camera holds its color streams first, so those are the ones the video encoder
                 // may have taken.
@@ -820,11 +824,11 @@ void RS_RemoteControlCodec::_packObject(
                 }
                 if constexpr (std::is_base_of_v<RS_WorldCameraRecordBase, Data>) {
                     if (is_rgb && _isVideoEncoded(data.width, data.height)) {
-                        _packCameraRGB(packer, sub.info->field_name);
+                        _packCameraRGB(packer, object.info->field_name);
                         continue;
                     }
                 }
-                _packSubObject(packer, sub.info->field_name, sub.memory);
+                _packObject(packer, object.info->field_name, object.memory);
             }
         }
     }
@@ -832,18 +836,18 @@ void RS_RemoteControlCodec::_packObject(
 }
 
 template <typename MetaData, typename Data>
-void RS_RemoteControlCodec::_unpackObject(
+void RS_RemoteControlCodec::_unpackGroup(
     const RS_FastUnpacker &unpacker,
     MetaData &metadata,
     Data &data,
-    std::initializer_list<SubObject> sub_object
+    std::initializer_list<Object> objects
 ) {
     if (!metadata.is_valid) return;
 
-    // Every layer sharing the root's field means one section holds them all.
-    if (sub_object.size() > 0 && !metadata.field_name.empty() &&
-        sub_object.begin()->info->field_name == metadata.field_name) {
-        _unpackSubObject(unpacker, metadata.field_name, data.root);
+    // Every object sharing the root's field means one section holds them all.
+    if (objects.size() > 0 && !metadata.field_name.empty() &&
+        objects.begin()->info->field_name == metadata.field_name) {
+        _unpackObject(unpacker, metadata.field_name, data.root);
         return;
     }
 
@@ -854,12 +858,12 @@ void RS_RemoteControlCodec::_unpackObject(
         } else {
             head_size = RS_WorldRootSignal::getRequiredMemorySize();
         }
-        _unpackSubObject(unpacker, metadata.field_name, data.root.slice(0, head_size));
+        _unpackObject(unpacker, metadata.field_name, data.root.slice(0, head_size));
     }
-    RIndex sub_object_index = 0;
-    for (const SubObject &sub : sub_object) {
-        RIndex i = sub_object_index++;
-        if (sub.info->field_name.empty()) continue;
+    RIndex object_index = 0;
+    for (const Object &object : objects) {
+        RIndex i = object_index++;
+        if (object.info->field_name.empty()) continue;
 
         bool is_rgb = false;
         if constexpr (std::is_same_v<Data, RS_WorldCameraPerspectiveRecord>) {
@@ -869,11 +873,11 @@ void RS_RemoteControlCodec::_unpackObject(
         }
         if constexpr (std::is_base_of_v<RS_WorldCameraRecordBase, Data>) {
             if (is_rgb && _isVideoEncoded(data.width, data.height)) {
-                _unpackCameraRGB(unpacker, sub.info->field_name);
+                _unpackCameraRGB(unpacker, object.info->field_name);
                 continue;
             }
         }
-        _unpackSubObject(unpacker, sub.info->field_name, sub.memory);
+        _unpackObject(unpacker, object.info->field_name, object.memory);
     }
 }
 
@@ -901,7 +905,7 @@ void RS_RemoteControlCodec::_unpackMetaData(
     deserializer("metadata", metadata);
 }
 
-void RS_RemoteControlCodec::_packSubObject(
+void RS_RemoteControlCodec::_packObject(
     RS_FastPacker &packer,
     const std::string &name,
     const RS_MemoryPtr &memory
@@ -916,7 +920,7 @@ void RS_RemoteControlCodec::_packSubObject(
     packer.addField(name, RS_NdMemory<RByte>(memory, memory.size(), false), method, filter);
 }
 
-void RS_RemoteControlCodec::_unpackSubObject(
+void RS_RemoteControlCodec::_unpackObject(
     const RS_FastUnpacker &unpacker,
     const std::string &name,
     const RS_MemoryPtr &memory
@@ -1015,9 +1019,9 @@ std::string RS_RemoteControlCodec::_getFieldName(const std::string_view &prefix,
 std::string RS_RemoteControlCodec::_getFieldName(
     const std::string_view &prefix,
     RIndex index,
-    RIndex sub_object_index
+    RIndex object_index
 ) {
-    return format("{}{}_f{}", prefix, index, sub_object_index);
+    return format("{}{}_f{}", prefix, index, object_index);
 }
 
 }  // namespace rise

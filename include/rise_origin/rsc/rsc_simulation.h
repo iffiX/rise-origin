@@ -696,8 +696,14 @@ class RSC_SimulationRemote : public RSC_Base {
     /// Network port the server listens on.
     RSize port = 5800;
 
-    /// Seconds a synchronous step waits before treating the client as dead and dropping it.
-    RFloat client_timeout_seconds = 5.0;
+    /// Seconds one synchronous step waits for a client's control before stepping without it.
+    RFloat control_timeout_seconds = 5.0;
+
+    /// Seconds a quiet connection waits before sending a heartbeat.
+    RFloat heartbeat_interval_seconds = 1.0;
+
+    /// Seconds without a frame before the other end is taken as gone.
+    RFloat heartbeat_timeout_seconds = 30.0;
 
     /// Channel encryption.
     RSC_SimulationRemoteSecurity security;

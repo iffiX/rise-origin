@@ -6,9 +6,11 @@
 #include <array>
 #include <boost/asio/connect.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/post.hpp>
 #include <boost/asio/read.hpp>
 #include <boost/asio/write.hpp>
 #include <chrono>
+#include <cstring>
 
 #include "rise_origin/utils/serialization/rs_fast_serialization.h"
 #include "rise_origin/utils/string/rs_format.h"
@@ -18,21 +20,19 @@
 namespace rise {
 
 RS_WorldRemoteClient::RS_WorldRemoteClient(RS_MemoryProvider *host_provider)
-    : _host_provider(host_provider), _socket(_io_context) {}
+    : _host_provider(host_provider), _socket(_io_context), _heartbeat_timer(_io_context) {}
 
 void RS_WorldRemoteClient::init() {
     if (logging::get("root")) {
         _logger = logging::get("root")->clone("world remote client");
     }
-    _recv_pack = RS_NdMemory<RByte>(0, _host_provider);
-    _write_queue = std::make_unique<RS_ThreadQueue>();
+    for (Pack &pack : _recv_packs) pack.memory = RS_NdMemory<RByte>(0, _host_provider);
 }
 
 void RS_WorldRemoteClient::connect(
     const std::string &url,
     const std::string &username,
-    const std::string &password,
-    RFloat server_timeout_seconds
+    const std::string &password
 ) {
     if (_is_connected) {
         RS_THROW(
@@ -40,168 +40,175 @@ void RS_WorldRemoteClient::connect(
         );
     }
 
-    std::string host;
+    std::string address;
     std::string port;
     bool is_tls_enabled = false;
-    _readUrl(url, host, port, is_tls_enabled);
-    _server_timeout_seconds = server_timeout_seconds;
+    _readUrl(url, address, port, is_tls_enabled);
 
+    // The handshake is the one exchange that runs on the calling thread, since there is nothing to
+    // serve until it is done. Every way out of it closes the connection again rather than leaving
+    // one nobody holds.
     try {
-        boost::asio::ip::tcp::resolver resolver(_io_context);
-        boost::asio::connect(_socket, resolver.resolve(host, port));
-    } catch (const boost::system::system_error &error) {
-        RS_THROW(
-            RS_CommunicationException("Cannot reach server [{}]: {}", url, error.code().message())
-        );
-    }
-
-    // A server that vanished without closing says nothing at all, so the kernel is asked to probe
-    // for it and the reader is told by the failing read rather than waiting on it for ever.
-    boost::system::error_code keep_alive_error;
-    _socket.set_option(boost::asio::socket_base::keep_alive(true), keep_alive_error);
-
-    // The socket is open from here on, so every way out of the handshake closes it again rather
-    // than leaving a connection nobody holds.
-    try {
-        // Start TLS when enabled.
-        if (is_tls_enabled) {
-            _tls_context = std::make_unique<boost::asio::ssl::context>(
-                boost::asio::ssl::context::tlsv13_client
-            );
-            // The server's own default is a certificate it signed itself, so the certificate is
-            // not checked here and the connection is encrypted rather than proven.
-            // TODO: check certificate in the future.
-            _tls_context->set_verify_mode(boost::asio::ssl::verify_none);
-            _tls_stream =
-                std::make_unique<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>>(
-                    _socket, *_tls_context
-                );
-
-            boost::system::error_code tls_error;
-            _tls_stream->handshake(boost::asio::ssl::stream_base::client, tls_error);
-            if (tls_error) {
-                RS_THROW(RS_CommunicationException(
-                    "Cannot secure the connection to server [{}]: {}", url, tls_error.message()
-                ));
-            }
-        }
-
-        RS_WorldRemoteClientHello hello;
-        hello.engine_version = RS_ENGINE_VERSION;
-        hello.username = username;
-        hello.password = password;
-
-        RS_Bytes payload;
-        RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
-        serializer("hello", hello);
-        if (!_writeMessage(RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDSHAKE, 0, payload)) {
-            RS_THROW(RS_CommunicationException("Cannot send the handshake to server [{}]", url));
-        }
-
-        RS_WorldRemoteMessageHeader header;
-        RS_NdMemory<RByte> answer_payload(0, _host_provider);
-        if (!_readMessage(header, answer_payload)) {
-            RS_THROW(RS_CommunicationException("Server [{}] refused the handshake", url));
-        }
-
-        RS_WorldRemoteServerHello answer;
-        RS_FastDeserializer deserializer;
-        deserializer.setData(
-            RS_BytesView(answer_payload.toMemoryPtr().as<RByte>(), answer_payload.size())
-        );
-        deserializer("hello", answer);
-
-        RS_Version server_version;
-        RS_Version client_version;
-        server_version.fromString(answer.engine_version);
-        client_version.fromString(RS_ENGINE_VERSION);
-        if (server_version.major != client_version.major ||
-            server_version.minor != client_version.minor) {
-            RS_THROW(RS_CommunicationException(
-                "Server [{}] engine version [{}] cannot serve [{}]",
-                url,
-                answer.engine_version,
-                RS_ENGINE_VERSION
-            ));
-        }
-
-        _session_id = answer.session_id;
-        {
-            std::lock_guard lock(_status_mutex);
-            _world_status = RSE_WorldStatus(answer.status);
-        }
-        {
-            std::lock_guard lock(_message_mutex);
-            _message_capacity = answer.message_buffer_size;
-            for (const RS_WorldRemoteHandleMessage &message : answer.message) {
-                _message.push_back(_getWorldMessage(message));
-            }
-        }
-        _codec = std::make_unique<RS_RemoteControlCodec>(
-            answer.is_encoding_enabled,
-            answer.video_encode_min_pixel_num,
-            answer.video_encode_thread_num,
-            _host_provider
-        );
-    } catch (const RS_BaseException &) {
+        _handshakeOpenConnection(url, address, port, is_tls_enabled);
+        _handshakeExchangeHello(url, username, password);
+    } catch (...) {
         _tls_stream.reset();
         _tls_context.reset();
-        _closeSocket();
+        boost::system::error_code error;
+        _socket.shutdown(boost::asio::ip::tcp::socket::shutdown_both, error);
+        _socket.close(error);
         throw;
-    } catch (const std::exception &error) {
-        _tls_stream.reset();
-        _tls_context.reset();
-        _closeSocket();
-        RS_THROW(
-            RS_CommunicationException("Handshake with server [{}] failed: {}", url, error.what())
-        );
     }
 
     // The connection counts as made once the server has answered for it, so a handshake that failed
     // never leaves a client that believes it is connected.
+    _last_alive_time = _getNowTime();
+    _last_send_time = _last_alive_time;
     _is_connected = true;
 
     RS_LOG(_logger, debug, "Connected to server as '{}', session {}.", username, _session_id);
-    _read_thread = std::thread(&RS_WorldRemoteClient::_readThreadFunc, this);
+    _io_thread = std::thread(&RS_WorldRemoteClient::_ioThreadFunc, this);
 }
 
 void RS_WorldRemoteClient::disconnect() {
+    // Thread safe stop guard, so the connection is ended once however many ask for it.
+    if (_is_disconnected.exchange(true)) return;
     _is_connected = false;
-    _closeSocket();
 
-    _recv_ready.notify_all();
-    _pending_ready.notify_all();
-    _status_ready.notify_all();
-    _message_ready.notify_all();
+    // The socket is closed by the io thread or by free, never from here, since a close under a
+    // running read is what corrupts the reactor.
+    _io_context.stop();
+    _wakeEveryWaiter();
 }
 
 void RS_WorldRemoteClient::free() {
-    if (_read_thread.joinable()) _read_thread.join();
+    if (_io_thread.joinable()) _io_thread.join();
 
-    // The socket is closed by now, so a frame still waiting would only fail; it is dropped and the
-    // writer is left to finish the one it holds, which fails at once for the same reason.
-    if (_write_queue) {
-        _write_queue->clear();
-        _write_queue.reset();
-    }
+    boost::system::error_code error;
+    _socket.shutdown(boost::asio::ip::tcp::socket::shutdown_both, error);
+    _socket.close(error);
 
     _codec.reset();
     _tls_stream.reset();
     _tls_context.reset();
-    _recv_pack = RS_NdMemory<RByte>();
-    _has_recv_pack = false;
-    _message.clear();
-    _pending_response.clear();
-    _pending_task.clear();
+    _frames.clear();
+    _sending = IOFrame();
+    _reading = IOFrame();
+    {
+        std::lock_guard lock(_buffer_mutex);
+        for (Pack &pack : _recv_packs) {
+            pack.memory = RS_NdMemory<RByte>();
+            pack.state = PackState::FREE;
+        }
+    }
+    {
+        std::lock_guard lock(_message_mutex);
+        _message.clear();
+    }
+    {
+        std::lock_guard lock(_pending_mutex);
+        _pending_response.clear();
+        _pending_task.clear();
+    }
 }
 
 bool RS_WorldRemoteClient::isConnected() const { return _is_connected; }
 
 RBigIndex RS_WorldRemoteClient::getSessionId() const { return _session_id; }
 
-std::string RS_WorldRemoteClient::getError() const {
-    std::lock_guard lock(_error_mutex);
-    return _error;
+bool RS_WorldRemoteClient::exchange(RBigFloat &time, std::vector<RS_WorldController> &controllers) {
+    // The callback ran between calls, so what the controllers hold now is this client's control.
+    // A client that holds none still answers, since the world waits for every client it stepped.
+    RS_NdMemory<RByte> pack(0, _host_provider);
+    try {
+        _codec->encodeClient(controllers, pack);
+    } catch (const std::exception &error) {
+        RS_LOG(_logger, warn, "Cannot pack the control: {}.", error.what());
+        return false;
+    }
+    _ioQueueFrame(
+        RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_RESPONSE,
+        0,
+        RS_Bytes(pack.toMemoryPtr().as<RByte>(), pack.size())
+    );
+
+    // The server sends a step every time, whether or not this client holds a controller, so the
+    // wait is only ended by a step or by the connection going. The heartbeat is what says the
+    // server is gone, so no wait here needs a deadline of its own.
+    RIndex index = RS_NULL_INDEX;
+    {
+        std::unique_lock lock(_buffer_mutex);
+        _buffer_ready_cv.wait(lock, [this] {
+            return _findNewestReadyPackIndex(_recv_packs) != RS_NULL_INDEX || !_is_connected;
+        });
+        index = _takeNewestReadyPackIndex(_recv_packs);
+    }
+    if (index == RS_NULL_INDEX) return false;
+
+    bool is_read = true;
+    try {
+        _codec->decodeClient(_recv_packs[index].memory, time, controllers);
+    } catch (const std::exception &error) {
+        RS_LOG(_logger, warn, "Cannot read the step: {}.", error.what());
+        is_read = false;
+    }
+
+    std::lock_guard lock(_buffer_mutex);
+    _recv_packs[index].state = PackState::FREE;
+    return is_read;
+}
+
+void RS_WorldRemoteClient::callHandle(
+    const RS_WorldRemoteHandleRequest &request,
+    RS_WorldRemoteHandleResponse &response
+) {
+    RS_Bytes payload;
+    RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
+    serializer("request", const_cast<RS_WorldRemoteHandleRequest &>(request));
+
+    RBigIndex request_id = _next_request_id++;
+    _ioQueueFrame(RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_REQUEST, request_id, std::move(payload));
+
+    // Every call is answered, a read inside a transaction included, so the wait is only ended by
+    // the answer or by the connection going.
+    std::unique_lock lock(_pending_mutex);
+    _pending_ready_cv.wait(lock, [this, request_id] {
+        return _pending_response.count(request_id) > 0 || !_is_connected;
+    });
+
+    auto answer = _pending_response.find(request_id);
+    if (answer == _pending_response.end()) {
+        response.is_ok = false;
+        response.error = "The connection dropped before the answer arrived";
+        RS_LOG(_logger, warn, "{}.", response.error);
+        return;
+    }
+    response = answer->second;
+    _pending_response.erase(answer);
+}
+
+RS_WorldTask RS_WorldRemoteClient::callHandleTask(const RS_WorldRemoteHandleRequest &request) {
+    RS_Bytes payload;
+    RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
+    serializer("request", const_cast<RS_WorldRemoteHandleRequest &>(request));
+
+    std::promise<RS_WorldTaskData> promise;
+    std::shared_future<RS_WorldTaskData> future = promise.get_future().share();
+
+    // The command is registered before it is sent, so its answer cannot arrive first and find
+    // nobody waiting for it. The io thread clears the flag before it answers what it holds, so a
+    // command reading the flag under this lock is either answered by it or answered here.
+    RBigIndex request_id = _next_request_id++;
+    {
+        std::lock_guard lock(_pending_mutex);
+        if (!_is_connected) {
+            promise.set_value(RS_WorldTaskDataFailed{"The connection has dropped"});
+            return RS_WorldTask(future);
+        }
+        _pending_task.emplace(request_id, std::move(promise));
+    }
+    _ioQueueFrame(RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_REQUEST, request_id, std::move(payload));
+    return RS_WorldTask(future);
 }
 
 RSE_WorldStatus RS_WorldRemoteClient::getWorldStatus() const {
@@ -211,7 +218,7 @@ RSE_WorldStatus RS_WorldRemoteClient::getWorldStatus() const {
 
 RSE_WorldStatus RS_WorldRemoteClient::waitForWorldStatusChange(RSE_WorldStatus last_status) {
     std::unique_lock lock(_status_mutex);
-    _status_ready.wait(lock, [this, last_status] {
+    _status_ready_cv.wait(lock, [this, last_status] {
         return _world_status != last_status || !_is_connected;
     });
     return _world_status;
@@ -264,7 +271,7 @@ RS_WorldMessage RS_WorldRemoteClient::waitForWorldMessage(RSE_WorldMessageLevel 
     std::unique_lock lock(_message_mutex);
     RBigIndex since = _message.empty() ? 0 : _message.back().index + 1;
     RS_WorldMessage found;
-    _message_ready.wait(lock, [this, since, level, &found] {
+    _message_ready_cv.wait(lock, [this, since, level, &found] {
         for (const RS_WorldMessage &message : _message) {
             if (message.index < since) continue;
             if (message.level < level) continue;
@@ -276,148 +283,194 @@ RS_WorldMessage RS_WorldRemoteClient::waitForWorldMessage(RSE_WorldMessageLevel 
     return found;
 }
 
-bool RS_WorldRemoteClient::exchange(RBigFloat &time, std::vector<RS_WorldController> &controllers) {
-    // The callback ran between calls, so what the controllers hold now is this client's control.
-    // A client that holds none still answers, since the world waits for every client it stepped.
-    RS_NdMemory<RByte> pack(0, _host_provider);
-    try {
-        _codec->encodeClient(controllers, pack);
-    } catch (const std::exception &error) {
-        _setError(format("Cannot pack the control: {}", error.what()));
-        return false;
-    }
-    _queueWriteMessage(
-        RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_RESPONSE,
-        0,
-        RS_Bytes(pack.toMemoryPtr().as<RByte>(), pack.size())
-    );
+void RS_WorldRemoteClient::_ioThreadFunc() {
+    _ioReadOneFrame();
+    _ioCheckConnection();
+    _io_context.run();
 
-    // The server will send a step every time, whether or not this client holds a controller, so
-    // silence past the timeout means it stopped serving.
-    std::unique_lock lock(_recv_mutex);
-    _recv_ready.wait_for(lock, std::chrono::duration<RFloat>(_server_timeout_seconds), [this] {
-        return _has_recv_pack || !_is_connected;
-    });
-    if (!_has_recv_pack) {
-        // Set error only if the connection is still alive, otherwise its client side disconnecting.
-        if (_is_connected) _setError("The server did not send a step in time");
-        return false;
-    }
-    // The read thread rebinds _recv_pack under the lock, make a stable reference first.
-    _has_recv_pack = false;
-    RS_NdMemory<RByte> step_pack = _recv_pack;
-    lock.unlock();
+    RS_LOG(_logger, info, "Disconnected.");
+    _is_connected = false;
+    _wakeEveryWaiter();
 
-    try {
-        _codec->decodeClient(step_pack, time, controllers);
-    } catch (const std::exception &error) {
-        _setError(format("Cannot read the step: {}", error.what()));
-        return false;
-    }
-    return true;
-}
-
-void RS_WorldRemoteClient::callHandle(
-    const RS_WorldRemoteHandleRequest &request,
-    RS_WorldRemoteHandleResponse &response
-) {
-    RS_Bytes payload;
-    RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
-    serializer("request", const_cast<RS_WorldRemoteHandleRequest &>(request));
-
-    RBigIndex request_id = _next_request_id++;
-    _queueWriteMessage(
-        RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_REQUEST, request_id, std::move(payload)
-    );
-
-    // A call made inside this client's own transaction is answered when it closes it, so that
-    // one is not timed.
-    std::unique_lock lock(_pending_mutex);
-    if (request.method == "beginModificationTransaction") _is_transaction_open = true;
-    if (_is_transaction_open) {
-        _pending_ready.wait(lock, [this, request_id] {
-            return _pending_response.count(request_id) > 0 || !_is_connected;
-        });
-    } else {
-        _pending_ready.wait_for(
-            lock, std::chrono::duration<RFloat>(_server_timeout_seconds), [this, request_id] {
-                return _pending_response.count(request_id) > 0 || !_is_connected;
-            }
+    // A command still waiting when the connection drops finishes as a failure, so nothing blocks
+    // on a task that can never arrive.
+    std::lock_guard lock(_pending_mutex);
+    for (auto &[request_id, promise] : _pending_task) {
+        promise.set_value(
+            RS_WorldTaskDataFailed{"The connection dropped before the answer arrived"}
         );
     }
-
-    auto answer = _pending_response.find(request_id);
-    if (answer == _pending_response.end()) {
-        response.is_ok = false;
-        response.error = _is_connected ? "The server did not answer in time"
-                                       : "The connection dropped before the answer arrived";
-        _setError(response.error);
-        return;
-    }
-    response = answer->second;
-    _pending_response.erase(answer);
-    if (request.method == "endModificationTransaction") _is_transaction_open = false;
+    _pending_task.clear();
+    _pending_ready_cv.notify_all();
 }
 
-RS_WorldTask RS_WorldRemoteClient::callHandleTask(const RS_WorldRemoteHandleRequest &request) {
-    RS_Bytes payload;
-    RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
-    serializer("request", const_cast<RS_WorldRemoteHandleRequest &>(request));
+void RS_WorldRemoteClient::_ioReadOneFrame() {
+    if (!_is_connected) return;
 
-    std::promise<RS_WorldTaskData> promise;
-    std::shared_future<RS_WorldTaskData> future = promise.get_future().share();
+    auto on_payload = [this](const boost::system::error_code &error, size_t) {
+        if (error) {
+            _ioCloseConnection(format("The connection ended while reading: {}", error.message()));
+            return;
+        }
+        _ioDispatchFrame();
+        _ioReadOneFrame();
+    };
 
-    // The command is registered before it is sent, so its answer cannot arrive first and find
-    // nobody waiting for it.
-    RBigIndex request_id = _next_request_id++;
-    {
-        std::lock_guard lock(_pending_mutex);
-        _pending_task.emplace(request_id, std::move(promise));
+    auto on_header = [this, on_payload](const boost::system::error_code &error, size_t) {
+        if (error) {
+            _ioCloseConnection(format("The connection ended while reading: {}", error.message()));
+            return;
+        }
+
+        // What the server may send is fixed, so a frame of any other kind is a server this client
+        // cannot read.
+        RSE_WorldRemoteMessageType type = _reading.header.type;
+        if (type != RSE_WORLD_REMOTE_MESSAGE_TYPE_STATUS &&
+            type != RSE_WORLD_REMOTE_MESSAGE_TYPE_MESSAGE &&
+            type != RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_RESPONSE &&
+            type != RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_REQUEST &&
+            type != RSE_WORLD_REMOTE_MESSAGE_TYPE_HEARTBEAT) {
+            _ioCloseConnection(
+                format("The server sent a {} frame it cannot send here", enumToString(type))
+            );
+            return;
+        }
+        if (_reading.header.size > RS_WORLD_REMOTE_MAX_FRAME_SIZE) {
+            _ioCloseConnection(format(
+                "The server sent a {} frame of {} bytes, over the {} threshold",
+                enumToString(type),
+                _reading.header.size,
+                RS_WORLD_REMOTE_MAX_FRAME_SIZE
+            ));
+            return;
+        }
+
+        // A step is read straight into the pack it will be decoded from, so the biggest frame of
+        // all is never copied. Every other frame is small and lands in the reused payload.
+        _reading.pack_index = RS_NULL_INDEX;
+        boost::asio::mutable_buffer buffer;
+        if (type == RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_REQUEST) {
+            {
+                std::lock_guard lock(_buffer_mutex);
+                _reading.pack_index = _takeWritablePackIndex(_recv_packs);
+            }
+            if (_reading.pack_index == RS_NULL_INDEX) {
+                _ioCloseConnection("Both step packs are being read, so this step cannot be taken");
+                return;
+            }
+
+            // Protect from memory resize exception.
+            try {
+                _recv_packs[_reading.pack_index].memory.resize(_reading.header.size, false);
+            } catch (const std::exception &failure) {
+                _ioCloseConnection(format("Failed to read payload: {}", failure.what()));
+                return;
+            }
+            buffer = boost::asio::mutable_buffer(
+                _recv_packs[_reading.pack_index].memory.toMemoryPtr().as<RByte>(),
+                _reading.header.size
+            );
+        } else {
+            // Protect from memory resize exception.
+            try {
+                _reading.payload.resize(_reading.header.size, false);
+            } catch (const std::exception &failure) {
+                _ioCloseConnection(format("Failed to read payload: {}", failure.what()));
+                return;
+            }
+            buffer = boost::asio::mutable_buffer(_reading.payload.ptr(), _reading.header.size);
+        }
+
+        if (_reading.header.size == 0) {
+            _ioDispatchFrame();
+            _ioReadOneFrame();
+            return;
+        }
+        if (_tls_stream != nullptr) {
+            boost::asio::async_read(*_tls_stream, buffer, on_payload);
+        } else {
+            boost::asio::async_read(_socket, buffer, on_payload);
+        }
+    };
+
+    boost::asio::mutable_buffer buffer(&_reading.header, sizeof(_reading.header));
+    if (_tls_stream != nullptr) {
+        boost::asio::async_read(*_tls_stream, buffer, on_header);
+    } else {
+        boost::asio::async_read(_socket, buffer, on_header);
     }
-    _queueWriteMessage(
-        RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_REQUEST, request_id, std::move(payload)
-    );
-    return RS_WorldTask(future);
 }
 
-void RS_WorldRemoteClient::_readThreadFunc() {
-    while (_is_connected) {
-        RS_WorldRemoteMessageHeader header;
-        RS_NdMemory<RByte> payload(0, _host_provider);
-        if (!_readMessage(header, payload)) break;
+void RS_WorldRemoteClient::_ioWriteOneFrame() {
+    if (!_is_connected || _is_writing || _frames.empty()) return;
 
-        if (header.type == RSE_WORLD_REMOTE_MESSAGE_TYPE_STATUS) {
-            RS_WorldRemoteStatus status;
+    _sending = std::move(_frames.front());
+    _frames.pop_front();
+    _is_writing = true;
+    _last_send_time = _getNowTime();
+
+    // The frame is held whole until the write is done, since the buffers below are read long after
+    // this call has returned.
+    std::array<boost::asio::const_buffer, 2> buffer = {
+        boost::asio::buffer(&_sending.header, sizeof(_sending.header)),
+        boost::asio::buffer(_sending.payload.ptr(), _sending.payload.size())
+    };
+
+    auto on_written = [this](const boost::system::error_code &error, size_t) {
+        _sending = IOFrame();
+        _is_writing = false;
+        if (error) {
+            _ioCloseConnection(format("The connection ended while sending: {}", error.message()));
+            return;
+        }
+        _ioWriteOneFrame();
+    };
+
+    if (_tls_stream != nullptr) {
+        boost::asio::async_write(*_tls_stream, buffer, on_written);
+    } else {
+        boost::asio::async_write(_socket, buffer, on_written);
+    }
+}
+
+void RS_WorldRemoteClient::_ioDispatchFrame() {
+    // A whole frame arrived, so the server is there.
+    _last_alive_time = _getNowTime();
+
+    RS_BytesView payload = _reading.payload.toView();
+    try {
+        if (_reading.header.type == RSE_WORLD_REMOTE_MESSAGE_TYPE_STATUS) {
+            RS_WorldRemoteStatus data;
             RS_FastDeserializer deserializer;
-            deserializer.setData(RS_BytesView(payload.toMemoryPtr().as<RByte>(), payload.size()));
-            deserializer("status", status);
+            deserializer.setData(payload);
+            deserializer("status", data);
 
             std::lock_guard lock(_status_mutex);
-            _world_status = RSE_WorldStatus(status.status);
-            RS_LOG(_logger, debug, "World reached status {}.", status.status);
-            _status_ready.notify_all();
-        } else if (header.type == RSE_WORLD_REMOTE_MESSAGE_TYPE_MESSAGE) {
+            _world_status = RSE_WorldStatus(data.status);
+            RS_LOG(_logger, debug, "World reached status {}.", data.status);
+            _status_ready_cv.notify_all();
+
+        } else if (_reading.header.type == RSE_WORLD_REMOTE_MESSAGE_TYPE_MESSAGE) {
             RS_WorldRemoteHandleMessageResult data;
             RS_FastDeserializer deserializer;
-            deserializer.setData(RS_BytesView(payload.toMemoryPtr().as<RByte>(), payload.size()));
+            deserializer.setData(payload);
             deserializer("message", data);
 
             std::lock_guard lock(_message_mutex);
             for (const RS_WorldRemoteHandleMessage &message : data.message) {
                 _message.push_back(_getWorldMessage(message));
             }
-            while (_message_capacity != 0 && _message.size() > _message_capacity) {
-                _message.pop_front();
-            }
-            _message_ready.notify_all();
-        } else if (header.type == RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_RESPONSE) {
+            while (_message.size() > _message_capacity) _message.pop_front();
+            _message_ready_cv.notify_all();
+
+        } else if (_reading.header.type == RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_RESPONSE) {
             RS_WorldRemoteHandleResponse response;
             RS_FastDeserializer deserializer;
-            deserializer.setData(RS_BytesView(payload.toMemoryPtr().as<RByte>(), payload.size()));
+            deserializer.setData(payload);
             deserializer("response", response);
 
             std::lock_guard lock(_pending_mutex);
-            auto task = _pending_task.find(header.request_id);
+            auto task = _pending_task.find(_reading.header.request_id);
             if (task != _pending_task.end()) {
                 RS_WorldTaskData data;
                 if (!response.is_ok) {
@@ -430,47 +483,217 @@ void RS_WorldRemoteClient::_readThreadFunc() {
                 task->second.set_value(std::move(data));
                 _pending_task.erase(task);
             } else {
-                _pending_response[header.request_id] = std::move(response);
+                _pending_response[_reading.header.request_id] = std::move(response);
             }
-            _pending_ready.notify_all();
-        } else if (header.type == RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_REQUEST) {
-            std::lock_guard lock(_recv_mutex);
-            _recv_pack = payload;
-            _has_recv_pack = true;
-            _recv_ready.notify_one();
-        }
-    }
-    RS_LOG(_logger, info, "Disconnected.");
-    _is_connected = false;
-    _recv_ready.notify_all();
-    _status_ready.notify_all();
-    _message_ready.notify_all();
+            _pending_ready_cv.notify_all();
 
-    // A command still waiting when the connection drops finishes as a failure, so nothing blocks
-    // on a task that can never arrive.
-    std::lock_guard lock(_pending_mutex);
-    for (auto &[request_id, promise] : _pending_task) {
-        promise.set_value(
-            RS_WorldTaskDataFailed{"The connection dropped before the answer arrived"}
-        );
+        } else if (_reading.header.type == RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_REQUEST) {
+            {
+                std::lock_guard lock(_buffer_mutex);
+                _recv_packs[_reading.pack_index].state = PackState::READY;
+                _recv_packs[_reading.pack_index].ready_order = _next_ready_order++;
+            }
+            _reading.pack_index = RS_NULL_INDEX;
+            _buffer_ready_cv.notify_all();
+        }
+    } catch (const std::exception &error) {
+        _ioCloseConnection(format("Cannot read a frame: {}", error.what()));
     }
-    _pending_task.clear();
-    _pending_ready.notify_all();
 }
 
-void RS_WorldRemoteClient::_closeSocket() {
+void RS_WorldRemoteClient::_ioQueueFrame(
+    RSE_WorldRemoteMessageType type,
+    RBigIndex request_id,
+    RS_Bytes payload
+) {
+    // The outgoing list belongs to the io thread, so a caller on any other thread hands the frame
+    // over rather than touching it.
+    boost::asio::post(
+        _io_context, [this, type, request_id, payload = std::move(payload)]() mutable {
+            if (!_is_connected) return;
+            if (_frames.size() >= RS_WORLD_REMOTE_MAX_WAITING_FRAME_NUM) {
+                _ioCloseConnection(format(
+                    "The server has {} frames waiting to go out, so it is disconnected",
+                    _frames.size()
+                ));
+                return;
+            }
+
+            IOFrame frame;
+            frame.header.type = type;
+            frame.header.request_id = request_id;
+            frame.header.size = payload.size();
+            frame.payload = std::move(payload);
+            _frames.push_back(std::move(frame));
+            _ioWriteOneFrame();
+        }
+    );
+}
+
+void RS_WorldRemoteClient::_ioCheckConnection() {
+    auto timeout_time = RBigIndex(RBigFloat(_heartbeat_timeout_seconds) * 1e9);
+    auto interval_time = RBigIndex(RBigFloat(_heartbeat_interval_seconds) * 1e9);
+    RBigIndex now_time = _getNowTime();
+
+    if (now_time - _last_alive_time > timeout_time) {
+        _ioCloseConnection(
+            format("The server has said nothing for {} seconds", _heartbeat_timeout_seconds)
+        );
+        return;
+    }
+
+    if (_frames.size() >= RS_WORLD_REMOTE_MAX_WAITING_FRAME_NUM) {
+        _ioCloseConnection(format(
+            "The server has {} frames waiting to go out, so it is disconnected", _frames.size()
+        ));
+        return;
+    }
+
+    // A heartbeat goes out only when the connection has been quiet.
+    if (now_time - _last_send_time >= interval_time) {
+        IOFrame frame;
+        frame.header.type = RSE_WORLD_REMOTE_MESSAGE_TYPE_HEARTBEAT;
+        frame.header.request_id = 0;
+        frame.header.size = 0;
+        _frames.push_back(std::move(frame));
+        _ioWriteOneFrame();
+    }
+
+    _heartbeat_timer.expires_after(
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<RFloat>(_heartbeat_interval_seconds)
+        )
+    );
+    _heartbeat_timer.async_wait([this](const boost::system::error_code &error) {
+        if (error) return;
+        _ioCheckConnection();
+    });
+}
+
+void RS_WorldRemoteClient::_ioCloseConnection(const std::string &reason) {
+    if (!_is_connected) return;
+    RS_LOG(_logger, warn, "{}.", reason);
+
+    _is_connected = false;
     boost::system::error_code error;
+    _heartbeat_timer.cancel(error);
     _socket.shutdown(boost::asio::ip::tcp::socket::shutdown_both, error);
     _socket.close(error);
+    _wakeEveryWaiter();
 }
 
-void RS_WorldRemoteClient::_setError(const std::string &error) {
-    RS_LOG(_logger, warn, "{}.", error);
-    std::lock_guard lock(_error_mutex);
-    _error = error;
+void RS_WorldRemoteClient::_handshakeOpenConnection(
+    const std::string &url,
+    const std::string &address,
+    const std::string &port,
+    bool is_tls_enabled
+) {
+    try {
+        boost::asio::ip::tcp::resolver resolver(_io_context);
+        boost::asio::connect(_socket, resolver.resolve(address, port));
+    } catch (const boost::system::system_error &error) {
+        RS_THROW(
+            RS_CommunicationException("Cannot reach server [{}]: {}", url, error.code().message())
+        );
+    }
+
+    // A server that vanished without closing says nothing at all, so the kernel is asked to probe
+    // for it and the reader is told by the failing read rather than waiting on it for ever.
+    boost::system::error_code keep_alive_error;
+    _socket.set_option(boost::asio::socket_base::keep_alive(true), keep_alive_error);
+    if (!is_tls_enabled) return;
+
+    _tls_context =
+        std::make_unique<boost::asio::ssl::context>(boost::asio::ssl::context::tlsv13_client);
+
+    // The server's own default is a certificate it signed itself, so the certificate is not checked
+    // here and the connection is encrypted rather than proven.
+    // TODO: check certificate in the future.
+    _tls_context->set_verify_mode(boost::asio::ssl::verify_none);
+    _tls_stream = std::make_unique<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>>(
+        _socket, *_tls_context
+    );
+
+    boost::system::error_code tls_error;
+    _tls_stream->handshake(boost::asio::ssl::stream_base::client, tls_error);
+    if (tls_error) {
+        RS_THROW(RS_CommunicationException(
+            "Cannot secure the connection to server [{}]: {}", url, tls_error.message()
+        ));
+    }
 }
 
-bool RS_WorldRemoteClient::_readMessage(
+void RS_WorldRemoteClient::_handshakeExchangeHello(
+    const std::string &url,
+    const std::string &username,
+    const std::string &password
+) {
+    RS_WorldRemoteClientHello hello;
+    hello.engine_version = RS_ENGINE_VERSION;
+    hello.username = username;
+    hello.password = password;
+
+    RS_Bytes payload;
+    RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
+    serializer("hello", hello);
+    if (!_handshakeWriteFrame(RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDSHAKE, payload)) {
+        RS_THROW(RS_CommunicationException("Cannot send the handshake to server [{}]", url));
+    }
+
+    RS_WorldRemoteMessageHeader header;
+    RS_NdMemory<RByte> answer_payload(0, _host_provider);
+    if (!_handshakeReadFrame(header, answer_payload)) {
+        RS_THROW(RS_CommunicationException("Server [{}] refused the handshake", url));
+    }
+
+    RS_WorldRemoteServerHello answer;
+    RS_FastDeserializer deserializer;
+    deserializer.setData(
+        RS_BytesView(answer_payload.toMemoryPtr().as<RByte>(), answer_payload.size())
+    );
+    deserializer("hello", answer);
+
+    if (!answer.is_admitted) {
+        RS_THROW(RS_CommunicationException("Server [{}] refused: {}", url, answer.error));
+    }
+
+    RS_Version server_version;
+    RS_Version client_version;
+    server_version.fromString(answer.engine_version);
+    client_version.fromString(RS_ENGINE_VERSION);
+    if (server_version.major != client_version.major ||
+        server_version.minor != client_version.minor) {
+        RS_THROW(RS_CommunicationException(
+            "Server [{}] engine version [{}] cannot serve [{}]",
+            url,
+            answer.engine_version,
+            RS_ENGINE_VERSION
+        ));
+    }
+
+    _session_id = answer.session_id;
+    _heartbeat_interval_seconds = answer.heartbeat_interval_seconds;
+    _heartbeat_timeout_seconds = answer.heartbeat_timeout_seconds;
+    {
+        std::lock_guard lock(_status_mutex);
+        _world_status = RSE_WorldStatus(answer.status);
+    }
+    {
+        std::lock_guard lock(_message_mutex);
+        for (const RS_WorldRemoteHandleMessage &message : answer.message) {
+            _message.push_back(_getWorldMessage(message));
+        }
+        while (_message.size() > _message_capacity) _message.pop_front();
+    }
+    _codec = std::make_unique<RS_RemoteControlCodec>(
+        answer.is_encoding_enabled,
+        answer.video_encode_min_pixel_num,
+        answer.video_encode_thread_num,
+        _host_provider
+    );
+}
+
+bool RS_WorldRemoteClient::_handshakeReadFrame(
     RS_WorldRemoteMessageHeader &header,
     RS_NdMemory<RByte> &payload
 ) {
@@ -481,6 +704,7 @@ bool RS_WorldRemoteClient::_readMessage(
         boost::asio::read(_socket, boost::asio::buffer(&header, sizeof(header)), error);
     }
     if (error) return false;
+    if (header.size > RS_WORLD_REMOTE_MAX_HELLO_SIZE) return false;
 
     payload.resize(header.size, false);
     if (header.size == 0) return true;
@@ -494,14 +718,13 @@ bool RS_WorldRemoteClient::_readMessage(
     return !error;
 }
 
-bool RS_WorldRemoteClient::_writeMessage(
+bool RS_WorldRemoteClient::_handshakeWriteFrame(
     RSE_WorldRemoteMessageType type,
-    RBigIndex request_id,
     const RS_Bytes &payload
 ) {
     RS_WorldRemoteMessageHeader header;
     header.type = type;
-    header.request_id = request_id;
+    header.request_id = 0;
     header.size = payload.size();
 
     std::array<boost::asio::const_buffer, 2> buffer = {
@@ -518,24 +741,74 @@ bool RS_WorldRemoteClient::_writeMessage(
     return !error;
 }
 
-void RS_WorldRemoteClient::_queueWriteMessage(
-    RSE_WorldRemoteMessageType type,
-    RBigIndex request_id,
-    RS_Bytes payload
-) {
-    if (!_write_queue) return;
-    _write_queue->detachTask([this, type, request_id, payload = std::move(payload)] {
-        if (_writeMessage(type, request_id, payload)) return;
+RIndex RS_WorldRemoteClient::_findNewestReadyPackIndex(Pack (&packs)[2]) {
+    RIndex index = RS_NULL_INDEX;
+    for (RIndex i = 0; i < 2; i++) {
+        if (packs[i].state != PackState::READY) continue;
+        if (index == RS_NULL_INDEX || packs[i].ready_order > packs[index].ready_order) index = i;
+    }
+    return index;
+}
 
-        // The server cannot be written to, so it cannot answer either, and everything waiting on it
-        // is told now rather than left there.
-        _setError("The connection ended while sending");
-        _is_connected = false;
-        _recv_ready.notify_all();
-        _pending_ready.notify_all();
-        _status_ready.notify_all();
-        _message_ready.notify_all();
-    });
+RIndex RS_WorldRemoteClient::_takeNewestReadyPackIndex(Pack (&packs)[2]) {
+    RIndex index = _findNewestReadyPackIndex(packs);
+    if (index == RS_NULL_INDEX) return RS_NULL_INDEX;
+
+    // Taking the newest is what makes every older one stale, so they are given up here rather than
+    // read after it and put the reader back in time.
+    for (RIndex i = 0; i < 2; i++) {
+        if (i != index && packs[i].state == PackState::READY) packs[i].state = PackState::FREE;
+    }
+    packs[index].state = PackState::TAKEN;
+    return index;
+}
+
+RIndex RS_WorldRemoteClient::_takeWritablePackIndex(Pack (&packs)[2]) {
+    RIndex index = RS_NULL_INDEX;
+    for (RIndex i = 0; i < 2; i++) {
+        if (packs[i].state == PackState::FREE) {
+            index = i;
+            break;
+        }
+    }
+    if (index == RS_NULL_INDEX) {
+        for (RIndex i = 0; i < 2; i++) {
+            if (packs[i].state != PackState::READY) continue;
+            if (index == RS_NULL_INDEX || packs[i].ready_order < packs[index].ready_order) {
+                index = i;
+            }
+        }
+    }
+    if (index != RS_NULL_INDEX) packs[index].state = PackState::FILLING;
+    return index;
+}
+
+void RS_WorldRemoteClient::_wakeEveryWaiter() {
+    // Each lock is taken before its wake, so a waiter is either already asleep or has not read the
+    // connected flag yet, and none of them sleeps through the connection going.
+    {
+        std::lock_guard lock(_buffer_mutex);
+        _buffer_ready_cv.notify_all();
+    }
+    {
+        std::lock_guard lock(_pending_mutex);
+        _pending_ready_cv.notify_all();
+    }
+    {
+        std::lock_guard lock(_status_mutex);
+        _status_ready_cv.notify_all();
+    }
+    std::lock_guard lock(_message_mutex);
+    _message_ready_cv.notify_all();
+}
+
+RBigIndex RS_WorldRemoteClient::_getNowTime() {
+    return RBigIndex(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()
+        )
+            .count()
+    );
 }
 
 void RS_WorldRemoteClient::_readUrl(

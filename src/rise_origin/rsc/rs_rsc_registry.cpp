@@ -137,7 +137,7 @@ void RS_RSCRegistry::_registerAll() {
     _register<RSC_RecorderHDF5>("RSC_RecorderHDF5", "recorder");
 
     // Controller
-    _register<RSC_ControllerCallback>("RSC_ControllerCallback", "controller");
+    _register<RSC_ControllerLocal>("RSC_ControllerLocal", "controller");
     _register<RSC_ControllerRemote>("RSC_ControllerRemote", "controller");
 
     // Simulation and World

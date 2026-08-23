@@ -15,49 +15,9 @@
 #include "rise_origin/rsc/rsc_simulation.h"
 #include "rise_origin/utils/rs_def.h"
 #include "rise_origin/utils/rs_exception.h"
+#include "rs_world_user_data.h"
 
 namespace rise {
-
-/**
- * @brief Type of object a user holds.
- */
-RS_ENUM(
-    RSE_WorldUserObjectType,
-    RIndex,
-    (RSE_WORLD_USER_OBJECT_TYPE_RESOURCE, 0),
-    (RSE_WORLD_USER_OBJECT_TYPE_ESSENCE, 1),
-    (RSE_WORLD_USER_OBJECT_TYPE_ENTITY, 2),
-    (RSE_WORLD_USER_OBJECT_TYPE_RECORD, 3),
-    (RSE_WORLD_USER_OBJECT_TYPE_SIGNAL, 4),
-    (RSE_WORLD_USER_OBJECT_TYPE_RECORDER, 5),
-    (RSE_WORLD_USER_OBJECT_TYPE_CONTROLLER, 6)
-);
-
-/**
- * @brief Everything one user holds in a world.
- */
-struct RS_WorldUserOwnership {
-    /// Resources the user holds.
-    std::unordered_set<std::string> resources;
-
-    /// Essences the user holds.
-    std::unordered_set<std::string> essences;
-
-    /// Entities the user holds.
-    std::unordered_set<std::string> entities;
-
-    /// Records the user holds.
-    std::unordered_set<std::string> records;
-
-    /// Signals the user holds.
-    std::unordered_set<std::string> signals;
-
-    /// Recorders the user holds.
-    std::unordered_set<std::string> recorders;
-
-    /// Controllers the user holds.
-    std::unordered_set<std::string> controllers;
-};
 
 /**
  * @brief Who may connect to a world, and what each of them holds.
@@ -76,10 +36,10 @@ class RS_WorldUserDatabase {
     RS_WorldUserDatabase &operator=(const RS_WorldUserDatabase &) = delete;
 
     /**
-     * @brief Returns the account's type, throwing when the name is unknown or the password is
-     *        wrong.
+     * @brief Returns the account's type.
+     * @throws RS_InvalidAccessException when the name is unknown or the password is wrong.
      */
-    [[nodiscard]] rsc::RSE_SimulationUserType
+    [[nodiscard]] RSE_WorldUserType
     authenticate(const std::string &user_name, const std::string &password) const;
 
     /**
@@ -93,27 +53,27 @@ class RS_WorldUserDatabase {
     void dropUser(const std::string &user_name);
 
     /**
-     * @brief Puts an object in a user's hands.
+     * @brief Set ownership of a characterization.
      */
     void setOwner(
-        RSE_WorldUserObjectType type,
-        const std::string &object_name,
+        RSE_WorldUserRSCType type,
+        const std::string &rsc_name,
         const std::string &user_name
     );
 
     /**
-     * @brief Takes an object out of whoever's hands it is in.
+     * @brief Remove user's ownership of a characterization.
      */
-    void clearOwner(RSE_WorldUserObjectType type, const std::string &object_name);
+    void clearOwner(RSE_WorldUserRSCType type, const std::string &rsc_name);
 
     /**
-     * @brief Returns the user holding an object, empty when nobody is.
+     * @brief Returns the user owning a characterization, empty when nobody is.
      */
     [[nodiscard]] std::string
-    findOwner(RSE_WorldUserObjectType type, const std::string &object_name) const;
+    findOwner(RSE_WorldUserRSCType type, const std::string &rsc_name) const;
 
     /**
-     * @brief Returns everything a user holds, empty when it holds nothing.
+     * @brief Returns everything a user owns, empty when it owns nothing.
      */
     [[nodiscard]] RS_WorldUserOwnership findOwnership(const std::string &user_name) const;
 
@@ -124,17 +84,17 @@ class RS_WorldUserDatabase {
     /// Accounts the database admits, as the world characterized them.
     rsc::RSC_SimulationUserAuthenticationConstant _authentication;
 
-    /// Object to the user holding it.
-    std::map<std::pair<RSE_WorldUserObjectType, std::string>, std::string> _owner;
+    /// Characterization to the user owning it.
+    std::map<std::pair<RSE_WorldUserRSCType, std::string>, std::string> _owner;
 
-    /// User to everything it holds, so a returning client is seeded in one read.
+    /// User to everything it owns, so a returning client is seeded in one read.
     std::unordered_map<std::string, RS_WorldUserOwnership> _ownership;
 
     /**
-     * @brief Returns the set of one ownership that holds objects of the given type.
+     * @brief Returns the set of one ownership of the given characterization kind.
      */
     static std::unordered_set<std::string> &
-    _getOwnershipSet(RS_WorldUserOwnership &ownership, RSE_WorldUserObjectType type);
+    _getOwnershipSet(RS_WorldUserOwnership &ownership, RSE_WorldUserRSCType type);
 };
 
 }  // namespace rise

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Muhan Li (iffi/iffiX)
 
+#include "rs_remote_control_video_codec.h"
+
 #include <EbSvtAv1Enc.h>
 #include <dav1d/dav1d.h>
 
@@ -8,7 +10,6 @@
 #include <utility>
 
 #include "rise_origin/utils/math/rs_color.h"
-#include "rs_remote_control_video_codec.h"
 
 namespace rise {
 

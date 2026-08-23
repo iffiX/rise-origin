@@ -1171,14 +1171,18 @@ void RSC_SimulationRemoteCodec::_serialize(RS_RSCArchive &archive) const {
 bool RSC_SimulationRemote::operator==(const RSC_SimulationRemote &other) const {
     return RSC_Base::operator==(other) && is_enabled == other.is_enabled &&
            is_synchronous == other.is_synchronous && bind_address == other.bind_address &&
-           port == other.port && client_timeout_seconds == other.client_timeout_seconds &&
+           port == other.port && control_timeout_seconds == other.control_timeout_seconds &&
+           heartbeat_interval_seconds == other.heartbeat_interval_seconds &&
+           heartbeat_timeout_seconds == other.heartbeat_timeout_seconds &&
            security == other.security && codec == other.codec;
 }
 
 void RSC_SimulationRemote::_validate(RS_RSCValidator &validator) const {
     validator.submitValidatorIfNotExists("RSC_SimulationRemote::_validate", this, [this] {
         RSC_EXPECT_GT(RSC_SimulationRemote, port, 0);
-        RSC_EXPECT_GT(RSC_SimulationRemote, client_timeout_seconds, 0);
+        RSC_EXPECT_GT(RSC_SimulationRemote, control_timeout_seconds, 0);
+        RSC_EXPECT_GT(RSC_SimulationRemote, heartbeat_interval_seconds, 0);
+        RSC_EXPECT_GT(RSC_SimulationRemote, heartbeat_timeout_seconds, 0);
     });
     security.validate(validator);
     codec.validate(validator);
@@ -1189,7 +1193,11 @@ void RSC_SimulationRemote::_read(const RS_RSCFileTreeReader &tree) {
     is_synchronous = tree.get("is_synchronous", is_synchronous);
     bind_address = tree.get("bind_address", bind_address);
     port = tree.get<RSize>("port", port);
-    client_timeout_seconds = tree.get<RFloat>("client_timeout_seconds", client_timeout_seconds);
+    control_timeout_seconds = tree.get<RFloat>("control_timeout_seconds", control_timeout_seconds);
+    heartbeat_interval_seconds =
+        tree.get<RFloat>("heartbeat_interval_seconds", heartbeat_interval_seconds);
+    heartbeat_timeout_seconds =
+        tree.get<RFloat>("heartbeat_timeout_seconds", heartbeat_timeout_seconds);
     if (tree.hasChild("security")) {
         security.read(tree.getChild("security"));
     }
@@ -1203,7 +1211,9 @@ void RSC_SimulationRemote::_write(RS_RSCFileTreeWriter &tree) const {
     tree.add("is_synchronous", is_synchronous);
     tree.add("bind_address", bind_address);
     tree.add("port", port);
-    tree.add("client_timeout_seconds", client_timeout_seconds);
+    tree.add("control_timeout_seconds", control_timeout_seconds);
+    tree.add("heartbeat_interval_seconds", heartbeat_interval_seconds);
+    tree.add("heartbeat_timeout_seconds", heartbeat_timeout_seconds);
     security.write(tree.addChild("security"));
     codec.write(tree.addChild("codec"));
 }
@@ -1213,7 +1223,9 @@ void RSC_SimulationRemote::_deserialize(RS_RSCArchive &archive) {
     archive.deserialize("is_synchronous", is_synchronous);
     archive.deserialize("bind_address", bind_address);
     archive.deserialize("port", port);
-    archive.deserialize("client_timeout_seconds", client_timeout_seconds);
+    archive.deserialize("control_timeout_seconds", control_timeout_seconds);
+    archive.deserialize("heartbeat_interval_seconds", heartbeat_interval_seconds);
+    archive.deserialize("heartbeat_timeout_seconds", heartbeat_timeout_seconds);
     archive.deserialize("security", security);
     archive.deserialize("codec", codec);
 }
@@ -1223,7 +1235,9 @@ void RSC_SimulationRemote::_serialize(RS_RSCArchive &archive) const {
     archive.serialize("is_synchronous", is_synchronous);
     archive.serialize("bind_address", bind_address);
     archive.serialize("port", port);
-    archive.serialize("client_timeout_seconds", client_timeout_seconds);
+    archive.serialize("control_timeout_seconds", control_timeout_seconds);
+    archive.serialize("heartbeat_interval_seconds", heartbeat_interval_seconds);
+    archive.serialize("heartbeat_timeout_seconds", heartbeat_timeout_seconds);
     archive.serialize("security", security);
     archive.serialize("codec", codec);
 }

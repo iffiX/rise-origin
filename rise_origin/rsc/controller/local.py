@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Muhan Li (iffi/iffiX)
-"""Callback controller: routes records and signals through the world callback."""
+"""Local controller: routes records and signals through the in-process world callback."""
 
-from rise_origin import RSC_ControllerCallback
+from rise_origin import RSC_ControllerLocal
 
-__all__ = ["ControllerCallback"]
+__all__ = ["ControllerLocal"]
 
 
-class ControllerCallback(RSC_ControllerCallback):
+class ControllerLocal(RSC_ControllerLocal):
     """Delivers its routed records to, and reads its signals from, the in-process
     world callback.
 

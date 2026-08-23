@@ -63,7 +63,7 @@ def _make_session(name):
     engine = rs.RiseOrigin("cpu")
     handle, callback = engine.hello(_make_world(name))
     session = rs.RS_WorldSession(handle, callback)
-    session.get_handle().wait_for_running()
+    session.get_core_component().get_handle().wait_for_running()
     return engine, session
 
 
@@ -188,8 +188,11 @@ def test_a_component_cannot_modify_what_another_made():
         owner = _add_component(session, "watcher")
         rival = _add_component(session, "walker")
         owner.add_entity(_make_voxel("mine", 0.05)).wait()
-        with pytest.raises(rs.RS_LogicException):
-            rival.remove_entity("mine")
+
+        # A refusal comes back as a failed task, since a handle command never throws.
+        task = rival.remove_entity("mine")
+        task.wait()
+        assert task.state() == rs.RSE_WORLD_TASK_FAIL
     finally:
         engine.stop()
 
@@ -198,10 +201,15 @@ def test_a_component_cannot_modify_the_world_it_was_given():
     engine, session = _make_session("given")
     try:
         handle = _add_component(session, "watcher")
-        with pytest.raises(rs.RS_LogicException):
-            handle.remove_entity("cube")
-        with pytest.raises(rs.RS_LogicException):
-            handle.freeze_entity("cube")
+
+        # A refusal comes back as a failed task, since a handle command never throws.
+        removed = handle.remove_entity("cube")
+        removed.wait()
+        assert removed.state() == rs.RSE_WORLD_TASK_FAIL
+
+        frozen = handle.freeze_entity("cube")
+        frozen.wait()
+        assert frozen.state() == rs.RSE_WORLD_TASK_FAIL
     finally:
         engine.stop()
 
@@ -328,7 +336,7 @@ def test_the_name_views_cover_every_kind():
         handle = _add_component(session, "watcher")
         handle.add_essence(rsc.essence.Material("mine_m")).wait()
         handle.add_entity(_make_voxel("mine", 0.05)).wait()
-        handle.add_controller(rsc.controller.ControllerCallback("mine_c")).wait()
+        handle.add_controller(rsc.controller.ControllerLocal("mine_c")).wait()
         handle.add_record(
             rsc.record.IntersectRegionSphere(
                 "mine_r", radius=0.1, target_controller_reference="mine_c"

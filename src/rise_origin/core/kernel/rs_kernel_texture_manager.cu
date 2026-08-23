@@ -52,6 +52,7 @@ void RS_KernelTextureManager::addTexture(const SupportedRSC &texture_rsc) {
     entry.resource_registration =
         RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_RESOURCE, name);
     _name_entries.emplace(name, std::move(entry));
+    _pending_commits.push_back({name});
 }
 
 void RS_KernelTextureManager::referenceTexture(
@@ -101,6 +102,7 @@ void RS_KernelTextureManager::dereferenceTexture(const std::string &name) {
 }
 
 void RS_KernelTextureManager::commit() {
+    _pending_commits.clear();
     if (!_is_dirty) return;
     _kernel_manager->enterKernelDataCriticalZone();
     for (auto &[name, entry] : _name_entries) {
@@ -122,6 +124,11 @@ void RS_KernelTextureManager::commit() {
     _is_dirty = false;
 }
 
+const std::vector<RS_KernelTextureManagerPendingCommit> &
+RS_KernelTextureManager::getPendingCommits() const {
+    return _pending_commits;
+}
+
 RHandle RS_KernelTextureManager::findTextureHandle(const std::string &name) const {
     auto it = _name_entries.find(name);
     return it == _name_entries.end() ? RS_NULL_HANDLE : it->second.handle;
@@ -135,6 +142,7 @@ void RS_KernelTextureManager::removeTexture(const std::string &name) {
             "Texture {} cannot be removed while it is still referenced", name
         ));
     _name_entries.erase(it);
+    _pending_commits.push_back({name});
 }
 
 RSize RS_KernelTextureManager::getTextureUseCount(const std::string &name) const {
@@ -152,6 +160,8 @@ std::vector<RS_KernelTextureManager::SupportedRSC> RS_KernelTextureManager::getT
 RS_KernelTextureManager::SupportedRSC RS_KernelTextureManager::findTextureRSC(
     const std::string &name
 ) const {
+    if (_isNameStaged(name))
+        RS_THROW(RS_NotFoundException("Texture {} is not registered in the kernel manager", name));
     auto it = _name_entries.find(name);
     if (it == _name_entries.end())
         RS_THROW(RS_NotFoundException("Texture {} is not registered in the kernel manager", name));
@@ -187,6 +197,13 @@ RSE_TextureStorageFormat RS_KernelTextureManager::getTextureStorageFormat(
         ));
     if (it->second.source_rsc.is<RSC_TextureGrid>()) return RSE_TEXTURE_STORAGE_FORMAT_GRID;
     return RSE_TEXTURE_STORAGE_FORMAT_CONSTANT;
+}
+
+bool RS_KernelTextureManager::_isNameStaged(const std::string &name) const {
+    for (const auto &pc : _pending_commits) {
+        if (pc.name == name) return true;
+    }
+    return false;
 }
 
 void RS_KernelTextureManager::_initKernelData() {

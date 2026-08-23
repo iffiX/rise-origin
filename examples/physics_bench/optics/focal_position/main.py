@@ -311,7 +311,7 @@ def build():
         essences=glass_essences + source_essences,
         resources=glass_resources + source_resources,
         structures=structures,
-        controllers=[rsc.controller.ControllerCallback(CONTROLLER)],
+        controllers=[rsc.controller.ControllerLocal(CONTROLLER)],
         has_floor=False,
         gravity=0.0,
         sky=rsc.entity.CosmicBackgroundGradient(

@@ -4,20 +4,25 @@
 #ifndef RS_WORLD_RECORD_METADATA_H
 #define RS_WORLD_RECORD_METADATA_H
 
-#include "rise_origin/core/common/rs_world_objected_class_metadata.h"
+#include <array>
+
+#include "rise_origin/core/common/rs_world_object_group_metadata.h"
 #include "rise_origin/core/rs_world_record.h"
 #include "rise_origin/utils/memory/rs_memory.h"
 
 namespace rise {
 
+/*****************************************************************
+ * Metadata classes
+ *****************************************************************/
 /**
  * @brief Structure of a structure record, holding the sub-record metadata every structure record
  * assembles.
  */
-struct RS_WorldStructureRecordMetaDataBase : RS_WorldObjectedClassMetaDataBase,
-                                             RS_WorldObjectedClassMetaDataBase::RootInfo {
-    /// The root layer, named again so it does not read as the container's nested type.
-    using RootInfo = RS_WorldObjectedClassMetaDataBase::RootInfo;
+struct RS_WorldStructureRecordMetaDataBase : RS_WorldObjectGroupMetaDataBase,
+                                             RS_WorldObjectGroupMetaDataBase::RootInfo {
+    /// The root, named again so it does not read as the container's nested type.
+    using RootInfo = RS_WorldObjectGroupMetaDataBase::RootInfo;
 
     /// Structure of a voxel sub-record.
     struct Voxel : ObjectInfo {
@@ -114,10 +119,10 @@ struct RS_WorldStructureVoxelRecordMetaData : RS_WorldStructureRecordMetaDataBas
  * @brief Structure of a camera record, holding the sub-record metadata every camera record
  * assembles.
  */
-struct RS_WorldCameraRecordMetaDataBase : RS_WorldObjectedClassMetaDataBase,
-                                          RS_WorldObjectedClassMetaDataBase::RootInfo {
-    /// The root layer, named again so it does not read as the container's nested type.
-    using RootInfo = RS_WorldObjectedClassMetaDataBase::RootInfo;
+struct RS_WorldCameraRecordMetaDataBase : RS_WorldObjectGroupMetaDataBase,
+                                          RS_WorldObjectGroupMetaDataBase::RootInfo {
+    /// The root, named again so it does not read as the container's nested type.
+    using RootInfo = RS_WorldObjectGroupMetaDataBase::RootInfo;
 
     /// Structure of a color sub-record.
     struct RGB : ObjectInfo {
@@ -399,10 +404,10 @@ struct RS_WorldCameraStereoRecordMetaData : RS_WorldCameraRecordMetaDataBase {
  * @brief Structure of a ray sensor record, holding the sub-record metadata every ray sensor record
  * assembles.
  */
-struct RS_WorldRaySensorRecordMetaDataBase : RS_WorldObjectedClassMetaDataBase,
-                                             RS_WorldObjectedClassMetaDataBase::RootInfo {
-    /// The root layer, named again so it does not read as the container's nested type.
-    using RootInfo = RS_WorldObjectedClassMetaDataBase::RootInfo;
+struct RS_WorldRaySensorRecordMetaDataBase : RS_WorldObjectGroupMetaDataBase,
+                                             RS_WorldObjectGroupMetaDataBase::RootInfo {
+    /// The root, named again so it does not read as the container's nested type.
+    using RootInfo = RS_WorldObjectGroupMetaDataBase::RootInfo;
 
     /// Structure of a hit sub-record.
     struct Hit : ObjectInfo {
@@ -569,10 +574,10 @@ struct RS_WorldRaySensorRecordMetaData : RS_WorldRaySensorRecordMetaDataBase {
  * @brief Structure of an intersect region record, holding the sub-record metadata every intersect
  * region record assembles.
  */
-struct RS_WorldIntersectRegionRecordMetaDataBase : RS_WorldObjectedClassMetaDataBase,
-                                                   RS_WorldObjectedClassMetaDataBase::RootInfo {
-    /// The root layer, named again so it does not read as the container's nested type.
-    using RootInfo = RS_WorldObjectedClassMetaDataBase::RootInfo;
+struct RS_WorldIntersectRegionRecordMetaDataBase : RS_WorldObjectGroupMetaDataBase,
+                                                   RS_WorldObjectGroupMetaDataBase::RootInfo {
+    /// The root, named again so it does not read as the container's nested type.
+    using RootInfo = RS_WorldObjectGroupMetaDataBase::RootInfo;
 
     /// Structure of a membership sub-record.
     struct Membership : ObjectInfo {
@@ -616,6 +621,127 @@ struct RS_WorldIntersectRegionRecordMetaData : RS_WorldIntersectRegionRecordMeta
         s("memberships", memberships);
     }
 };
+
+/*****************************************************************
+ * RS_WorldMetaDataOf specializations
+ *****************************************************************/
+template <>
+struct RS_WorldMetaDataOf<RS_WorldStructureVoxelRecord> {
+    using Type = RS_WorldStructureVoxelRecordMetaData;
+};
+
+template <>
+struct RS_WorldMetaDataOf<RS_WorldCameraPerspectiveRecord> {
+    using Type = RS_WorldCameraPerspectiveRecordMetaData;
+};
+
+template <>
+struct RS_WorldMetaDataOf<RS_WorldCameraStereoRecord> {
+    using Type = RS_WorldCameraStereoRecordMetaData;
+};
+
+template <>
+struct RS_WorldMetaDataOf<RS_WorldRaySensorRecord> {
+    using Type = RS_WorldRaySensorRecordMetaData;
+};
+
+template <>
+struct RS_WorldMetaDataOf<RS_WorldIntersectRegionRecord> {
+    using Type = RS_WorldIntersectRegionRecordMetaData;
+};
+
+/*****************************************************************
+ * Root and object access
+ *****************************************************************/
+/**
+ * @brief Returns the root of a record, its metadata and the memory its step and time sit in.
+ */
+template <typename MetaData>
+inline RS_WorldObjectGroupMetaDataBase::RootMemory
+getRoot(MetaData& metadata, const RS_WorldRootRecord& record) {
+    return {&metadata, record.root.slice(0, RS_WorldRootRecord::getRequiredMemorySize())};
+}
+
+/**
+ * @brief Returns the objects of a structure voxel record, in the order they were laid out.
+ */
+inline auto getObjects(
+    RS_WorldStructureVoxelRecordMetaData& metadata,
+    const RS_WorldStructureVoxelRecord& record
+) {
+    return std::array<RS_WorldObjectGroupMetaDataBase::ObjectMemory, 4>{
+        {{&metadata.voxels, record.voxels.root},
+         {&metadata.links, record.links.root},
+         {&metadata.rigid_bodies, record.rigid_bodies.root},
+         {&metadata.joints, record.joints.root}}
+    };
+}
+
+/**
+ * @brief Returns the objects of a perspective camera record, in the order they were laid out.
+ */
+inline auto getObjects(
+    RS_WorldCameraPerspectiveRecordMetaData& metadata,
+    const RS_WorldCameraPerspectiveRecord& record
+) {
+    return std::array<RS_WorldObjectGroupMetaDataBase::ObjectMemory, 6>{
+        {{&metadata.rgb, record.rgb.root},
+         {&metadata.depth, record.depth.root},
+         {&metadata.normal, record.normal.root},
+         {&metadata.motion, record.motion.root},
+         {&metadata.entity_info, record.entity_info.root},
+         {&metadata.camera_state, record.camera_state.root}}
+    };
+}
+
+/**
+ * @brief Returns the objects of a stereo camera record, in the order they were laid out.
+ */
+inline auto
+getObjects(RS_WorldCameraStereoRecordMetaData& metadata, const RS_WorldCameraStereoRecord& record) {
+    return std::array<RS_WorldObjectGroupMetaDataBase::ObjectMemory, 12>{
+        {{&metadata.left_rgb, record.left_rgb.root},
+         {&metadata.right_rgb, record.right_rgb.root},
+         {&metadata.left_depth, record.left_depth.root},
+         {&metadata.right_depth, record.right_depth.root},
+         {&metadata.left_normal, record.left_normal.root},
+         {&metadata.right_normal, record.right_normal.root},
+         {&metadata.left_motion, record.left_motion.root},
+         {&metadata.right_motion, record.right_motion.root},
+         {&metadata.left_entity_info, record.left_entity_info.root},
+         {&metadata.right_entity_info, record.right_entity_info.root},
+         {&metadata.left_camera_state, record.left_camera_state.root},
+         {&metadata.right_camera_state, record.right_camera_state.root}}
+    };
+}
+
+/**
+ * @brief Returns the objects of a ray sensor record, in the order they were laid out.
+ */
+inline auto
+getObjects(RS_WorldRaySensorRecordMetaData& metadata, const RS_WorldRaySensorRecord& record) {
+    return std::array<RS_WorldObjectGroupMetaDataBase::ObjectMemory, 7>{
+        {{&metadata.hit, record.hit.root},
+         {&metadata.entity_info, record.entity_info.root},
+         {&metadata.entity_detail, record.entity_detail.root},
+         {&metadata.material, record.material.root},
+         {&metadata.normal, record.normal.root},
+         {&metadata.velocity, record.velocity.root},
+         {&metadata.sensor_state, record.sensor_state.root}}
+    };
+}
+
+/**
+ * @brief Returns the objects of an intersect region record, in the order they were laid out.
+ */
+inline auto getObjects(
+    RS_WorldIntersectRegionRecordMetaData& metadata,
+    const RS_WorldIntersectRegionRecord& record
+) {
+    return std::array<RS_WorldObjectGroupMetaDataBase::ObjectMemory, 1>{
+        {{&metadata.memberships, record.memberships.root}}
+    };
+}
 
 }  // namespace rise
 

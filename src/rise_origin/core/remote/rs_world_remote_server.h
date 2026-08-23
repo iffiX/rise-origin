@@ -8,22 +8,29 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/ssl.hpp>
-#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
-#include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "../rs_world.h"
+#include "core/user/rs_world_user_database.h"
 #include "rise_origin/core/rs_world_controller.h"
 #include "rise_origin/core/rs_world_handle.h"
+#include "rise_origin/rsc/rs_rsc_archive.h"
 #include "rise_origin/rsc/rsc_simulation.h"
+#include "rise_origin/utils/concurrency/rs_thread_pool.h"
 #include "rise_origin/utils/concurrency/rs_thread_queue.h"
 #include "rise_origin/utils/data/rs_bytes.h"
 #include "rise_origin/utils/rs_def.h"
 #include "rise_origin/utils/rs_logging.h"
+#include "rise_origin/utils/serialization/rs_fast_serialization.h"
+#include "rs_world_remote_data.h"
 #include "rs_world_remote_server_session.h"
 
 namespace rise {
@@ -32,6 +39,8 @@ class RS_MemoryProvider;
 
 /**
  * @brief Serves every connected client the controllers it owns, and reads their control back.
+ * @note The server owns every thread of the endpoint. A session owns none, so each member below
+ * says which thread runs it.
  */
 class RS_WorldRemoteServer {
    public:
@@ -40,41 +49,224 @@ class RS_WorldRemoteServer {
     RS_WorldRemoteServer(const RS_WorldRemoteServer &) = delete;
     RS_WorldRemoteServer &operator=(const RS_WorldRemoteServer &) = delete;
 
+    /*****************************************************************
+     * Life and identity
+     *****************************************************************/
     /**
-     * @brief Takes the logger and the encryption the endpoint holds for its whole life.
+     * @brief Takes the logger, the encryption, the io loops, the pool and the queues.
      * @throws RS_InvalidArgumentException when the certificate or the key cannot be read.
      */
     void init();
 
     /**
-     * @brief Binds the endpoint and starts accepting clients.
+     * @brief Binds the endpoint, takes the world, and starts every thread.
      * @throws RS_InvalidArgumentException when the bind address or the port cannot be taken.
      */
     void start(std::shared_ptr<RS_World> world);
 
     /**
-     * @brief Closes the endpoint and every client connection, leaving the threads to leave.
-     * @throws Nothing.
+     * @brief Stops accepting, closes every connection, and ends every session.
      */
     void stop();
 
     /**
-     * @brief Joins the threads, then gives up the clients, the encryption and the world served.
-     * @throws Nothing.
+     * @brief Joins every thread, frees the sessions, and gives up the world.
      */
     void free();
-
-    /**
-     * @brief Sends this step to every client, then reads their control back.
-     */
-    void exchange(RBigFloat time, std::vector<RS_WorldController> &controllers);
 
     /**
      * @brief Returns how many clients are connected.
      */
     [[nodiscard]] RSize getClientNum() const;
 
+    /*****************************************************************
+     * Control, called by the world thread
+     *****************************************************************/
+    /**
+     * @brief Sends this step to every client, then reads their control back.
+     * @details This is the only member the world's own thread calls, and it touches control alone.
+     * No handle call, no answer and no admission runs here.
+     */
+    void exchange(RBigFloat time, std::vector<RS_WorldController> &controllers);
+
+    /*****************************************************************
+     * Called by a session
+     *****************************************************************/
+    /**
+     * @brief Runs one task on the control pool.
+     */
+    void submitControlTask(std::function<void()> task);
+
+    /**
+     * @brief Runs one handle call on the handle execution queue.
+     */
+    void submitHandleRequest(
+        RBigIndex session_id,
+        RBigIndex request_id,
+        const RS_WorldRemoteHandleParsedRequest &request
+    );
+
+    /**
+     * @brief Runs one transaction on the handle execution queue, and answers its end with it.
+     */
+    void submitHandleTransaction(
+        RBigIndex session_id,
+        RBigIndex request_id,
+        std::deque<std::pair<RBigIndex, RS_WorldRemoteHandleParsedRequest>> transaction_requests
+    );
+
+    /**
+     * @brief Answers one handle call the session settled itself, an empty error meaning it went
+     *        through.
+     */
+    void answerHandleRequest(RBigIndex session_id, RBigIndex request_id, const std::string &error);
+
+    /**
+     * @brief Answers one read as if the name were not there, the way a staged name reads.
+     */
+    void answerHandleRequestAbsent(
+        RBigIndex session_id,
+        RBigIndex request_id,
+        const RS_WorldRemoteHandleParsedRequest &request
+    );
+
+    /**
+     * @brief Tells the io thread of one client that a pack can go out.
+     */
+    void notifySendPackReady(RBigIndex session_id);
+
+    /**
+     * @brief Returns whether a call changes the world, so an open transaction holds it.
+     */
+    static bool isHandleRequestWorldChangingCommand(const std::string &method);
+
+    /**
+     * @brief Returns the characterization a call names, empty when it names none.
+     */
+    static std::string getHandleRequestRSCName(const RS_WorldRemoteHandleParsedRequest &request);
+
    private:
+    /*****************************************************************
+     * State
+     *****************************************************************/
+    /**
+     * @brief One frame going out, and whatever holds its bytes until it has gone.
+     * @note A small frame owns its payload, while a step's pack is shared with the session that
+     * packed it rather than copied out of it, so exactly one of the two is set.
+     */
+    struct IOFrame {
+        /// Head sent before the payload.
+        RS_WorldRemoteMessageHeader header;
+
+        /// Bytes of a small frame.
+        RS_Bytes payload;
+
+        /// Bytes of a step's pack, shared with the session that packed it.
+        RS_NdMemory<RByte> pack;
+
+        /// Place of the pack in its session, RS_NULL_INDEX when this is a small frame.
+        RIndex pack_index = RS_NULL_INDEX;
+
+        /**
+         * @brief Returns the bytes to write, from whichever of the two holds them.
+         */
+        [[nodiscard]] RS_BytesView toView() const {
+            if (pack_index == RS_NULL_INDEX) return payload.toView();
+            return RS_BytesView(pack.toMemoryPtr().as<RByte>(), pack.size());
+        }
+    };
+
+    /**
+     * @brief One socket and everything read or written over it.
+     * @note Only the io thread of its own loop touches this, so it holds no lock.
+     */
+    struct IOConnection {
+        /// Place of the io loop that owns it.
+        RIndex io_index = RS_NULL_INDEX;
+
+        /// Plain connection, used when the endpoint runs no tls.
+        std::unique_ptr<boost::asio::ip::tcp::socket> socket;
+
+        /// Encrypted connection, used when the endpoint runs tls.
+        std::unique_ptr<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>> tls_stream;
+
+        /// Session this connection serves, empty until the client is admitted.
+        std::shared_ptr<RS_WorldRemoteServerSession> session;
+
+        /// Frame being read, its payload grown and reused. It carries no pack.
+        IOFrame reading;
+
+        /// Frames waiting to go out, in the order they were queued.
+        std::deque<IOFrame> frames;
+
+        /// Frame being written, kept whole until the write it belongs to is done.
+        IOFrame sending;
+
+        /// Whether a write is running, so a connection only ever has one.
+        bool is_writing = false;
+
+        /// Whether the connection is closed, so it is closed once.
+        bool is_closed = false;
+
+        /// Whether the hello is with the admit queue, which is when reading pauses.
+        bool is_admitting = false;
+
+        /// When a frame last arrived, counted from the accept. It covers two clients: one that is
+        /// accepted and never says hello, and one that has a session and stops answering.
+        RBigIndex last_alive_time = 0;
+
+        /// When a frame last went out, so a heartbeat is only sent over a quiet connection.
+        RBigIndex last_send_time = 0;
+    };
+
+    /**
+     * @brief One io thread and everything that thread alone owns.
+     */
+    struct IOLoop {
+        /// Asio io context, its epoll set and its handler queue.
+        boost::asio::io_context context;
+
+        /// The one thread inside context.run().
+        std::thread thread;
+
+        /// Connections this thread serves, held by pointer so a handler outlives a drop.
+        std::list<std::shared_ptr<IOConnection>> connections;
+    };
+
+    /**
+     * @brief One admitted client, and the io thread its bytes travel on.
+     */
+    struct SessionEntry {
+        /// The session itself.
+        std::shared_ptr<RS_WorldRemoteServerSession> session;
+
+        /// Place of the io loop that carries its bytes.
+        RIndex io_index = RS_NULL_INDEX;
+    };
+
+    /**
+     * @brief One world task still running, and what its account will hold once it is done.
+     */
+    struct HandleWorldTask {
+        /// Session that made the call.
+        std::shared_ptr<RS_WorldRemoteServerSession> session;
+
+        /// Call this world task answers.
+        RBigIndex request_id = 0;
+
+        /// The world task still running.
+        RS_WorldTask task;
+
+        /// Kind of characterization the account will hold, read only when the name is not empty.
+        RSE_WorldUserRSCType rsc_type = RSE_WORLD_USER_RSC_RESOURCE;
+
+        /// Name the account will hold, empty when this call holds nothing.
+        std::string rsc_name;
+
+        /// Whether the name is taken or released.
+        bool is_added = false;
+    };
+
     /// Logger, only made when a root logger exists.
     std::shared_ptr<logging::logger> _logger;
 
@@ -87,92 +279,328 @@ class RS_WorldRemoteServer {
     /// The running world, read directly so a watcher can wait on what it holds.
     std::shared_ptr<RS_World> _world;
 
-    /// The raw world ehandle very session takes its own scoped view of.
-    std::shared_ptr<RS_WorldHandle> _handle;
-
-    /// Whether the endpoint is accepting.
+    /// Whether the endpoint is serving.
     std::atomic<bool> _is_running{false};
 
-    /// Runs the acceptor.
-    boost::asio::io_context _io_context;
+    /// Io loops, one per io thread.
+    std::vector<std::unique_ptr<IOLoop>> _io_loops;
 
-    /// Listens for clients.
-    boost::asio::ip::tcp::acceptor _acceptor;
+    /// Listens for clients, on the first io loop.
+    std::unique_ptr<boost::asio::ip::tcp::acceptor> _io_acceptor;
 
-    /// Encrypts every connection, only built when the endpoint runs TLS.
-    std::unique_ptr<boost::asio::ssl::context> _tls_context;
+    /// Encrypts every connection, only built when the endpoint runs tls.
+    std::unique_ptr<boost::asio::ssl::context> _io_tls_context;
 
-    /// Accepts clients.
-    std::thread _accept_thread;
+    /// Encodes and decodes the packs of a step, one task per session per step.
+    std::unique_ptr<RS_ThreadPool> _control_pool;
 
-    /// Watches the world status and tells every session what it reached.
-    std::thread _status_thread;
+    /// The world handle every handle call runs on.
+    std::shared_ptr<RS_WorldHandle> _handle_raw;
 
-    /// Watches the world log and tells every session what it recorded.
-    std::thread _message_thread;
+    /// Runs the handle calls of every client, in the order they arrived.
+    std::unique_ptr<RS_ThreadQueue> _handle_execution_queue;
 
-    /// Frees the clients that have gone, so no join ever runs on the world's own thread.
-    std::unique_ptr<RS_ThreadQueue> _cleanup_queue;
+    /// Waits for the world tasks the clients started, records the names, and answers them.
+    std::unique_ptr<RS_ThreadQueue> _handle_world_task_queue;
 
-    /// Connected clients.
-    std::vector<std::shared_ptr<RS_WorldRemoteServerSession>> _sessions;
+    /// Connected clients, and the io loop each of them is served by.
+    std::vector<SessionEntry> _sessions;
 
-    /// Guards the connected clients and the accounts still being given up.
+    /// Guards the connected clients.
     mutable std::mutex _session_mutex;
 
-    /// Accounts whose client has gone but is not freed yet, so the next one waits for it.
-    std::unordered_set<std::string> _closing_users;
-
-    /// Wakes a waiting client once the account it connects under is free.
-    std::condition_variable _closing_ready;
-
     /// Id of the next client to connect.
-    RBigIndex _next_session_id = 0;
+    RBigIndex _session_next_id = 0;
+
+    /// Admits the clients the io threads read a hello from.
+    std::unique_ptr<RS_ThreadQueue> _session_admit_queue;
+
+    /// Frees the sessions that were stopped, so no free ever runs on the world's own thread.
+    std::unique_ptr<RS_ThreadQueue> _session_cleanup_queue;
+
+    /// Sends the heartbeats that are due and stops the clients that went silent.
+    std::thread _session_check_thread;
+
+    /// Sends every status the world reaches to every client.
+    std::thread _world_watcher_status_thread;
+
+    /// Sends every message the world logs to every client.
+    std::thread _world_watcher_message_thread;
+
+    /*****************************************************************
+     * IO
+     *****************************************************************/
+    /**
+     * @brief Runs one io loop until the endpoint stops.
+     */
+    void _ioLoopThreadFunc(RIndex io_index);
 
     /**
-     * @brief Runs the acceptor until the endpoint stops.
+     * @brief Takes one client into the io loop that will own it, and asks for the next.
      */
-    void _acceptThreadFunc();
+    void _ioAcceptOneClient();
 
     /**
-     * @brief Sends every session each status the world reaches, until it ends.
+     * @brief Lists one connection on its own io thread, and starts reading or securing it.
      */
-    void _statusThreadFunc();
+    void _ioStartConnection(const std::shared_ptr<IOConnection> &io_connection);
 
     /**
-     * @brief Sends every session each message the world logs, until it ends.
+     * @brief Secures one connection, and starts reading it once it is.
      */
-    void _messageThreadFunc();
+    void _ioStartTls(const std::shared_ptr<IOConnection> &io_connection);
 
     /**
-     * @brief Waits for one client, and asks for the next once it has it.
+     * @brief Sends the heartbeats due on one io loop, and drops the connections that went silent.
      */
-    void _acceptOneClient();
+    void _ioCheckConnections(RIndex io_index);
 
     /**
-     * @brief Runs the handshake of one client and admits it, or refuses it.
+     * @brief Reads one frame, its head and then its payload under the size cap.
      */
-    void _admitClient(boost::asio::ip::tcp::socket socket);
+    void _ioReadOneFrame(const std::shared_ptr<IOConnection> &io_connection);
 
     /**
-     * @brief Waits until the account is free to connect under.
-     * @details An account holds one session at a time, and it holds it until its cleanup ends,
-     * since a new client would otherwise unfreeze what the outgoing one is about to freeze.
-     * @throws RS_CommunicationException when a client is connected under that account already.
+     * @brief Writes the next frame waiting, or the session's pack when none is.
      */
-    void _waitForAccount(const std::string &user_name);
+    void _ioWriteOneFrame(const std::shared_ptr<IOConnection> &io_connection);
 
     /**
-     * @brief Stops and frees one session.
+     * @brief Writes down that the client was heard from, then acts on the frame by its kind.
      */
-    void _stopAndFreeSession(RBigIndex session_id);
+    void _ioDispatchFrame(const std::shared_ptr<IOConnection> &io_connection);
+
+    /**
+     * @brief Puts one frame in a connection's outgoing list, and starts the writing when it is
+     *        idle.
+     */
+    void _ioQueueFrame(
+        const std::shared_ptr<IOConnection> &io_connection,
+        RSE_WorldRemoteMessageType type,
+        RBigIndex request_id,
+        RS_Bytes payload
+    );
+
+    /**
+     * @brief Closes the socket and stops the session it served.
+     */
+    void _ioDropConnection(const std::shared_ptr<IOConnection> &io_connection);
+
+    /**
+     * @brief Runs the body on the io thread of one client, once it has found its connection.
+     * @note Everything outside that thread reaches a connection this way, so a connection dropped
+     * in the meantime is simply not found.
+     */
+    void _ioPostToSession(
+        RBigIndex session_id,
+        std::function<void(const std::shared_ptr<IOConnection> &)> body
+    );
 
     /**
      * @brief Generate an in memory self-signed certificate when no certificate is supplied.
-     * @note It only encrypts the connection, it does not protect against a man in the middle.
+     * @note It only adds in encryption but no protection against man-in-middle attack.
      * @throws RS_ExecutionException when the key or the certificate cannot be made.
      */
-    void _makeSelfSignedCertificate();
+    void _ioMakeSelfSignedCertificate();
+
+    /*****************************************************************
+     * Handle
+     *****************************************************************/
+    /**
+     * @brief Checks the scope, runs one call on the world handle, and answers it or starts a
+     *        command.
+     */
+    void _handleRunRequest(
+        const std::shared_ptr<RS_WorldRemoteServerSession> &session,
+        RBigIndex request_id,
+        const RS_WorldRemoteHandleParsedRequest &request
+    );
+
+    /**
+     * @brief Runs every call a transaction holds between one begin and one end, then answers the
+     *        end.
+     */
+    void _handleRunTransaction(
+        const std::shared_ptr<RS_WorldRemoteServerSession> &session,
+        RBigIndex request_id,
+        const std::deque<std::pair<RBigIndex, RS_WorldRemoteHandleParsedRequest>>
+            &transaction_requests
+    );
+
+    /**
+     * @brief Refuses a name another account holds, which the world would refuse anyway.
+     * @throws RS_InvalidAccessException when another account holds the name.
+     */
+    void _handleCheckUserOwnership(
+        const std::shared_ptr<RS_WorldRemoteServerSession> &session,
+        RSE_WorldUserRSCType type,
+        const std::string &name
+    );
+
+    /**
+     * @brief Refuses a name this account does not hold, unless it is an administrator.
+     * @throws RS_InvalidAccessException when the account does not hold the name.
+     */
+    void _handleCheckUserAccess(
+        const std::shared_ptr<RS_WorldRemoteServerSession> &session,
+        RSE_WorldUserRSCType type,
+        const std::string &name
+    );
+
+    /**
+     * @brief Refuses a call an account of another kind made.
+     * @throws RS_InvalidAccessException when the account is not of the given kind.
+     */
+    void _handleCheckUserType(
+        const std::shared_ptr<RS_WorldRemoteServerSession> &session,
+        RSE_WorldUserType user_type
+    );
+
+    /**
+     * @brief Waits for one world task, records the name its account holds, and answers the call.
+     */
+    void _handleQueueWorldTask(
+        const std::shared_ptr<RS_WorldRemoteServerSession> &session,
+        RBigIndex request_id,
+        RS_WorldTask task,
+        RSE_WorldUserRSCType rsc_type = RSE_WORLD_USER_RSC_RESOURCE,
+        const std::string &rsc_name = {},
+        bool is_added = false
+    );
+
+    /**
+     * @brief Sends one answer to the client that asked.
+     */
+    void _handleQueueResponse(
+        RBigIndex session_id,
+        RBigIndex request_id,
+        RS_WorldRemoteHandleResponse &response
+    );
+
+    /**
+     * @brief Reads one call's argument.
+     * @throws RS_SerializationException when the bytes do not hold what the method takes.
+     */
+    static RS_WorldRemoteHandleParsedRequest _handleParseRequest(
+        const RS_WorldRemoteHandleRequest &request
+    );
+
+    /*****************************************************************
+     * Session
+     *****************************************************************/
+    /**
+     * @brief Sends the heartbeats that are due and stops the clients that went silent.
+     */
+    void _sessionCheckThreadFunc();
+
+    /**
+     * @brief Checks the version and the account, builds the session, and answers the hello.
+     */
+    void _sessionAdmit(
+        RIndex io_index,
+        const std::shared_ptr<IOConnection> &io_connection,
+        RS_WorldRemoteClientHello hello
+    );
+
+    /**
+     * @brief Answers a hello that cannot be admitted, then drops the connection.
+     */
+    void
+    _sessionRefuse(const std::shared_ptr<IOConnection> &io_connection, const std::string &error);
+
+    /**
+     * @brief Stops one session and gives it to the cleanup queue, doing nothing when it has
+     *        already stopped.
+     */
+    void _sessionStop(RBigIndex session_id);
+
+    /**
+     * @brief Freezes what the account holds, frees the session, then takes it out of the list.
+     */
+    void _sessionFree(const std::shared_ptr<RS_WorldRemoteServerSession> &session);
+
+    /**
+     * @brief Returns the session of one client, or an empty pointer when it has gone.
+     */
+    [[nodiscard]] std::shared_ptr<RS_WorldRemoteServerSession> _sessionFind(
+        RBigIndex session_id
+    ) const;
+
+    /**
+     * @brief Returns the names one account holds, in the shape a handle call answers with.
+     */
+    [[nodiscard]] RS_WorldCharacterizationNames _sessionGetOwnedCharacterizationNames(
+        const std::shared_ptr<RS_WorldRemoteServerSession> &session
+    ) const;
+
+    /*****************************************************************
+     * World watcher
+     *****************************************************************/
+    /**
+     * @brief Sends every status the world reaches to every client, until it ends.
+     */
+    void _worldWatcherStatusThreadFunc();
+
+    /**
+     * @brief Sends every message the world logs to every client, until it ends.
+     */
+    void _worldWatcherMessageThreadFunc();
+
+    /*****************************************************************
+     * Utilities
+     *****************************************************************/
+    /**
+     * @brief Writes one message of the world's log as it travels.
+     */
+    static RS_WorldRemoteHandleMessage _getMessageData(const RS_WorldMessage &message);
+
+    /**
+     * @brief Returns the steady clock reading frames are timed against, in nanoseconds.
+     */
+    static RBigIndex _getNowTime();
+
+    /**
+     * @brief Reads the name a variant of characterizations carries.
+     */
+    template <typename Variant>
+    static std::string _getRSCName(const Variant &variant) {
+        return variant.visit([](const auto &held) -> std::string { return held.name; });
+    }
+
+    /**
+     * @brief Reads a variant of characterizations out of an argument's bytes.
+     */
+    template <typename Variant>
+    static Variant _getRSCArgument(const RS_Bytes &bytes) {
+        Variant variant;
+        rsc::RS_RSCArchive::fromBytesVariant(
+            _getArgument<RS_WorldRemoteHandleRSCArgument>(bytes).rsc.toView(), variant
+        );
+        return variant;
+    }
+
+    /**
+     * @brief Reads an argument out of its bytes.
+     */
+    template <typename Argument>
+    static Argument _getArgument(const RS_Bytes &bytes) {
+        Argument argument;
+        RS_FastDeserializer deserializer;
+        deserializer.setData(bytes.toView());
+        deserializer("argument", argument);
+        return argument;
+    }
+
+    /**
+     * @brief Writes a result to its bytes.
+     */
+    template <typename Result>
+    static RS_Bytes _getResultBytes(Result &result) {
+        RS_Bytes bytes;
+        RS_FastSerializer serializer{RS_FastSerializationContainer(bytes)};
+        serializer("result", result);
+        return bytes;
+    }
 };
 
 }  // namespace rise

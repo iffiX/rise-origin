@@ -387,7 +387,9 @@ class RS_VRImpl {
     /****************************************************************
      * Data
      ****************************************************************/
-    /**** Config ****/
+    //----------------------------------------------------------------
+    // Config
+    //----------------------------------------------------------------
     // Where the wearer starts standing and which way their room's forward starts turned, walked on
     // from there by the sticks; guarded with the eyes by _eye_mutex.
     RVec3rf _play_position;
@@ -414,7 +416,9 @@ class RS_VRImpl {
     // Logging.
     std::shared_ptr<logging::logger> _logger;
 
-    /**** OpenXR ****/
+    //----------------------------------------------------------------
+    // OpenXR
+    //----------------------------------------------------------------
     // OpenXR handles, created through the runtime.
     XrInstance _xr_instance = XR_NULL_HANDLE;
     XrSystemId _xr_system = XR_NULL_SYSTEM_ID;
@@ -429,7 +433,9 @@ class RS_VRImpl {
     PFN_xrGetVulkanGraphicsDevice2KHR _xr_get_vulkan_device = nullptr;
     PFN_xrCreateVulkanDeviceKHR _xr_create_vulkan_device = nullptr;
 
-    /**** Vulkan ****/
+    //----------------------------------------------------------------
+    // Vulkan
+    //----------------------------------------------------------------
     // Vulkan handles, created through the runtime so they match the headset GPU.
     VkInstance _vk_instance = VK_NULL_HANDLE;
     VkPhysicalDevice _vk_physical_device = VK_NULL_HANDLE;
@@ -441,7 +447,9 @@ class RS_VRImpl {
     std::vector<XrSwapchainImageVulkanKHR> _depth_images[2];
     EyeUpload _eye_upload[2];
 
-    /**** Input ****/
+    //----------------------------------------------------------------
+    // Input
+    //----------------------------------------------------------------
     // Abstract action set bound to every common profile, plus per-hand grip and aim spaces.
     XrActionSet _xr_action_set = XR_NULL_HANDLE;
     XrAction _xr_grip_pose = XR_NULL_HANDLE;
@@ -460,10 +468,14 @@ class RS_VRImpl {
     std::mutex _intent_mutex;
     HandIntent _intents[2];
 
-    /**** Locomotion ****/
+    //----------------------------------------------------------------
+    // Locomotion
+    //----------------------------------------------------------------
     XrTime _last_input_time = 0;
 
-    /**** HUD ****/
+    //----------------------------------------------------------------
+    // HUD
+    //----------------------------------------------------------------
     // Dear ImGui rendered into an OpenXR quad layer; the component only feeds it through
     // setHudInfo.
     XrSwapchain _xr_hud_swapchain = XR_NULL_HANDLE;
@@ -488,14 +500,18 @@ class RS_VRImpl {
     std::mutex _hud_info_mutex;
     HudInfo _hud_info;
 
-    /**** Frame handoff ****/
+    //----------------------------------------------------------------
+    // Frame handoff
+    //----------------------------------------------------------------
     // Frame pose hand-off to the present thread; the pending flag is atomic for a lock-free poll.
     std::mutex _frame_mutex;
     FramePose _pending_frame_pose[2];
     bool _has_frame_pose = false;
     std::atomic<bool> _has_pending{false};
 
-    /**** Staging borrow ****/
+    //----------------------------------------------------------------
+    // Staging borrow
+    //----------------------------------------------------------------
     // Guards the component's direct staging fill against the present thread freeing it on
     // disconnect.
     std::mutex _staging_mutex;
@@ -503,7 +519,9 @@ class RS_VRImpl {
     bool _is_staging_borrowed = false;
     bool _is_staging_alive = false;
 
-    /**** Controller ****/
+    //----------------------------------------------------------------
+    // Controller
+    //----------------------------------------------------------------
     // Per-hand aim ray drawn as re-posed quad layers; reach and hit from setRay, aim and grip from
     // the live physical hand captured in _syncInput.
     std::mutex _ctrl_ray_mutex;
@@ -520,13 +538,17 @@ class RS_VRImpl {
     XrSwapchain _ctrl_xr_ray_swapchain = XR_NULL_HANDLE;
     std::vector<XrSwapchainImageVulkanKHR> _ctrl_ray_images;
 
-    /**** Eyes ****/
+    //----------------------------------------------------------------
+    // Eyes
+    //----------------------------------------------------------------
     // Latest located eyes from the present thread to the component, guarded.
     std::mutex _eye_mutex;
     EyePose _eyes[2];
     RQuat3rf _basis;
 
-    /**** Connection state ****/
+    //----------------------------------------------------------------
+    // Connection state
+    //----------------------------------------------------------------
     // Per-eye size, swapchain formats, and connection state.
     RSize _eye_width = 0;
     RSize _eye_height = 0;
@@ -542,7 +564,9 @@ class RS_VRImpl {
     bool _has_image = false;
     std::atomic<bool> _is_running{false};
 
-    /**** Present thread ****/
+    //----------------------------------------------------------------
+    // Present thread
+    //----------------------------------------------------------------
     std::atomic<bool> _is_alive{false};
     std::thread _vr_present_thread;
 
@@ -2649,13 +2673,11 @@ RS_WorldSessionComponentVR::RS_WorldSessionComponentVR(
     RFloat turn_speed,
     RFloat stick_dead_zone,
     RFloat boost,
-    RFloat hud_follow_tau,
-    bool is_remote
+    RFloat hud_follow_tau
 )
     : RS_WorldSessionComponent(std::move(name)),
-      _camera_name(makeWorldSessionEphemeralName(_name, "camera")),
-      _vr_controller_name(makeWorldSessionEphemeralName(_name, "controller")),
-      _is_remote(is_remote),
+      _camera_name(makeWorldSessionName(_name, "camera")),
+      _vr_controller_name(makeWorldSessionName(_name, "controller")),
       _position(position),
       _focus(focus),
       _samples_per_pixel(samples_per_pixel),
@@ -2674,12 +2696,12 @@ RS_WorldSessionComponentVR::RS_WorldSessionComponentVR(
             "A VR component already exists; OpenXR drives a single headset session per process"
         ));
     }
-    _ray_controller_name[0] = makeWorldSessionEphemeralName(_name, "ray_left");
-    _ray_controller_name[1] = makeWorldSessionEphemeralName(_name, "ray_right");
-    _ray_sensor_name[0] = makeWorldSessionEphemeralName(_name, "ray_sensor_left");
-    _ray_sensor_name[1] = makeWorldSessionEphemeralName(_name, "ray_sensor_right");
-    _manipulation_controller_name[0] = makeWorldSessionEphemeralName(_name, "manipulation_left");
-    _manipulation_controller_name[1] = makeWorldSessionEphemeralName(_name, "manipulation_right");
+    _ray_controller_name[0] = makeWorldSessionName(_name, "ray_left");
+    _ray_controller_name[1] = makeWorldSessionName(_name, "ray_right");
+    _ray_sensor_name[0] = makeWorldSessionName(_name, "ray_sensor_left");
+    _ray_sensor_name[1] = makeWorldSessionName(_name, "ray_sensor_right");
+    _manipulation_controller_name[0] = makeWorldSessionName(_name, "manipulation_left");
+    _manipulation_controller_name[1] = makeWorldSessionName(_name, "manipulation_right");
 }
 
 RS_WorldSessionComponentVR::~RS_WorldSessionComponentVR() { _is_created = false; }
@@ -2923,7 +2945,7 @@ void RS_WorldSessionComponentVR::_syncManipulationCharacterization(RIndex hand) 
                 // keeps physics live. Freezing a foreign structure needs the full scope, so without
                 // it the grab still drags the body and only the anti-sag freeze is skipped.
                 bool want_frozen = intent.is_grab &&
-                                   handle->scope() == RSE_WORLD_SESSION_SCOPE_FULL;
+                                   _access->scope() == RSE_WORLD_SESSION_SCOPE_FULL;
                 if (want_frozen && !_is_target_frozen[hand]) {
                     handle->freezeEntity(_target_structure[hand]);
                     _is_target_frozen[hand] = true;
@@ -3315,12 +3337,12 @@ RS_WorldSessionComponentVR::_makeRaySensor(std::string name, std::string control
 }
 
 rsc::RSC_ControllerVariant RS_WorldSessionComponentVR::_makeController(std::string name) const {
-    if (_is_remote) {
+    if (!_access->handle()->isLocal()) {
         rsc::RSC_ControllerRemote controller;
         controller.name = std::move(name);
         return rsc::RSC_ControllerVariant(controller);
     }
-    rsc::RSC_ControllerCallback controller;
+    rsc::RSC_ControllerLocal controller;
     controller.name = std::move(name);
     return rsc::RSC_ControllerVariant(controller);
 }

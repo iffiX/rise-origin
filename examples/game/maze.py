@@ -306,7 +306,7 @@ def build():
     return _common.make_world(
         "maze",
         materials=materials,
-        controllers=[rsc.controller.ControllerCallback(CONTROLLER)],
+        controllers=[rsc.controller.ControllerLocal(CONTROLLER)],
     )
 
 

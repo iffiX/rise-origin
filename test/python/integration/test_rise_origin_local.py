@@ -10,6 +10,7 @@ The tests walk the lifecycle of using the engine, in order:
 3. Running a world: letting it finish on its own and stopping one early.
 4. Driving a running world through its handle, where invalid input is rejected.
 5. Guarding a world that has ended, where every handle call short-circuits.
+6. Running one world per process, where a second world is refused rather than served.
 
 The headless engine steps with no real-time pacing, so a world cannot be parked
 in the running state from the test thread. Tests that need a finished world give
@@ -175,6 +176,7 @@ def test_adding_an_invalid_characterization_fails_its_task():
         task = handle.add_record(
             rs.RSC_RecordVariant(rsc.record.IntersectRegionSphere("bad", radius=-1.0))
         )
+        task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_FAIL
         assert "Invalid" in task.get().value.error
     finally:
@@ -218,7 +220,7 @@ def test_mutators_fail_after_the_world_ends():
     recorder = rs.RSC_RecorderVariant(
         rsc.recorder.RecorderHDF5("rec", path="/tmp/guard.h5")
     )
-    controller = rs.RSC_ControllerVariant(rsc.controller.ControllerCallback("c"))
+    controller = rs.RSC_ControllerVariant(rsc.controller.ControllerLocal("c"))
     tasks = {
         "set_simulation": handle.set_simulation(rsc.simulation.Simulation()),
         "add_resource": handle.add_resource(
@@ -326,3 +328,70 @@ def test_lifecycle_controls_are_noops_after_the_world_ends():
     handle.begin_modification_transaction()
     handle.end_modification_transaction()
     assert handle.is_end() is True
+
+
+# ---------------------------------------------------------------------------
+# 6. Running one world per process
+# ---------------------------------------------------------------------------
+
+
+def _make_guard_world(name):
+    """Build a world that keeps running, so the engine holding it stays held."""
+    return rsc.World(
+        name,
+        essences=[
+            rsc.essence.Material("m"),
+            rsc.essence.MaterialPhysicalPropertyRigid(
+                "mp", material_reference="m", density=1000.0
+            ),
+        ],
+        entities=[
+            rsc.entity.StructureVoxel(
+                "cube",
+                origin_position=(0.0, 0.0, 0.2),
+                material_references=["m"],
+                bodies=[rsc.entity.StructureVoxelBody.box(2, 2, 2, voxel_size=0.01)],
+            )
+        ],
+        simulation=rsc.simulation.Simulation(
+            runtime=rsc.simulation.Runtime(log_level="warn")
+        ),
+    )
+
+
+def test_a_second_engine_is_refused_a_world():
+    first = rs.RiseOrigin("cpu")
+    handle, _ = first.hello(_make_guard_world("held"))
+    try:
+        assert handle.wait_for_running() is True
+        second = rs.RiseOrigin("cpu")
+        with pytest.raises(rs.RS_ExecutionException):
+            second.hello(_make_guard_world("refused"))
+    finally:
+        first.stop()
+
+
+def test_one_engine_is_refused_a_second_world():
+    origin = rs.RiseOrigin("cpu")
+    handle, _ = origin.hello(_make_guard_world("first"))
+    try:
+        assert handle.wait_for_running() is True
+        with pytest.raises(rs.RS_ExecutionException):
+            origin.hello(_make_guard_world("second"))
+    finally:
+        origin.stop()
+
+
+def test_a_world_is_served_again_after_the_one_before_it_stopped():
+    first = rs.RiseOrigin("cpu")
+    handle, _ = first.hello(_make_guard_world("before"))
+    assert handle.wait_for_running() is True
+    first.stop()
+
+    # The world before it is gone, so the process is free to run another one.
+    second = rs.RiseOrigin("cpu")
+    handle, _ = second.hello(_make_guard_world("after"))
+    try:
+        assert handle.wait_for_running() is True
+    finally:
+        second.stop()

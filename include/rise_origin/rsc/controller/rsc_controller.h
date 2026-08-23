@@ -12,15 +12,15 @@ namespace rise {
 namespace rsc {
 
 /**
- * @brief A callback controller: a named I/O container currently only gets passed
- * through the callback interface and nothing more.
+ * @brief A local controller: its records and signals go to the in-process callback, which is the
+ * only reader that can take them on the device.
  */
-class RSC_ControllerCallback : public RSC_ControllerBase {
+class RSC_ControllerLocal : public RSC_ControllerBase {
    public:
     /// Whether records and signals are read on the host or the device.
     bool is_host = true;
 
-    bool operator==(const RSC_ControllerCallback& other) const;
+    bool operator==(const RSC_ControllerLocal& other) const;
 
    protected:
     void _validate(RS_RSCValidator& validator) const override;

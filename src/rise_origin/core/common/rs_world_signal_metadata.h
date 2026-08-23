@@ -4,20 +4,25 @@
 #ifndef RS_WORLD_SIGNAL_METADATA_H
 #define RS_WORLD_SIGNAL_METADATA_H
 
-#include "rise_origin/core/common/rs_world_objected_class_metadata.h"
+#include <array>
+
+#include "rise_origin/core/common/rs_world_object_group_metadata.h"
 #include "rise_origin/core/rs_world_signal.h"
 #include "rise_origin/utils/memory/rs_memory.h"
 
 namespace rise {
 
+/*****************************************************************
+ * Metadata classes
+ *****************************************************************/
 /**
  * @brief Structure of a structure signal, holding the sub-signal metadata every structure signal
  * assembles.
  */
-struct RS_WorldStructureSignalMetaDataBase : RS_WorldObjectedClassMetaDataBase,
-                                             RS_WorldObjectedClassMetaDataBase::RootInfo {
-    /// The root layer, named again so it does not read as the container's nested type.
-    using RootInfo = RS_WorldObjectedClassMetaDataBase::RootInfo;
+struct RS_WorldStructureSignalMetaDataBase : RS_WorldObjectGroupMetaDataBase,
+                                             RS_WorldObjectGroupMetaDataBase::RootInfo {
+    /// The root, named again so it does not read as the container's nested type.
+    using RootInfo = RS_WorldObjectGroupMetaDataBase::RootInfo;
 
     /// Structure of an expansion sub-signal.
     struct Expansion : ObjectInfo {
@@ -102,10 +107,10 @@ struct RS_WorldStructureVoxelSignalMetaData : RS_WorldStructureSignalMetaDataBas
  * @brief Structure of a camera signal, holding the sub-signal metadata every camera signal
  * assembles.
  */
-struct RS_WorldCameraSignalMetaDataBase : RS_WorldObjectedClassMetaDataBase,
-                                          RS_WorldObjectedClassMetaDataBase::RootInfo {
-    /// The root layer, named again so it does not read as the container's nested type.
-    using RootInfo = RS_WorldObjectedClassMetaDataBase::RootInfo;
+struct RS_WorldCameraSignalMetaDataBase : RS_WorldObjectGroupMetaDataBase,
+                                          RS_WorldObjectGroupMetaDataBase::RootInfo {
+    /// The root, named again so it does not read as the container's nested type.
+    using RootInfo = RS_WorldObjectGroupMetaDataBase::RootInfo;
 
     /// Structure of a position sub-signal.
     struct Position : ObjectInfo {
@@ -256,10 +261,10 @@ struct RS_WorldCameraStereoSignalMetaData : RS_WorldCameraSignalMetaDataBase {
  * @brief Structure of a ray sensor signal, holding the sub-signal metadata every ray sensor signal
  * assembles.
  */
-struct RS_WorldRaySensorSignalMetaDataBase : RS_WorldObjectedClassMetaDataBase,
-                                             RS_WorldObjectedClassMetaDataBase::RootInfo {
-    /// The root layer, named again so it does not read as the container's nested type.
-    using RootInfo = RS_WorldObjectedClassMetaDataBase::RootInfo;
+struct RS_WorldRaySensorSignalMetaDataBase : RS_WorldObjectGroupMetaDataBase,
+                                             RS_WorldObjectGroupMetaDataBase::RootInfo {
+    /// The root, named again so it does not read as the container's nested type.
+    using RootInfo = RS_WorldObjectGroupMetaDataBase::RootInfo;
 
     /// Structure of a position sub-signal.
     struct Position : ObjectInfo {
@@ -323,10 +328,10 @@ struct RS_WorldRaySensorSignalMetaData : RS_WorldRaySensorSignalMetaDataBase {
 /**
  * @brief Structure of a force signal, holding the sub-signal metadata every force signal assembles.
  */
-struct RS_WorldForceSignalMetaDataBase : RS_WorldObjectedClassMetaDataBase,
-                                         RS_WorldObjectedClassMetaDataBase::RootInfo {
-    /// The root layer, named again so it does not read as the container's nested type.
-    using RootInfo = RS_WorldObjectedClassMetaDataBase::RootInfo;
+struct RS_WorldForceSignalMetaDataBase : RS_WorldObjectGroupMetaDataBase,
+                                         RS_WorldObjectGroupMetaDataBase::RootInfo {
+    /// The root, named again so it does not read as the container's nested type.
+    using RootInfo = RS_WorldObjectGroupMetaDataBase::RootInfo;
 
     /// Structure of a force sub-signal.
     struct Force : ObjectInfo {
@@ -374,10 +379,10 @@ struct RS_WorldForceSignalMetaData : RS_WorldForceSignalMetaDataBase {
  * @brief Structure of a torque signal, holding the sub-signal metadata every torque signal
  * assembles.
  */
-struct RS_WorldTorqueSignalMetaDataBase : RS_WorldObjectedClassMetaDataBase,
-                                          RS_WorldObjectedClassMetaDataBase::RootInfo {
-    /// The root layer, named again so it does not read as the container's nested type.
-    using RootInfo = RS_WorldObjectedClassMetaDataBase::RootInfo;
+struct RS_WorldTorqueSignalMetaDataBase : RS_WorldObjectGroupMetaDataBase,
+                                          RS_WorldObjectGroupMetaDataBase::RootInfo {
+    /// The root, named again so it does not read as the container's nested type.
+    using RootInfo = RS_WorldObjectGroupMetaDataBase::RootInfo;
 
     /// Structure of a torque sub-signal.
     struct Torque : ObjectInfo {
@@ -425,10 +430,10 @@ struct RS_WorldTorqueSignalMetaData : RS_WorldTorqueSignalMetaDataBase {
  * @brief Structure of a transform signal, holding the sub-signal metadata every transform signal
  * assembles.
  */
-struct RS_WorldTransformSignalMetaDataBase : RS_WorldObjectedClassMetaDataBase,
-                                             RS_WorldObjectedClassMetaDataBase::RootInfo {
-    /// The root layer, named again so it does not read as the container's nested type.
-    using RootInfo = RS_WorldObjectedClassMetaDataBase::RootInfo;
+struct RS_WorldTransformSignalMetaDataBase : RS_WorldObjectGroupMetaDataBase,
+                                             RS_WorldObjectGroupMetaDataBase::RootInfo {
+    /// The root, named again so it does not read as the container's nested type.
+    using RootInfo = RS_WorldObjectGroupMetaDataBase::RootInfo;
 
     /// Structure of a translation sub-signal.
     struct Translation : ObjectInfo {
@@ -488,6 +493,140 @@ struct RS_WorldTransformSignalMetaData : RS_WorldTransformSignalMetaDataBase {
         s("rotation_signals", rotation_signals);
     }
 };
+
+/*****************************************************************
+ * RS_WorldMetaDataOf specializations
+ *****************************************************************/
+template <>
+struct RS_WorldMetaDataOf<RS_WorldStructureVoxelSignal> {
+    using Type = RS_WorldStructureVoxelSignalMetaData;
+};
+
+template <>
+struct RS_WorldMetaDataOf<RS_WorldCameraPerspectiveSignal> {
+    using Type = RS_WorldCameraPerspectiveSignalMetaData;
+};
+
+template <>
+struct RS_WorldMetaDataOf<RS_WorldCameraStereoSignal> {
+    using Type = RS_WorldCameraStereoSignalMetaData;
+};
+
+template <>
+struct RS_WorldMetaDataOf<RS_WorldRaySensorSignal> {
+    using Type = RS_WorldRaySensorSignalMetaData;
+};
+
+template <>
+struct RS_WorldMetaDataOf<RS_WorldForceSignal> {
+    using Type = RS_WorldForceSignalMetaData;
+};
+
+template <>
+struct RS_WorldMetaDataOf<RS_WorldTorqueSignal> {
+    using Type = RS_WorldTorqueSignalMetaData;
+};
+
+template <>
+struct RS_WorldMetaDataOf<RS_WorldTransformSignal> {
+    using Type = RS_WorldTransformSignalMetaData;
+};
+
+/*****************************************************************
+ * Root and object access
+ *****************************************************************/
+/**
+ * @brief Returns the root of a signal, its metadata and its memory, which is empty since a signal
+ * keeps no head of its own.
+ */
+template <typename MetaData>
+inline RS_WorldObjectGroupMetaDataBase::RootMemory
+getRoot(MetaData& metadata, const RS_WorldRootSignal& signal) {
+    return {&metadata, signal.root.slice(0, RS_WorldRootSignal::getRequiredMemorySize())};
+}
+
+/**
+ * @brief Returns the objects of a structure voxel signal, in the order they were laid out.
+ */
+inline auto getObjects(
+    RS_WorldStructureVoxelSignalMetaData& metadata,
+    const RS_WorldStructureVoxelSignal& signal
+) {
+    return std::array<RS_WorldObjectGroupMetaDataBase::ObjectMemory, 3>{
+        {{&metadata.expansion_signals, signal.expansion_signals.root},
+         {&metadata.hinge_signals, signal.hinge_signals.root},
+         {&metadata.prismatic_signals, signal.prismatic_signals.root}}
+    };
+}
+
+/**
+ * @brief Returns the objects of a perspective camera signal, in the order they were laid out.
+ */
+inline auto getObjects(
+    RS_WorldCameraPerspectiveSignalMetaData& metadata,
+    const RS_WorldCameraPerspectiveSignal& signal
+) {
+    return std::array<RS_WorldObjectGroupMetaDataBase::ObjectMemory, 3>{
+        {{&metadata.position_signals, signal.position_signals.root},
+         {&metadata.orientation_signals, signal.orientation_signals.root},
+         {&metadata.optics_signals, signal.optics_signals.root}}
+    };
+}
+
+/**
+ * @brief Returns the objects of a stereo camera signal, in the order they were laid out.
+ */
+inline auto
+getObjects(RS_WorldCameraStereoSignalMetaData& metadata, const RS_WorldCameraStereoSignal& signal) {
+    return std::array<RS_WorldObjectGroupMetaDataBase::ObjectMemory, 6>{
+        {{&metadata.left_position_signals, signal.left_position_signals.root},
+         {&metadata.right_position_signals, signal.right_position_signals.root},
+         {&metadata.left_orientation_signals, signal.left_orientation_signals.root},
+         {&metadata.right_orientation_signals, signal.right_orientation_signals.root},
+         {&metadata.left_optics_signals, signal.left_optics_signals.root},
+         {&metadata.right_optics_signals, signal.right_optics_signals.root}}
+    };
+}
+
+/**
+ * @brief Returns the objects of a ray sensor signal, in the order they were laid out.
+ */
+inline auto
+getObjects(RS_WorldRaySensorSignalMetaData& metadata, const RS_WorldRaySensorSignal& signal) {
+    return std::array<RS_WorldObjectGroupMetaDataBase::ObjectMemory, 2>{
+        {{&metadata.position_signals, signal.position_signals.root},
+         {&metadata.orientation_signals, signal.orientation_signals.root}}
+    };
+}
+
+/**
+ * @brief Returns the objects of a force signal, in the order they were laid out.
+ */
+inline auto getObjects(RS_WorldForceSignalMetaData& metadata, const RS_WorldForceSignal& signal) {
+    return std::array<RS_WorldObjectGroupMetaDataBase::ObjectMemory, 1>{
+        {{&metadata.force_signals, signal.force_signals.root}}
+    };
+}
+
+/**
+ * @brief Returns the objects of a torque signal, in the order they were laid out.
+ */
+inline auto getObjects(RS_WorldTorqueSignalMetaData& metadata, const RS_WorldTorqueSignal& signal) {
+    return std::array<RS_WorldObjectGroupMetaDataBase::ObjectMemory, 1>{
+        {{&metadata.torque_signals, signal.torque_signals.root}}
+    };
+}
+
+/**
+ * @brief Returns the objects of a transform signal, in the order they were laid out.
+ */
+inline auto
+getObjects(RS_WorldTransformSignalMetaData& metadata, const RS_WorldTransformSignal& signal) {
+    return std::array<RS_WorldObjectGroupMetaDataBase::ObjectMemory, 2>{
+        {{&metadata.translation_signals, signal.translation_signals.root},
+         {&metadata.rotation_signals, signal.rotation_signals.root}}
+    };
+}
 
 }  // namespace rise
 
