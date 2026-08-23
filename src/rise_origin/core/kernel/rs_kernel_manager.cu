@@ -2683,7 +2683,6 @@ void RS_KernelManager::_flushOneCommit(RSE_KernelManagerType type, const std::st
                 it->second->commit();
             break;
     }
-    }
 }
 
 bool RS_KernelManager::_isResourceStaged(const std::string& name) const {
