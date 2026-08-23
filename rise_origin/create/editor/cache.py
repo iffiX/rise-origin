@@ -15,7 +15,7 @@ from typing import ClassVar, Dict, List, Literal, Optional, Set, Tuple
 
 from filelock import FileLock, Timeout
 
-from rise_origin import RS_ENGINE_VERSION, RS_DataException
+from rise_origin import RS_ENGINE_VERSION, RS_SerializationException
 from rise_origin import rsc as rsc_module
 
 from ..constants import (
@@ -440,7 +440,7 @@ class RealizationCache:
             path = os.path.join(blob_path, f"{index}.rscb")
             try:
                 rscs[index] = rsc_module.load(path)
-            except (FileNotFoundError, RS_DataException):
+            except (FileNotFoundError, RS_SerializationException):
                 with self._use_connection() as connection:
                     row = connection.execute(
                         "SELECT tier FROM entries WHERE identity_hash = ?",

@@ -12,7 +12,7 @@ for no constraint at all.
 from dataclasses import dataclass
 from typing import Optional
 
-from rise_origin import RS_DataException, RS_Version
+from rise_origin import RS_SerializationException, RS_Version
 
 from ..constants import DEFAULT_ORGANIZATION
 
@@ -99,6 +99,6 @@ class ModuleReference:
         version = RS_Version()
         try:
             version.from_string(text)
-        except RS_DataException as error:
+        except RS_SerializationException as error:
             raise ValueError(f"'{text}' is not a concrete version") from error
         return version
