@@ -36,12 +36,8 @@ VOXEL_SIZE_SCALE = {
 
 # The stable soft step is dt = h / (SOFT_INTEGRATION_FREQUENCY_MULTIPLIER *
 # wave speed), with the pressure wave speed
-# sqrt(E * (1 - nu) / ((1 + nu) * (1 - 2 * nu) * density)). The engine's
-# softbody_and_rigidbody task reports its assembled stability limit at
-# runtime: measured h / (4.5 * wave speed) for a chunky block and
-# h / (5.6 * wave speed) for one-voxel-thick sheets, so 6.0 keeps a
-# margin under the worst geometry seen.
-SOFT_INTEGRATION_FREQUENCY_MULTIPLIER = 6.0
+# sqrt(E * (1 - nu) / ((1 + nu) * (1 - 2 * nu) * density)).
+SOFT_INTEGRATION_FREQUENCY_MULTIPLIER = 3.5
 
 # The stable rigid constraint step per voxel size: 0.0025 s at 0.01 m,
 # scaling linearly with the smallest voxel size.

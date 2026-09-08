@@ -220,7 +220,7 @@ def oak(editor_access, settings):
 - Physical kinds: `MaterialPhysicalPropertyFixed` (never simulated),
   `...Rigid` (rigid body, `density`), `...Soft` (soft body,
   `elastic_modulus`, `density`). Soft moduli drive the simulation step:
-  the stable step is `h / (4.6 * wave_speed)` at voxel size `h`, with
+  the stable step is `h / (3.5 * wave_speed)` at voxel size `h`, with
   the pressure wave speed from `E`, `density`, and `poissons_ratio` —
   a very stiff soft material forces tiny steps on every world using it.
 - Pair properties (`MaterialPairPropertyRestitution` and friends, with

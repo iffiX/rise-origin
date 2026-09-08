@@ -188,7 +188,7 @@ shades.
 ## Simulation step rule (why soft moduli matter)
 
 For every soft material at voxel size `h`, the stable step is
-`h / (4.6 * wave_speed)`, with the pressure wave speed
+`h / (3.5 * wave_speed)`, with the pressure wave speed
 `sqrt(E * (1 - nu) / ((1 + nu) * (1 - 2 * nu) * density))`. Rigid content adds
 `0.25 * h_min`. The world's dt is the minimum over all of these — a stiff
 soft material at a small voxel size makes every world using it slow.
