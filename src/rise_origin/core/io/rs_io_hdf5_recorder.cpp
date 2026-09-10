@@ -48,6 +48,8 @@ void RS_IOHDF5Recorder::writeRecords(
             _writeStructureVoxelRecords(name, frames);
         } else if constexpr (std::is_same_v<Record, RS_WorldCameraPerspectiveRecord>) {
             _writeCameraPerspectiveRecords(name, frames);
+        } else if constexpr (std::is_same_v<Record, RS_WorldCameraStereoRecord>) {
+            _writeCameraStereoRecords(name, frames);
         } else if constexpr (std::is_same_v<Record, RS_WorldRaySensorRecord>) {
             _writeRaySensorRecords(name, frames);
         } else if constexpr (std::is_same_v<Record, RS_WorldIntersectRegionRecord>) {
@@ -62,6 +64,7 @@ void RS_IOHDF5Recorder::finish() {
     // Every group holds an id into the file, so they must be cleaned before closing the file.
     _structure_record_data.clear();
     _camera_record_data.clear();
+    _camera_stereo_record_data.clear();
     _ray_sensor_record_data.clear();
     _intersect_region_record_data.clear();
     _entity_root_group.reset();
@@ -125,6 +128,60 @@ void RS_IOHDF5Recorder::_writeCameraPerspectiveRecords(
         if (has_motion) _writeCameraMotionFrame(d, record.motion);
         if (has_entity_info) _writeCameraEntityInfoFrame(d, record.entity_info);
         _writeCameraStateFrame(d, record.camera_state);
+    }
+}
+
+void RS_IOHDF5Recorder::_writeCameraStereoRecords(
+    const std::string &name,
+    const std::vector<RS_WorldCameraStereoRecord> &records
+) {
+    if (records.empty()) return;
+
+    // A disabled subrecord carries object_num 0, so its presence is read from the first frame.
+    // Both eyes hold the same subrecords, so the left eye decides.
+    bool has_rgb = records[0].left_rgb.object_num > 0;
+    bool has_depth = records[0].left_depth.object_num > 0;
+    bool has_normal = records[0].left_normal.object_num > 0;
+    bool has_motion = records[0].left_motion.object_num > 0;
+    bool has_entity_info = records[0].left_entity_info.object_num > 0;
+
+    CameraStereoRecordData &d = _createOrGetCameraStereoRecordData(
+        name,
+        records[0].width,
+        records[0].height,
+        has_rgb,
+        has_depth,
+        has_normal,
+        has_motion,
+        has_entity_info,
+        /*has_camera_state=*/true
+    );
+
+    for (auto &record : records) {
+        _appendToGroupNd(d.time_group, "step", record.step, 1, 1);
+        _appendToGroupNd(d.time_group, "time_point", record.time, 1, 1);
+        if (has_rgb) {
+            _writeCameraRgbFrame(d.left, record.left_rgb);
+            _writeCameraRgbFrame(d.right, record.right_rgb);
+        }
+        if (has_depth) {
+            _writeCameraDepthFrame(d.left, record.left_depth);
+            _writeCameraDepthFrame(d.right, record.right_depth);
+        }
+        if (has_normal) {
+            _writeCameraNormalFrame(d.left, record.left_normal);
+            _writeCameraNormalFrame(d.right, record.right_normal);
+        }
+        if (has_motion) {
+            _writeCameraMotionFrame(d.left, record.left_motion);
+            _writeCameraMotionFrame(d.right, record.right_motion);
+        }
+        if (has_entity_info) {
+            _writeCameraEntityInfoFrame(d.left, record.left_entity_info);
+            _writeCameraEntityInfoFrame(d.right, record.right_entity_info);
+        }
+        _writeCameraStateFrame(d.left, record.left_camera_state);
+        _writeCameraStateFrame(d.right, record.right_camera_state);
     }
 }
 
@@ -386,6 +443,106 @@ RS_IOHDF5Recorder::CameraRecordData &RS_IOHDF5Recorder::_createOrGetCameraRecord
 
     _camera_record_data[camera_name] = d;
     return _camera_record_data[camera_name];
+}
+
+RS_IOHDF5Recorder::CameraStereoRecordData &RS_IOHDF5Recorder::_createOrGetCameraStereoRecordData(
+    const std::string &camera_name,
+    RSize width,
+    RSize height,
+    bool has_rgb,
+    bool has_depth,
+    bool has_normal,
+    bool has_motion,
+    bool has_entity_info,
+    bool has_camera_state
+) {
+    if (_camera_stereo_record_data.find(camera_name) != _camera_stereo_record_data.end()) {
+        return _camera_stereo_record_data[camera_name];
+    }
+    CameraStereoRecordData d;
+    d.root_group = make_shared<HF::Group>(_entity_root_group->createGroup(camera_name));
+    auto &root_group = d.root_group;
+
+    d.time_group = make_shared<HF::Group>(root_group->createGroup("frames/time"));
+
+    HF::DataSpace space_1d({0}, {HF::DataSpace::UNLIMITED});
+    HF::DataSpace space_3d({0, 3}, {HF::DataSpace::UNLIMITED, 3});
+    HF::DataSpace space_4d({0, 4}, {HF::DataSpace::UNLIMITED, 4});
+    HF::DataSpace space_rgb({0, height, width, 3}, {HF::DataSpace::UNLIMITED, height, width, 3});
+    HF::DataSpace space_depth({0, height, width}, {HF::DataSpace::UNLIMITED, height, width});
+    HF::DataSpace space_normal({0, height, width, 3}, {HF::DataSpace::UNLIMITED, height, width, 3});
+    HF::DataSpace space_motion({0, height, width, 2}, {HF::DataSpace::UNLIMITED, height, width, 2});
+
+    HF::DataSetCreateProps create_props_1d, create_props_3d, create_props_4d;
+    HF::DataSetCreateProps create_props_rgb, create_props_depth, create_props_normal,
+        create_props_motion;
+    create_props_1d.add(HF::Chunking(chunk_size));
+    create_props_3d.add(HF::Chunking(chunk_size, 3));
+    create_props_4d.add(HF::Chunking(chunk_size, 4));
+    create_props_rgb.add(HF::Chunking(1, height, width, 3));
+    create_props_depth.add(HF::Chunking(1, height, width));
+    create_props_normal.add(HF::Chunking(1, height, width, 3));
+    create_props_motion.add(HF::Chunking(1, height, width, 2));
+
+    d.time_group->createDataSet<RBigIndex>("step", space_1d, create_props_1d);
+    d.time_group->createDataSet<RBigFloat>("time_point", space_1d, create_props_1d);
+
+    // Each eye owns a full set of groups named with its prefix, and shares the time group.
+    auto build_eye_groups = [&](CameraRecordData &eye, const std::string &prefix) {
+        eye.width = width;
+        eye.height = height;
+        eye.root_group = root_group;
+        eye.time_group = d.time_group;
+
+        if (has_rgb) {
+            eye.rgb_group =
+                make_shared<HF::Group>(root_group->createGroup("frames/" + prefix + "rgb"));
+            eye.rgb_group->createDataSet<uint8_t>("pixel", space_rgb, create_props_rgb);
+        }
+        if (has_depth) {
+            eye.depth_group =
+                make_shared<HF::Group>(root_group->createGroup("frames/" + prefix + "depth"));
+            eye.depth_group->createDataSet<float>("pixel", space_depth, create_props_depth);
+        }
+        if (has_normal) {
+            eye.normal_group =
+                make_shared<HF::Group>(root_group->createGroup("frames/" + prefix + "normal"));
+            eye.normal_group->createDataSet<float>("pixel", space_normal, create_props_normal);
+        }
+        if (has_motion) {
+            eye.motion_group =
+                make_shared<HF::Group>(root_group->createGroup("frames/" + prefix + "motion"));
+            eye.motion_group->createDataSet<float>("pixel", space_motion, create_props_motion);
+        }
+        if (has_entity_info) {
+            eye.entity_info_group =
+                make_shared<HF::Group>(root_group->createGroup("frames/" + prefix + "entity_info"));
+            eye.entity_info_group->createDataSet<RIndex>(
+                "entity_type", space_depth, create_props_depth
+            );
+            eye.entity_info_group->createDataSet<RIndex>(
+                "entity_gid", space_depth, create_props_depth
+            );
+        }
+        if (has_camera_state) {
+            eye.camera_state_group = make_shared<HF::Group>(
+                root_group->createGroup("frames/" + prefix + "camera_state")
+            );
+            eye.camera_state_group->createDataSet<RFloat>("position", space_3d, create_props_3d);
+            eye.camera_state_group->createDataSet<RFloat>("orientation", space_4d, create_props_4d);
+            eye.camera_state_group->createDataSet<RFloat>(
+                "focus_distance", space_1d, create_props_1d
+            );
+            eye.camera_state_group->createDataSet<RFloat>(
+                "field_of_view", space_1d, create_props_1d
+            );
+        }
+    };
+    build_eye_groups(d.left, "left_");
+    build_eye_groups(d.right, "right_");
+
+    _camera_stereo_record_data[camera_name] = d;
+    return _camera_stereo_record_data[camera_name];
 }
 
 RS_IOHDF5Recorder::RaySensorRecordData &RS_IOHDF5Recorder::_createOrGetRaySensorRecordData(

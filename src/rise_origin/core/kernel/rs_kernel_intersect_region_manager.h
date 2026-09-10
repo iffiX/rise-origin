@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "rise_origin/core/rs_world_record.h"
+#include "rise_origin/device/data/rs_buffer.h"
 #include "rise_origin/logic/record/rs_intersect_region_m.h"
 #include "rise_origin/rsc/record/rsc_intersect_region.h"
 #include "rise_origin/utils/data/rs_variant.h"
@@ -67,19 +68,23 @@ class RS_KernelIntersectRegionManager : public RS_KernelDataManager {
     void unretire() override;
 
     /**
-     * @brief Stage the latest membership set into the recorder records; non-blocking. The set is
-     *        already host-resident, so this is a no-op kept for the uniform recorder sync loop.
+     * @brief Copy the current membership record into the next recorder frame slot. A full
+     *        recorder drops the frame.
+     */
+    void storeRecorderRecord();
+
+    /**
+     * @brief No-op, the recorder frames are host-resident and need no copy.
      */
     void syncRecorderRecords();
 
     /**
-     * @brief Block until the most recent syncRecorderRecords() copy has completed; no-op since the
-     *        membership set is host-resident.
+     * @brief No-op, the recorder frames are host-resident and need no copy.
      */
     void waitForRecorderRecordsSync();
 
     /**
-     * @brief Pull the staged recorder records (one membership record).
+     * @brief Hand out the stored recorder frames, oldest first, and empty the recorder.
      */
     std::vector<RS_WorldIntersectRegionRecord> getRecorderRecords();
 
@@ -89,7 +94,12 @@ class RS_KernelIntersectRegionManager : public RS_KernelDataManager {
     bool hasControllerRecord();
 
     /**
-     * @brief Mirror the host-scanned record onto the device for a device target, otherwise a no-op.
+     * @brief Copy the current membership record into the controller buffer.
+     */
+    void storeControllerRecord();
+
+    /**
+     * @brief Mirror the controller record onto the device for a device target, otherwise a no-op.
      */
     void syncControllerRecord(RS_DeviceLocation target);
 
@@ -166,12 +176,21 @@ class RS_KernelIntersectRegionManager : public RS_KernelDataManager {
     RVec3rf _rb_anchor = RVec3rf::zero();
     RQuat3rf _rb_orientation = RQuat3rf::unit();
 
-    /// Host arena backing the staged membership record, mirrored on device for a device readout.
-    RS_MemoryPtr _host_record_buffer;
-    RS_MemoryPtr _device_record_buffer;
+    /// Current membership record on host, grown to the largest membership set seen.
+    RS_MemoryPtr _membership_buffer;
     RSize _membership_capacity = 0;
     RSize _membership_size = 0;
-    RS_WorldIntersectRegionRecord _host_record;
+    RS_WorldIntersectRegionRecord _membership_record;
+
+    /// Recorder frames on host, one slot per buffered frame, each grown to the largest set it held.
+    std::vector<RS_MemoryPtr> _recorder_frame_buffers;
+    std::vector<RS_WorldIntersectRegionRecord> _recorder_records;
+    RSize _recorder_frame_num = 0;
+
+    /// Controller record on host with its device mirror, grown to the largest set it held.
+    device::RS_DirectBuffer _controller_buffer;
+    RSize _controller_membership_size = 0;
+    RS_WorldIntersectRegionRecord _controller_record;
 
     void _initKernelData();
 

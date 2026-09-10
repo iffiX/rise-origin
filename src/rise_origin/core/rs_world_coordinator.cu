@@ -305,8 +305,6 @@ void RS_WorldCoordinator::_runWorld(
             } else {
                 end_status = RSE_WORLD_END_SUCCESS;
             }
-
-            _flushWorldRecorders(world);
             break;
         }
         if (kernel.isPaused()) {
@@ -326,8 +324,6 @@ void RS_WorldCoordinator::_runWorld(
             end_status = RSE_WORLD_END_FAILED_WITH_SIMULATION_EXCEPTION;
             world->setStatusAndStatusInfo(RSE_WORLD_TERMINATING, "");
             RS_LOG(_logger, warn, _getLogFormatter(world->name), "has invalid solution.");
-
-            _flushWorldRecorders(world);
             break;
         }
 
@@ -337,6 +333,7 @@ void RS_WorldCoordinator::_runWorld(
             _writeWorldRecorders(world);
         }
     }
+    _flushWorldRecorders(world);
     world->kernel_manager->terminateKernel();
     if (_recorder_write.isValid()) _recorder_write.wait();
 

@@ -202,6 +202,18 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     void finalizeTransformSignals();
 
     /**
+     * @brief Copy every region's current membership record into its recorder frames.
+     * @details Requires the caller to hold command execution.
+     */
+    void storeIntersectRegionRecorderRecords();
+
+    /**
+     * @brief Copy every region's current membership record into its controller buffer.
+     * @details Requires the caller to hold command execution.
+     */
+    void storeIntersectRegionControllerRecords();
+
+    /**
      * @brief Route the record-gid-major unique membership pairs to the owning region managers.
      * A single host scan finds each record's contiguous run and hands it to that manager.
      * @details Requires the caller to hold command execution.

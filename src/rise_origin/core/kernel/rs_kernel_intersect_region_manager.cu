@@ -48,14 +48,20 @@ RS_KernelIntersectRegionManager::RS_KernelIntersectRegionManager(
 
     // Stage an empty membership record so delivery is valid before the first record step.
     RBigSize empty_size = RS_WorldIntersectRegionRecord::getRequiredMemorySize(0);
-    _host_record_buffer = _scoped_device_provider->allocateHost(empty_size, true);
-    _device_record_buffer = _scoped_device_provider->allocate(empty_size, true);
-    _host_record_buffer.set(0);
-    _device_record_buffer.set(0);
-    _host_record.initFromMemory(_host_record_buffer, 0);
-    _host_record.record_gid = _record_registration.gid();
-    _membership_capacity = 0;
-    _membership_size = 0;
+    _membership_buffer = _scoped_device_provider->allocateHost(empty_size, true);
+    _membership_buffer.set(0);
+    _membership_record.initFromMemory(_membership_buffer, 0);
+    _membership_record.record_gid = _record_registration.gid();
+
+    RSize recorder_frame_num = _kernel_manager->getKernelRecordBufferFrameNum();
+    _recorder_frame_buffers.resize(recorder_frame_num);
+    _recorder_records.resize(recorder_frame_num);
+
+    _controller_buffer.init(empty_size, _scoped_device_provider.get());
+    _controller_buffer.host.set(0);
+    _controller_buffer.device.set(0);
+    _controller_record.initFromMemory(_controller_buffer.host, 0);
+    _controller_record.record_gid = _record_registration.gid();
 }
 
 void RS_KernelIntersectRegionManager::commit() {
@@ -82,34 +88,64 @@ void RS_KernelIntersectRegionManager::unretire() {
     _record_registration.unretire();
 }
 
+void RS_KernelIntersectRegionManager::storeRecorderRecord() {
+    if (_recorder_frame_num == _recorder_frame_buffers.size()) return;
+
+    RBigSize used = RS_WorldIntersectRegionRecord::getRequiredMemorySize(_membership_size);
+    auto& frame_buffer = _recorder_frame_buffers[_recorder_frame_num];
+    if (frame_buffer.size() < used) {
+        frame_buffer.free();
+        frame_buffer = _scoped_device_provider->allocateHost(used, true);
+    }
+    frame_buffer.copyFrom(_membership_buffer, used);
+
+    auto& record = _recorder_records[_recorder_frame_num];
+    record.initFromMemory(frame_buffer, _membership_size);
+    record.record_gid = _record_registration.gid();
+    _recorder_frame_num++;
+}
+
 void RS_KernelIntersectRegionManager::syncRecorderRecords() {}
 
 void RS_KernelIntersectRegionManager::waitForRecorderRecordsSync() {}
 
 std::vector<RS_WorldIntersectRegionRecord> RS_KernelIntersectRegionManager::getRecorderRecords() {
-    return {_host_record};
+    vector<RS_WorldIntersectRegionRecord> records(
+        _recorder_records.begin(), _recorder_records.begin() + _recorder_frame_num
+    );
+    _recorder_frame_num = 0;
+    return records;
 }
 
 bool RS_KernelIntersectRegionManager::hasControllerRecord() {
     return !getRecordControllerName().empty();
 }
 
-void RS_KernelIntersectRegionManager::syncControllerRecord(RS_DeviceLocation target) {
-    // The record is scanned on host, so a device readout mirrors the used bytes onto the device.
-    if (target.type == RSE_DEVICE_TYPE_CUDA) {
-        RBigSize used = RS_WorldIntersectRegionRecord::getRequiredMemorySize(_membership_size);
-        _device_record_buffer.copyFrom(_host_record_buffer, used);
+void RS_KernelIntersectRegionManager::storeControllerRecord() {
+    RBigSize used = RS_WorldIntersectRegionRecord::getRequiredMemorySize(_membership_size);
+    if (_controller_buffer.max_data_size < used) {
+        _controller_buffer.free();
+        _controller_buffer.init(used, _scoped_device_provider.get());
     }
+    _controller_buffer.host.copyFrom(_membership_buffer, used);
+    _controller_membership_size = _membership_size;
+
+    _controller_record.initFromMemory(_controller_buffer.host, _controller_membership_size);
+    _controller_record.record_gid = _record_registration.gid();
+}
+
+void RS_KernelIntersectRegionManager::syncControllerRecord(RS_DeviceLocation target) {
+    if (target.type == RSE_DEVICE_TYPE_CUDA) _controller_buffer.sync(false);
 }
 
 RS_WorldIntersectRegionRecord RS_KernelIntersectRegionManager::getControllerRecord(
     RS_DeviceLocation target
 ) {
     if (target.type != RSE_DEVICE_TYPE_CUDA) {
-        return _host_record;
+        return _controller_record;
     }
     RS_WorldIntersectRegionRecord record;
-    record.initFromMemory(_device_record_buffer, _membership_size);
+    record.initFromMemory(_controller_buffer.device, _controller_membership_size);
     record.record_gid = _record_registration.gid();
     return record;
 }
@@ -121,23 +157,21 @@ void RS_KernelIntersectRegionManager::setIntersectRegionRecord(
     RBigIndex step,
     RBigFloat time
 ) {
-    // Grow the host arena and its device mirror monotonically to the largest membership set ever
-    // seen.
     if (size > _membership_capacity) {
         RBigSize required = RS_WorldIntersectRegionRecord::getRequiredMemorySize(size);
-        _host_record_buffer = _scoped_device_provider->allocateHost(required, true);
-        _device_record_buffer = _scoped_device_provider->allocate(required, true);
+        _membership_buffer.free();
+        _membership_buffer = _scoped_device_provider->allocateHost(required, true);
         _membership_capacity = size;
     }
     _membership_size = size;
 
-    _host_record.initFromMemory(_host_record_buffer, size);
-    _host_record.record_gid = _record_registration.gid();
-    if (_host_record.step != nullptr) *_host_record.step = step;
-    if (_host_record.time != nullptr) *_host_record.time = time;
+    _membership_record.initFromMemory(_membership_buffer, size);
+    _membership_record.record_gid = _record_registration.gid();
+    if (_membership_record.step != nullptr) *_membership_record.step = step;
+    if (_membership_record.time != nullptr) *_membership_record.time = time;
     for (RSize i = 0; i < size; ++i) {
-        _host_record.memberships.structure_gid[i] = pairs[offset + i].structure_gid;
-        _host_record.memberships.closest_relative_position[i] =
+        _membership_record.memberships.structure_gid[i] = pairs[offset + i].structure_gid;
+        _membership_record.memberships.closest_relative_position[i] =
             RVec3rf(pairs[offset + i].closest_relative_offset);
     }
 }

@@ -1060,10 +1060,18 @@ void RS_WorldExecutor::_runRecordUpdate() {
 
 void RS_WorldExecutor::_runRecorderRecordSaving() {
     _runWithCriticalDataAccessGuard([&](auto *, auto *, auto, bool) { _storeRecorderRecords(); });
+    // Note: the region managers are walked, so this needs command execution gaurd.
+    _runWithCommandExecutionGuard([&](auto *, auto *, auto, bool) {
+        _kernel_manager->storeIntersectRegionRecorderRecords();
+    });
 }
 
 void RS_WorldExecutor::_runControllerRecordSaving() {
     _runWithCriticalDataAccessGuard([&](auto *, auto *, auto, bool) { _storeControllerRecords(); });
+    // Note: the region managers are walked, so this needs command execution gaurd.
+    _runWithCommandExecutionGuard([&](auto *, auto *, auto, bool) {
+        _kernel_manager->storeIntersectRegionControllerRecords();
+    });
 }
 
 void RS_WorldExecutor::_runContactUpdate() {

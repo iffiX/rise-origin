@@ -31,8 +31,7 @@ class RS_IOHDF5Recorder : public RS_IORecorder {
     void start() override;
 
     /**
-     * @brief Append the frames of one entity or record, all of one record kind, oldest first. A
-     *        stereo camera is not written.
+     * @brief Append the frames of one entity or record, all of one record kind, oldest first.
      */
     void writeRecords(const std::string& name, const std::vector<RS_WorldRecordVariant>& records)
         override;
@@ -71,6 +70,14 @@ class RS_IOHDF5Recorder : public RS_IORecorder {
         std::shared_ptr<HighFive::Group> camera_state_group;
     };
 
+    struct CameraStereoRecordData {
+        std::shared_ptr<HighFive::Group> root_group;
+        std::shared_ptr<HighFive::Group> time_group;
+
+        CameraRecordData left;
+        CameraRecordData right;
+    };
+
     struct RaySensorRecordData {
         RSize ray_num = 0;
 
@@ -106,6 +113,7 @@ class RS_IOHDF5Recorder : public RS_IORecorder {
     /// Entity records.
     std::unordered_map<std::string, StructureRecordData> _structure_record_data;
     std::unordered_map<std::string, CameraRecordData> _camera_record_data;
+    std::unordered_map<std::string, CameraStereoRecordData> _camera_stereo_record_data;
     std::unordered_map<std::string, RaySensorRecordData> _ray_sensor_record_data;
     std::unordered_map<std::string, IntersectRegionRecordData> _intersect_region_record_data;
 
@@ -123,6 +131,14 @@ class RS_IOHDF5Recorder : public RS_IORecorder {
     void _writeCameraPerspectiveRecords(
         const std::string& name,
         const std::vector<RS_WorldCameraPerspectiveRecord>& records
+    );
+
+    /**
+     * @brief Append one frame per record of the named stereo camera, once per eye.
+     */
+    void _writeCameraStereoRecords(
+        const std::string& name,
+        const std::vector<RS_WorldCameraStereoRecord>& records
     );
 
     /**
@@ -150,6 +166,18 @@ class RS_IOHDF5Recorder : public RS_IORecorder {
     );
 
     CameraRecordData& _createOrGetCameraRecordData(
+        const std::string& camera_name,
+        RSize width,
+        RSize height,
+        bool has_rgb,
+        bool has_depth,
+        bool has_normal,
+        bool has_motion,
+        bool has_entity_info,
+        bool has_camera_state
+    );
+
+    CameraStereoRecordData& _createOrGetCameraStereoRecordData(
         const std::string& camera_name,
         RSize width,
         RSize height,

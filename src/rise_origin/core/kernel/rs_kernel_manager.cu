@@ -700,6 +700,18 @@ void RS_KernelManager::finalizeTransformSignals() {
     }
 }
 
+void RS_KernelManager::storeIntersectRegionRecorderRecords() {
+    for (auto& [_, manager] : _kernel_intersect_region_managers) {
+        manager->storeRecorderRecord();
+    }
+}
+
+void RS_KernelManager::storeIntersectRegionControllerRecords() {
+    for (auto& [_, manager] : _kernel_intersect_region_managers) {
+        manager->storeControllerRecord();
+    }
+}
+
 void RS_KernelManager::setIntersectRegionRecords(
     const std::vector<logic::RS_IntersectRegionPair>& pairs
 ) {
