@@ -19,14 +19,18 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
 import fcl
 import numpy as np
 
-from rise_origin import RS_NULL_INDEX, RSC_StructureVoxel
+from rise_origin import (
+    RS_NULL_INDEX,
+    RS_DuplicateException,
+    RS_NotFoundException,
+    RSC_StructureVoxel,
+)
 
 from ..data.box import Box
 from ..data.pose import Pose
 from ..data.result import Distance
 
 __all__ = [
-    "SceneIndexError",
     "SceneIndexOverlapHit",
     "SceneIndexCellHit",
     "SceneIndexBlock",
@@ -34,10 +38,6 @@ __all__ = [
 ]
 
 _MIN_EXTENT = 1e-6
-
-
-class SceneIndexError(RuntimeError):
-    """An index registration that breaks the caller's own invariant."""
 
 
 @dataclass(frozen=True)
@@ -217,7 +217,7 @@ class SceneIndex:
             root_pose: Root-frame pose of the cover boxes.
         """
         if uid in self._entries:
-            raise SceneIndexError(f"uid {uid} is already registered")
+            raise RS_DuplicateException(f"uid {uid} is already registered")
         entry = SceneIndexEntry(tuple(boxes), root_pose)
         self._register_objects(uid, entry)
         self._entries[uid] = entry
@@ -569,7 +569,7 @@ class SceneIndex:
         """Return the entry of a registered uid, or raise."""
         entry = self._entries.get(uid)
         if entry is None:
-            raise SceneIndexError(f"uid {uid} is not registered")
+            raise RS_NotFoundException(f"uid {uid} is not registered")
         return entry
 
     def _register_objects(self, uid: int, entry: SceneIndexEntry) -> None:

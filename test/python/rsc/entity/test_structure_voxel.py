@@ -90,7 +90,7 @@ def test_resolve_size_scalar_dict_and_missing():
     assert StructureVoxel._resolve_size(0.01, "x") == 0.01
     assert StructureVoxel._resolve_size({"a": 0.02, "*": 0.05}, "a") == 0.02
     assert StructureVoxel._resolve_size({"a": 0.02, "*": 0.05}, "z") == 0.05
-    with pytest.raises(KeyError):
+    with pytest.raises(rs.RS_NotFoundException):
         StructureVoxel._resolve_size({"a": 0.02}, "z")
 
 

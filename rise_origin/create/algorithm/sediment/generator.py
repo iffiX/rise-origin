@@ -21,6 +21,8 @@ from typing import Optional, Sequence, Tuple, TYPE_CHECKING
 
 import numpy as np
 
+from rise_origin import RS_InvalidArgumentException
+
 from ...protocol.rng import Rng
 from ..grid_span import GridSpan
 from ..field import (
@@ -128,7 +130,9 @@ class UniformGenerator:
         terrace_slope_share: float = 0.35,
     ) -> None:
         if shape not in self._SHAPES:
-            raise ValueError(f"unknown shape {shape!r}; pick one of {self._SHAPES}")
+            raise RS_InvalidArgumentException(
+                f"unknown shape {shape!r}; pick one of {self._SHAPES}"
+            )
         self.grid = grid
         self.device = device
         self.rng = rng
@@ -388,7 +392,7 @@ class StrataGenerator(UniformGenerator):
         **shape_arguments,
     ) -> None:
         if not layers:
-            raise ValueError("strata need at least one layer")
+            raise RS_InvalidArgumentException("strata need at least one layer")
         super().__init__(
             grid,
             device,

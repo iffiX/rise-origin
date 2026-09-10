@@ -4,6 +4,7 @@
 
 import pytest
 
+from rise_origin import RS_NotImplementedException
 from rise_origin import create as cr
 
 
@@ -22,7 +23,7 @@ class TestAnnotation:
             assert loaded == annotation
 
     def test_base_json_is_not_implemented(self):
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(RS_NotImplementedException):
             cr.Annotation().to_json()
-        with pytest.raises(NotImplementedError):
+        with pytest.raises(RS_NotImplementedException):
             cr.Annotation.from_json({"type": "point"})

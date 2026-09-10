@@ -11,7 +11,7 @@ from typing import Literal, Optional, Tuple
 
 import numpy as np
 
-from rise_origin import RVec3rf
+from rise_origin import RS_InvalidArgumentException, RVec3rf
 
 __all__ = ["Path"]
 
@@ -53,7 +53,7 @@ class Path:
         """
         waypoints = np.array([[p.x, p.y, p.z] for p in self.waypoints])
         if waypoints.shape[0] < 2:
-            raise ValueError("a path needs at least two waypoints")
+            raise RS_InvalidArgumentException("a path needs at least two waypoints")
         if self.smooth == "none" or waypoints.shape[0] == 2:
             points = waypoints
         else:

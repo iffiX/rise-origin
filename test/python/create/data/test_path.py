@@ -5,6 +5,7 @@
 import numpy as np
 import pytest
 
+from rise_origin import RS_InvalidArgumentException
 from rise_origin import create as cr
 
 
@@ -28,7 +29,7 @@ class TestPath:
         assert np.allclose(tangent, [1.0, 0.0, 0.0])
 
     def test_single_waypoint_refused(self):
-        with pytest.raises(ValueError):
+        with pytest.raises(RS_InvalidArgumentException):
             cr.Path(((0, 0, 0),)).resample()
 
     def test_json_round_trip(self):

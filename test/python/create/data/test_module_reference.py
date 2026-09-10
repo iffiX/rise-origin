@@ -4,6 +4,7 @@
 
 import pytest
 
+from rise_origin import RS_InvalidArgumentException
 from rise_origin import create as cr
 
 
@@ -23,7 +24,7 @@ class TestModuleReference:
 
     def test_bad_level_counts_refused(self):
         for text in ("maple", "tree.maple", "a.b.c.d.e", "a..c.d"):
-            with pytest.raises(ValueError):
+            with pytest.raises(RS_InvalidArgumentException):
                 cr.ModuleReference.from_text(text)
 
     def test_to_text_round_trips(self):
@@ -43,7 +44,7 @@ class TestModuleReference:
         assert not pinned.is_version_matching(version)
 
     def test_parse_version_refuses_specifiers_and_garbage(self):
-        with pytest.raises(ValueError):
+        with pytest.raises(RS_InvalidArgumentException):
             cr.ModuleReference.parse_version("^1")
-        with pytest.raises(ValueError):
+        with pytest.raises(RS_InvalidArgumentException):
             cr.ModuleReference.parse_version("not-a-version")

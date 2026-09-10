@@ -6,6 +6,7 @@ import cc3d
 import numpy as np
 import torch
 
+from rise_origin import RS_InvalidArgumentException
 from rise_origin.create.algorithm import (
     GridSpan,
     PileErosion,
@@ -127,7 +128,7 @@ class TestPileGenerator:
     def test_a_cube_smaller_than_its_regions_is_refused(self):
         try:
             make_pile(cube_cell_num=4)
-        except ValueError:
+        except RS_InvalidArgumentException:
             return
         raise AssertionError("a four-cell corner cube should be refused")
 
@@ -254,7 +255,7 @@ class TestPileErosion:
         volume.material_id[:] = 1
         try:
             PileErosion(Rng(1), 1, 0.02, 1.0, 1.0, 1.0, (1.0, 1.0)).erode(volume)
-        except ValueError:
+        except RS_InvalidArgumentException:
             return
         raise AssertionError("pile wear should refuse a volume with no segments")
 

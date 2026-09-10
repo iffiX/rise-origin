@@ -51,12 +51,18 @@ from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from resolvelib import AbstractProvider, BaseReporter, ResolutionImpossible, Resolver
 
+from rise_origin import (
+    RS_InvalidArgumentException,
+    RS_InvalidCharacterizationException,
+    RS_InvalidOperationException,
+    RS_NotFoundException,
+)
+
 from ..constants import RESOLVE_MAX_ROUNDS
 from ..data.module_reference import ModuleReference
 from .types import SettingsSchema
 
 __all__ = [
-    "ModuleError",
     "ModuleSpec",
     "ModuleRegistry",
     "registry",
@@ -67,10 +73,6 @@ __all__ = [
 
 _NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){3}$")
 _VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
-
-
-class ModuleError(RuntimeError):
-    """A module declaration or call that breaks the protocol."""
 
 
 @dataclass(frozen=True)
@@ -214,13 +216,13 @@ class ModuleRegistry:
             spec: The module spec to register.
 
         Raises:
-            ModuleError: A dependency text is not a module reference.
+            RS_InvalidArgumentException: A dependency text is not a module reference.
         """
         for text in spec.dependencies:
             try:
                 ModuleReference.from_text(text)
-            except ValueError as error:
-                raise ModuleError(
+            except RS_InvalidArgumentException as error:
+                raise RS_InvalidArgumentException(
                     f"module '{spec.name}' declares dependency '{text}' "
                     "which is not a module reference"
                 ) from error
@@ -238,7 +240,7 @@ class ModuleRegistry:
         automatically, and a mod loader may call it directly at startup.
 
         Raises:
-            ModuleError: The report of every problem in the graph.
+            RS_InvalidCharacterizationException: The report of every problem in the graph.
         """
         if self._validate_generation == self._generation:
             return
@@ -271,7 +273,7 @@ class ModuleRegistry:
         except CycleError as error:
             problems.append("dependency cycle: " + " -> ".join(error.args[1]))
         if problems:
-            raise ModuleError(
+            raise RS_InvalidCharacterizationException(
                 "the module graph has problems:\n- " + "\n- ".join(problems)
             )
         self._validate_generation = self._generation
@@ -288,7 +290,7 @@ class ModuleRegistry:
                 included.
 
         Raises:
-            KeyError: No module carries the name, or no registered version
+            RS_NotFoundException: No module carries the name, or no registered version
                 satisfies the specifier.
         """
         name = reference.get_name()
@@ -298,14 +300,16 @@ class ModuleRegistry:
 
             versions = self._entries.get(name)
         if not versions:
-            raise KeyError(f"no module named '{name}'")
+            raise RS_NotFoundException(f"no module named '{name}'")
         matching = [
             version
             for version in versions
             if reference.is_version_matching(ModuleReference.parse_version(version))
         ]
         if not matching:
-            raise KeyError(f"no version of '{name}' matches '{reference.version_text}'")
+            raise RS_NotFoundException(
+                f"no version of '{name}' matches '{reference.version_text}'"
+            )
         best = max(matching, key=ModuleReference.parse_version)
         spec = versions[best]
         if spec.deprecation is not None:
@@ -340,7 +344,7 @@ class ModuleRegistry:
                 accept everything.
 
         Raises:
-            ModuleError: A constrained name is not registered, a version
+            RS_InvalidCharacterizationException: A constrained name is not registered, a version
                 text matches nothing, or no version set satisfies every
                 constraint together; the first two list together.
         """
@@ -361,7 +365,9 @@ class ModuleRegistry:
                 if not self._get_matching_versions(name, text):
                     problems.append(f"no version of '{name}' matches '{text or '*'}'")
         if problems:
-            raise ModuleError("unresolved modules:\n- " + "\n- ".join(problems))
+            raise RS_InvalidCharacterizationException(
+                "unresolved modules:\n- " + "\n- ".join(problems)
+            )
         pins = self._resolve_pins_directly(key)
         if pins is None:
             pins = self._resolve_pins_by_backtracking(key)
@@ -476,7 +482,7 @@ class ModuleRegistry:
         """Pin through resolvelib's backtracking search.
 
         Raises:
-            ModuleError: No version set satisfies every constraint
+            RS_InvalidCharacterizationException: No version set satisfies every constraint
                 together; the message lists the requirements that cannot
                 coexist and who needs them.
         """
@@ -498,7 +504,9 @@ class ModuleRegistry:
                 )
                 for cause in error.causes
             )
-            raise ModuleError(f"no version set satisfies: {listing}") from error
+            raise RS_InvalidCharacterizationException(
+                f"no version set satisfies: {listing}"
+            ) from error
         return dict(result.mapping)
 
     def _get_matching_versions(
@@ -643,12 +651,12 @@ def module(
             built content in the journal.
     """
     if not _NAME_PATTERN.match(name):
-        raise ModuleError(
+        raise RS_InvalidArgumentException(
             f"module name '{name}' must be four dotted lowercase levels, "
             "organization.area.group.kind"
         )
     if not _VERSION_PATTERN.match(version):
-        raise ModuleError(f"module version '{version}' must be semver")
+        raise RS_InvalidArgumentException(f"module version '{version}' must be semver")
     schema = settings if settings is not None else SettingsSchema()
 
     def decorate(fn: Callable) -> Callable:
@@ -667,7 +675,7 @@ def module(
 
         @functools.wraps(fn)
         def refuse(*args: object, **kwargs: object) -> None:
-            raise ModuleError(
+            raise RS_InvalidOperationException(
                 f"'{name}' builds only through an editor; call "
                 f"editor.create('{name}', settings)"
             )

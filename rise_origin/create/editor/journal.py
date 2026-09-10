@@ -18,15 +18,19 @@ import os
 from dataclasses import dataclass
 from typing import Dict, List, Literal, Optional, Tuple
 
+from rise_origin import (
+    RS_DuplicateException,
+    RS_IOException,
+    RS_InvalidArgumentException,
+    RS_InvalidOperationException,
+    RS_NotFoundException,
+    RS_SerializationException,
+)
 from rise_origin import rsc as rsc_module
 
 from .folder_manager import FolderManager
 
-__all__ = ["EditorJournalError", "EditorJournalEntry", "EditorJournal"]
-
-
-class EditorJournalError(RuntimeError):
-    """A journal operation that cannot be applied."""
+__all__ = ["EditorJournalEntry", "EditorJournal"]
 
 
 @dataclass
@@ -73,11 +77,11 @@ class EditorJournal:
         os.makedirs(session_dir, exist_ok=True)
         path = self._get_journal_path()
         if os.path.exists(path):
-            raise EditorJournalError(
+            raise RS_DuplicateException(
                 f"'{path}' already holds a journal; open the session instead"
             )
         if head is None:
-            raise EditorJournalError("a new session journal needs a head json")
+            raise RS_InvalidArgumentException("a new session journal needs a head json")
         self._write_line({"head": head})
 
     def append(
@@ -131,7 +135,7 @@ class EditorJournal:
             num: How many of the most recent entries to pop.
         """
         if num < 1 or num > len(self._entries):
-            raise EditorJournalError(
+            raise RS_InvalidArgumentException(
                 f"cannot undo {num} of {len(self._entries)} entries"
             )
         popped = self._entries[-num:][::-1]
@@ -160,7 +164,7 @@ class EditorJournal:
             if created & (set(later.touched) | set(later.created))
         ]
         if dependents:
-            raise EditorJournalError(
+            raise RS_InvalidOperationException(
                 f"entry {entry_id} has dependents {dependents}; retract them first"
             )
         del self._entries[position]
@@ -203,7 +207,7 @@ class EditorJournal:
         if self._session_dir is None:
             held = self._memory_rscs.get(index)
             if held is None:
-                raise EditorJournalError(f"no rsc {index} in the memory journal")
+                raise RS_NotFoundException(f"no rsc {index} in the memory journal")
             return held
         blobs = FolderManager.get_session_blobs_path(self._session_dir)
         return rsc_module.load(os.path.join(blobs, f"{index}.rscb"))
@@ -224,7 +228,7 @@ class EditorJournal:
         """
         path = FolderManager.get_session_journal_path(session_dir)
         if not os.path.exists(path):
-            raise EditorJournalError(f"no journal at '{path}'")
+            raise RS_IOException(f"no journal at '{path}'")
         head: Optional[dict] = None
         entries: List[EditorJournalEntry] = []
         max_id = 0
@@ -238,7 +242,7 @@ class EditorJournal:
                     head = line_json["head"]
                 elif "require" in line_json:
                     if head is None:
-                        raise EditorJournalError(f"'{path}' has no head line")
+                        raise RS_SerializationException(f"'{path}' has no head line")
                     head.setdefault("material_requires", []).extend(
                         line_json["require"]
                     )
@@ -260,7 +264,7 @@ class EditorJournal:
                     )
                     max_id = max(max_id, int(line_json["id"]))
         if head is None:
-            raise EditorJournalError(f"'{path}' has no head line")
+            raise RS_SerializationException(f"'{path}' has no head line")
         return head, entries, max_id
 
     @staticmethod
@@ -286,7 +290,7 @@ class EditorJournal:
         for position, entry in enumerate(self._entries):
             if entry.entry_id == entry_id:
                 return position
-        raise EditorJournalError(f"no journal entry {entry_id}")
+        raise RS_NotFoundException(f"no journal entry {entry_id}")
 
     def _get_journal_path(self) -> str:
         """Return the journal file path of the session folder."""

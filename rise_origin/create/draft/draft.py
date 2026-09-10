@@ -41,6 +41,12 @@ from rise_origin import (
     RSC_FloorBase,
     RSC_FloorFlat,
     RSC_StructureVoxel,
+    RS_DuplicateException,
+    RS_InvalidArgumentException,
+    RS_InvalidCharacterizationException,
+    RS_InvalidOperationException,
+    RS_NotFoundException,
+    RS_NotImplementedException,
     RVec3rf,
 )
 
@@ -76,7 +82,7 @@ from ..data.result import (
 from ..editor.index import SceneIndex
 from .draft_plan_view import DraftPlanView, DraftPlanViewBox
 
-__all__ = ["DraftError", "DraftScopeError", "Draft"]
+__all__ = ["Draft"]
 
 _DIR_VECTORS = {
     "+x": (1.0, 0.0, 0.0),
@@ -93,14 +99,6 @@ _ANNOTATION_KINDS = {
     "view": AnnotationView,
     "note": AnnotationNote,
 }
-
-
-class DraftError(RuntimeError):
-    """A Draft operation that cannot be applied."""
-
-
-class DraftScopeError(DraftError):
-    """A node argument that lies outside this draft's subtree."""
 
 
 class Draft:
@@ -186,7 +184,7 @@ class Draft:
         for node in self.iterate_subtree_nodes():
             if node.name == name:
                 return node
-        raise DraftScopeError(f"no node named '{name}' under '{self.name}'")
+        raise RS_NotFoundException(f"no node named '{name}' under '{self.name}'")
 
     def get_pose(self, thing: Union["Draft", str]) -> Pose:
         """Return a sub node's pose in this draft's frame.
@@ -216,7 +214,9 @@ class Draft:
         target = self if node is None else self._resolve_node_in_scope(node)
         items = self._get_node_cover_boxes(target, self)
         if not items:
-            raise DraftError(f"'{target.name}' has no cover boxes to bound")
+            raise RS_InvalidArgumentException(
+                f"'{target.name}' has no cover boxes to bound"
+            )
         if rotation is not None:
             base = self._get_node_pose_in_self(target)
             override = Pose(base.relative_position, rotation)
@@ -402,7 +402,7 @@ class Draft:
         node_b = self._resolve_node_in_scope(b)
         items_a, items_b = self._get_disjoint_node_cover_boxes(node_a, node_b)
         if not items_a or not items_b:
-            raise DraftError("both nodes need cover boxes for a gap")
+            raise RS_InvalidArgumentException("both nodes need cover boxes for a gap")
         if isinstance(direction, str):
             return Draft._compute_axis_gap(items_a, items_b, direction)
         return Draft._compute_sweep_gap(items_a, items_b, direction)
@@ -496,7 +496,7 @@ class Draft:
         """
         self_pose = self._get_node_pose_in_root(self)
         if abs(float(self_pose.orientation.w) - 1.0) > 1e-9:
-            raise DraftError("plan view needs an unrotated draft")
+            raise RS_InvalidOperationException("plan view needs an unrotated draft")
         lo = np.asarray(min_bound, dtype=float)
         hi = np.asarray(max_bound, dtype=float)
         band_top = float(hi[2])
@@ -671,13 +671,17 @@ class Draft:
         ) * 0.5 - Draft._make_array(node_pose.relative_position)
         aim[2] = 0.0
         if np.linalg.norm(aim) < 1e-9:
-            raise DraftError("target is directly above or below; facing is undefined")
+            raise RS_InvalidArgumentException(
+                "target is directly above or below; facing is undefined"
+            )
         current = Draft._make_rotation(node_pose.orientation) @ Draft._resolve_dir(
             from_dir
         )
         current[2] = 0.0
         if np.linalg.norm(current) < 1e-9:
-            raise DraftError("from_dir points straight up or down; facing is undefined")
+            raise RS_InvalidArgumentException(
+                "from_dir points straight up or down; facing is undefined"
+            )
         yaw = math.atan2(aim[1], aim[0]) - math.atan2(current[1], current[0])
         orientation = Draft._multiply_quat(
             Draft._make_quat_about_z(yaw), Draft._get_quat_parts(node_pose.orientation)
@@ -715,7 +719,7 @@ class Draft:
         """
         del thing
         if (spacing is None) == (num is None):
-            raise DraftError("give exactly one of spacing or num")
+            raise RS_InvalidArgumentException("give exactly one of spacing or num")
         points, lengths = path.resample()
         total = float(lengths[-1])
         if num is not None:
@@ -791,7 +795,9 @@ class Draft:
         ys = Draft._space_axis(lo[1], hi[1], y_spacing, num_y, "y")
         facing_local = Draft._resolve_dir(thing_facing_dir)
         if np.linalg.norm(facing_local[:2]) < 1e-9:
-            raise DraftError("thing_facing_dir points straight up or down")
+            raise RS_InvalidArgumentException(
+                "thing_facing_dir points straight up or down"
+            )
         yaw = math.radians(facing_yaw) - math.atan2(facing_local[1], facing_local[0])
         from ..protocol.rng import Rng
 
@@ -849,10 +855,12 @@ class Draft:
         """
         del thing
         if num < 1:
-            raise DraftError("num must be at least 1")
+            raise RS_InvalidArgumentException("num must be at least 1")
         facing_local = Draft._resolve_dir(thing_facing_dir)
         if np.linalg.norm(facing_local[:2]) < 1e-9:
-            raise DraftError("thing_facing_dir points straight up or down")
+            raise RS_InvalidArgumentException(
+                "thing_facing_dir points straight up or down"
+            )
         center_point = np.asarray(center, dtype=float)
         from ..protocol.rng import Rng
 
@@ -925,7 +933,9 @@ class Draft:
         n_b = Draft._make_rotation(base_pose.orientation) @ b_normal
         n_l = Draft._make_rotation(lean_pose.orientation) @ l_normal
         if abs(float(np.dot(n_b, n_l))) > 1e-6:
-            raise DraftError("lean supports must be perpendicular in this version")
+            raise RS_NotImplementedException(
+                "lean supports must be perpendicular in this version"
+            )
         base_dir = Draft._resolve_dir(thing_base_dir)
         lean_dir = Draft._resolve_dir(thing_lean_dir)
         stand = Draft._make_quat_between(base_dir, -n_b)
@@ -1028,19 +1038,21 @@ class Draft:
                 draft itself.
         """
         if self.editor_access.is_session_node(self):
-            raise DraftScopeError(
+            raise RS_InvalidOperationException(
                 "session mutations go through the editor; call the editor verbs"
             )
         if child.parent is not None:
-            raise DraftError(f"'{child.name}' is already placed; remove it first")
+            raise RS_InvalidOperationException(
+                f"'{child.name}' is already placed; remove it first"
+            )
         if child is self or child is self.get_root():
-            raise DraftError("cannot insert a node into itself")
+            raise RS_InvalidArgumentException("cannot insert a node into itself")
         if child.editor_access is not self.editor_access:
-            raise DraftError(
+            raise RS_InvalidOperationException(
                 f"'{child.name}' belongs to a different editor; recreate it here"
             )
         if child.has_floor:
-            raise DraftError(
+            raise RS_InvalidOperationException(
                 f"'{child.name}' carries a floor; floors enter through an editor"
             )
         anchor = self._resolve_node_in_scope(parent) if parent is not None else self
@@ -1070,7 +1082,9 @@ class Draft:
             for entity in entities:
                 name = f"{path}/{entity.name}" if path else entity.name
                 if name in seen_names:
-                    raise DraftError(f"duplicate entity name '{name}' at compile")
+                    raise RS_DuplicateException(
+                        f"duplicate entity name '{name}' at compile"
+                    )
                 seen_names.add(name)
                 overrides = {"name": name}
                 if hasattr(entity, "origin_position"):
@@ -1080,7 +1094,7 @@ class Draft:
                     overrides["origin_position"] = entity_pose.relative_position
                     overrides["orientation"] = entity_pose.orientation
                 elif isinstance(entity, RSC_FloorBase) and not pose.is_identity():
-                    raise DraftError(
+                    raise RS_InvalidCharacterizationException(
                         f"floor '{entity.name}' must sit at the identity pose"
                     )
                 if isinstance(entity, RSC_StructureVoxel):
@@ -1107,7 +1121,7 @@ class Draft:
             members = list(node.iterate_subtree_nodes())
             loaded = node.editor_access.load_rscs(node.identity)
             if len(loaded) != len(members):
-                raise DraftError(
+                raise RS_InvalidCharacterizationException(
                     f"cached tree of {node.identity.module} no longer matches "
                     f"the placed subtree of '{node.name}'"
                 )
@@ -1219,7 +1233,9 @@ class Draft:
             if walker is self:
                 return thing
             walker = walker.parent
-        raise DraftScopeError(f"'{thing.name}' is outside the subtree of '{self.name}'")
+        raise RS_InvalidArgumentException(
+            f"'{thing.name}' is outside the subtree of '{self.name}'"
+        )
 
     def _get_node_pose_in_root(self, node: "Draft") -> Pose:
         """Return a node's pose in its root frame."""
@@ -1432,7 +1448,7 @@ class Draft:
             or not is_identity_deterministic
         ):
             if save_rsc is None:
-                raise DraftError(
+                raise RS_InvalidArgumentException(
                     f"'{self.name}' carries rscs but no rsc store was given"
                 )
             stored_rscs = [save_rsc(rsc) for rsc in self.rscs]
@@ -1492,7 +1508,9 @@ class Draft:
         """Rebuild one annotation, dispatched by its json type field."""
         cls = _ANNOTATION_KINDS.get(annotation_json["type"])
         if cls is None:
-            raise DraftError(f"unknown annotation type '{annotation_json['type']}'")
+            raise RS_InvalidArgumentException(
+                f"unknown annotation type '{annotation_json['type']}'"
+            )
         return cls.from_json(annotation_json)
 
     @staticmethod
@@ -1535,12 +1553,14 @@ class Draft:
         """Return the unit vector of a direction, resolving axis names."""
         if isinstance(direction, str):
             if direction not in _DIR_VECTORS:
-                raise DraftError(f"unknown direction name '{direction}'")
+                raise RS_InvalidArgumentException(
+                    f"unknown direction name '{direction}'"
+                )
             return np.asarray(_DIR_VECTORS[direction])
         vector = Draft._make_array(direction)
         length = float(np.linalg.norm(vector))
         if length < 1e-12:
-            raise DraftError("cannot use a zero-length direction")
+            raise RS_InvalidArgumentException("cannot use a zero-length direction")
         return vector / length
 
     @staticmethod
@@ -1688,7 +1708,7 @@ class Draft:
             for box in child.boxes:
                 corners.append(box.get_corners() @ matrix.T + offset)
         if not corners:
-            raise DraftError(f"'{node.name}' has no cover boxes")
+            raise RS_InvalidArgumentException(f"'{node.name}' has no cover boxes")
         return np.vstack(corners)
 
     @staticmethod
@@ -1803,7 +1823,9 @@ class Draft:
     ) -> List[float]:
         """Return lattice stations along one axis of a containment box."""
         if (spacing is None) == (num is None):
-            raise DraftError(f"give exactly one of {label}_spacing or num_{label}")
+            raise RS_InvalidArgumentException(
+                f"give exactly one of {label}_spacing or num_{label}"
+            )
         extent = high - low
         if num is not None:
             step = extent / num

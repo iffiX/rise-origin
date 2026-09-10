@@ -3,13 +3,11 @@
 """The draft package: the thing being made and its plan view."""
 
 from .draft_plan_view import DraftPlanView, DraftPlanViewBox, DraftPlanViewCluster
-from .draft import Draft, DraftError, DraftScopeError
+from .draft import Draft
 
 __all__ = [
     "DraftPlanView",
     "DraftPlanViewBox",
     "DraftPlanViewCluster",
     "Draft",
-    "DraftError",
-    "DraftScopeError",
 ]

@@ -20,7 +20,11 @@ from typing import Callable, Dict, Optional, Sequence, Tuple, Union
 import numpy as np
 
 from rise_origin import (
+    RS_InvalidArgumentException,
+    RS_IOException,
+    RS_NotFoundException,
     RS_NULL_INDEX,
+    RS_SerializationException,
     RSC_StructureVoxel,
     RSC_StructureVoxelBody,
     RSC_StructureVoxelConstraint,
@@ -594,7 +598,9 @@ class StructureVoxelBody(RSC_StructureVoxelBody):
             gy, gz = np.meshgrid(coords, coords, indexing="ij")
             disk = (gy * gy + gz * gz) <= float(radius) ** 2
             return np.repeat(disk[None, :, :], length, axis=0)
-        raise ValueError(f"axis must be 'x', 'y', or 'z', got {axis!r}")
+        raise RS_InvalidArgumentException(
+            f"axis must be 'x', 'y', or 'z', got {axis!r}"
+        )
 
     @staticmethod
     def _make_capsule_mask(radius: int, length: int, axis: str) -> np.ndarray:
@@ -611,7 +617,9 @@ class StructureVoxelBody(RSC_StructureVoxelBody):
         elif axis == "x":
             ga, gp, gq = np.meshgrid(along, perp, perp, indexing="ij")
         else:
-            raise ValueError(f"axis must be 'x', 'y', or 'z', got {axis!r}")
+            raise RS_InvalidArgumentException(
+                f"axis must be 'x', 'y', or 'z', got {axis!r}"
+            )
         axial_excess = np.clip(np.abs(ga) - half, 0.0, None)
         return (gp * gp + gq * gq + axial_excess * axial_excess) <= float(radius) ** 2
 
@@ -996,7 +1004,7 @@ class StructureVoxel(RSC_StructureVoxel):
 
         is_extracting_materials = essence_outputs is not None
         if is_extracting_materials and resource_outputs is None:
-            raise ValueError(
+            raise RS_InvalidArgumentException(
                 "resource_outputs is required when essence_outputs is given"
             )
 
@@ -1210,7 +1218,7 @@ class StructureVoxel(RSC_StructureVoxel):
 
         is_extracting_materials = essence_outputs is not None
         if is_extracting_materials and resource_outputs is None:
-            raise ValueError(
+            raise RS_InvalidArgumentException(
                 "resource_outputs is required when essence_outputs is given"
             )
 
@@ -1426,7 +1434,7 @@ class StructureVoxel(RSC_StructureVoxel):
 
         is_extracting_materials = essence_outputs is not None
         if is_extracting_materials and resource_outputs is None:
-            raise ValueError(
+            raise RS_InvalidArgumentException(
                 "resource_outputs is required when essence_outputs is given"
             )
 
@@ -1526,7 +1534,7 @@ class StructureVoxel(RSC_StructureVoxel):
         with open(path, "rb") as handle:
             data = handle.read()
         if data[:4] != b"VOX ":
-            raise ValueError(f"{path!r} is not a MagicaVoxel .vox file")
+            raise RS_IOException(f"{path!r} is not a MagicaVoxel .vox file")
         size = None
         cursor = 8  # past the 'VOX ' magic and the version int32
         while cursor + 12 <= len(data):
@@ -1542,7 +1550,7 @@ class StructureVoxel(RSC_StructureVoxel):
                 ).reshape(count, 4)
                 return size, voxels
             cursor += 12 + content_len  # descend into chunk children, which follow
-        raise ValueError(f"{path!r} contains no voxel data")
+        raise RS_SerializationException(f"{path!r} contains no voxel data")
 
     @staticmethod
     def _resolve_size(voxel_size: VoxelSizeSpec, name: str) -> float:
@@ -1553,7 +1561,7 @@ class StructureVoxel(RSC_StructureVoxel):
             default_key = StructureVoxel._VOXEL_SIZE_DEFAULT_KEY
             if default_key in voxel_size:
                 return voxel_size[default_key]
-            raise KeyError(
+            raise RS_NotFoundException(
                 f"voxel_size has no entry for {name!r} and no {default_key!r} default"
             )
         return voxel_size

@@ -16,10 +16,15 @@ from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
+from rise_origin import (
+    RS_InvalidArgumentException,
+    RS_InvalidCastException,
+    RS_SerializationException,
+)
+
 from ..constants import VOXEL_SIZE_SCALE
 
 __all__ = [
-    "SettingsError",
     "Float",
     "Int",
     "Bool",
@@ -40,10 +45,6 @@ __all__ = [
 ]
 
 _SEED_MAX = 2**31 - 1
-
-
-class SettingsError(RuntimeError):
-    """A settings declaration or value that breaks the schema."""
 
 
 class Float:
@@ -73,7 +74,7 @@ class Float:
         """
         number = float(value)
         if not self.min <= number <= self.max:
-            raise SettingsError(
+            raise RS_InvalidArgumentException(
                 f"setting '{name}'={number} outside [{self.min}, {self.max}]"
             )
         return number
@@ -114,7 +115,7 @@ class Int:
         """
         number = int(value)
         if not self.min <= number <= self.max:
-            raise SettingsError(
+            raise RS_InvalidArgumentException(
                 f"setting '{name}'={number} outside [{self.min}, {self.max}]"
             )
         return number
@@ -150,7 +151,7 @@ class Bool:
             value: The raw value to check and convert.
         """
         if not isinstance(value, (bool, int)):
-            raise SettingsError(f"setting '{name}' must be a bool")
+            raise RS_InvalidCastException(f"setting '{name}' must be a bool")
         return bool(value)
 
     def to_json(self) -> dict:
@@ -196,7 +197,9 @@ class Choice:
 
     def __init__(self, *options: str, default: str, doc: str = "") -> None:
         if default not in options:
-            raise SettingsError(f"default '{default}' not among the options")
+            raise RS_InvalidArgumentException(
+                f"default '{default}' not among the options"
+            )
         self.options = tuple(options)
         self.default = default
         self.doc = str(doc)
@@ -209,7 +212,7 @@ class Choice:
             value: The raw value to check and convert.
         """
         if value not in self.options:
-            raise SettingsError(
+            raise RS_InvalidArgumentException(
                 f"setting '{name}'='{value}' not among {list(self.options)}"
             )
         return str(value)
@@ -256,7 +259,7 @@ class Vector:
         parts = Vector._read(name, value)
         for item in parts:
             if not self.min <= item <= self.max:
-                raise SettingsError(
+                raise RS_InvalidArgumentException(
                     f"setting '{name}' value {item} outside [{self.min}, {self.max}]"
                 )
         return parts
@@ -282,10 +285,12 @@ class Vector:
         if hasattr(value, "x") and hasattr(value, "z"):
             return (float(value.x), float(value.y), float(value.z))
         if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
-            raise SettingsError(f"setting '{name}' must be a vector or three numbers")
+            raise RS_InvalidCastException(
+                f"setting '{name}' must be a vector or three numbers"
+            )
         items = list(value)
         if len(items) != 3:
-            raise SettingsError(f"setting '{name}' needs three numbers")
+            raise RS_InvalidArgumentException(f"setting '{name}' needs three numbers")
         return tuple(float(item) for item in items)
 
 
@@ -326,13 +331,13 @@ class Bounds:
         for corner, tag in ((low, "min"), (high, "max")):
             for item in corner:
                 if not self.min <= item <= self.max:
-                    raise SettingsError(
+                    raise RS_InvalidArgumentException(
                         f"setting '{name}' {tag} corner value {item} outside "
                         f"[{self.min}, {self.max}]"
                     )
         for axis in range(3):
             if low[axis] > high[axis]:
-                raise SettingsError(
+                raise RS_InvalidArgumentException(
                     f"setting '{name}' min corner above max corner on axis {axis}"
                 )
         return (low, high)
@@ -361,7 +366,7 @@ class Bounds:
                 (float(value.max_x), float(value.max_y), float(value.max_z)),
             )
         if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
-            raise SettingsError(
+            raise RS_InvalidCastException(
                 f"setting '{name}' must be a bounds, six numbers, or two corners"
             )
         items = list(value)
@@ -376,7 +381,7 @@ class Bounds:
                 tuple(float(v) for v in low),
                 tuple(float(v) for v in high),
             )
-        raise SettingsError(
+        raise RS_InvalidArgumentException(
             f"setting '{name}' needs six numbers or two three-number corners"
         )
 
@@ -405,12 +410,12 @@ class _Array:
         doc: str,
     ) -> None:
         if dtype != "bool" and dtype not in self.DTYPE_BYTE_CODES:
-            raise SettingsError(
+            raise RS_InvalidArgumentException(
                 f"dtype '{dtype}' is not one of bool, "
                 + ", ".join(self.DTYPE_BYTE_CODES)
             )
         if dtype == "bool" and (min is not None or max is not None):
-            raise SettingsError("bool cells take no min or max")
+            raise RS_InvalidArgumentException("bool cells take no min or max")
         self.dtype = dtype
         self.min = None if min is None else float(min)
         self.max = None if max is None else float(max)
@@ -430,7 +435,7 @@ class _Array:
         """
         if value is None:
             if not self.is_none_allowed:
-                raise SettingsError(f"setting '{name}' must be set")
+                raise RS_InvalidArgumentException(f"setting '{name}' must be set")
             return None
         if isinstance(value, dict):
             cells = self._make_cells_from_json(name, value)
@@ -478,9 +483,11 @@ class _Array:
         """Return the declared static shape checked against the rank."""
         sides = tuple(int(side) for side in shape)
         if len(sides) != self.RANK:
-            raise SettingsError(f"shape {sides} needs {self.RANK} dimensions")
+            raise RS_InvalidArgumentException(
+                f"shape {sides} needs {self.RANK} dimensions"
+            )
         if any(side < 1 for side in sides):
-            raise SettingsError(f"shape {sides} has an empty dimension")
+            raise RS_InvalidArgumentException(f"shape {sides} has an empty dimension")
         return sides
 
     def _make_cells_from_data(self, name: str, value: object) -> "np.ndarray":
@@ -488,28 +495,36 @@ class _Array:
         try:
             raw = np.asarray(value)
         except (TypeError, ValueError) as error:
-            raise SettingsError(f"setting '{name}' is not an array of cells") from error
+            raise RS_InvalidCastException(
+                f"setting '{name}' is not an array of cells"
+            ) from error
         self._check_cell_shape(name, raw.shape)
         if self.dtype == "bool":
             if raw.dtype == np.bool_:
                 return raw
             if raw.dtype.kind in "iu":
                 if not np.isin(raw, (0, 1)).all():
-                    raise SettingsError(f"setting '{name}' bool cells must be 0 or 1")
+                    raise RS_InvalidArgumentException(
+                        f"setting '{name}' bool cells must be 0 or 1"
+                    )
                 return raw.astype(np.bool_)
-            raise SettingsError(
+            raise RS_InvalidCastException(
                 f"setting '{name}' bool cells need bool or 0/1 integer values"
             )
         code = self.DTYPE_BYTE_CODES[self.dtype]
         if self.dtype == "float32":
             if raw.dtype.kind not in "iuf":
-                raise SettingsError(f"setting '{name}' float32 cells need numbers")
+                raise RS_InvalidCastException(
+                    f"setting '{name}' float32 cells need numbers"
+                )
             return raw.astype(code)
         if raw.dtype.kind not in "iub":
-            raise SettingsError(f"setting '{name}' {self.dtype} cells need integers")
+            raise RS_InvalidCastException(
+                f"setting '{name}' {self.dtype} cells need integers"
+            )
         limits = np.iinfo(code)
         if raw.size and (raw.min() < limits.min or raw.max() > limits.max):
-            raise SettingsError(
+            raise RS_InvalidArgumentException(
                 f"setting '{name}' cells outside the {self.dtype} range"
             )
         return raw.astype(code)
@@ -518,50 +533,60 @@ class _Array:
         """Return checked cells read back from the canonical json form."""
         keys = {"cell_num", "dtype", "data"}
         if set(value) != keys:
-            raise SettingsError(f"setting '{name}' json needs keys {sorted(keys)}")
+            raise RS_InvalidArgumentException(
+                f"setting '{name}' json needs keys {sorted(keys)}"
+            )
         if value["dtype"] != self.dtype:
-            raise SettingsError(
+            raise RS_InvalidArgumentException(
                 f"setting '{name}' dtype '{value['dtype']}' is not '{self.dtype}'"
             )
         sides = value["cell_num"]
         if not isinstance(sides, (list, tuple)) or not all(
             isinstance(side, int) and not isinstance(side, bool) for side in sides
         ):
-            raise SettingsError(f"setting '{name}' cell_num needs integer sides")
+            raise RS_InvalidCastException(
+                f"setting '{name}' cell_num needs integer sides"
+            )
         shape = tuple(sides)
         self._check_cell_shape(name, shape)
         try:
             payload = base64.b64decode(value["data"], validate=True)
         except (TypeError, ValueError) as error:
-            raise SettingsError(f"setting '{name}' data is not base64") from error
+            raise RS_SerializationException(
+                f"setting '{name}' data is not base64"
+            ) from error
         cell_num = math.prod(shape)
         if self.dtype == "bool":
             if len(payload) != (cell_num + 7) // 8:
-                raise SettingsError(f"setting '{name}' data length is wrong")
+                raise RS_SerializationException(
+                    f"setting '{name}' data length is wrong"
+                )
             flat = np.unpackbits(np.frombuffer(payload, np.uint8), count=cell_num)
             return flat.astype(np.bool_).reshape(shape)
         code = self.DTYPE_BYTE_CODES[self.dtype]
         if len(payload) != cell_num * np.dtype(code).itemsize:
-            raise SettingsError(f"setting '{name}' data length is wrong")
+            raise RS_SerializationException(f"setting '{name}' data length is wrong")
         return np.frombuffer(payload, dtype=code).reshape(shape)
 
     def _check_cell_shape(self, name: str, shape: Tuple[int, ...]) -> None:
         """Check a value's shape against the declared shape or cap."""
         if self.shape is not None:
             if tuple(shape) != self.shape:
-                raise SettingsError(
+                raise RS_InvalidArgumentException(
                     f"setting '{name}' needs shape {self.shape}, got {tuple(shape)}"
                 )
             return
         if len(shape) != self.RANK:
-            raise SettingsError(
+            raise RS_InvalidArgumentException(
                 f"setting '{name}' needs {self.RANK} dimensions, got {len(shape)}"
             )
         if any(side < 1 for side in shape):
-            raise SettingsError(f"setting '{name}' has an empty dimension")
+            raise RS_InvalidArgumentException(
+                f"setting '{name}' has an empty dimension"
+            )
         cell_num = math.prod(shape)
         if cell_num > self.cell_cap:
-            raise SettingsError(
+            raise RS_InvalidArgumentException(
                 f"setting '{name}' holds {cell_num} cells over the cap {self.cell_cap}"
             )
 
@@ -570,11 +595,15 @@ class _Array:
         if self.dtype == "bool":
             return
         if self.dtype == "float32" and not np.isfinite(cells).all():
-            raise SettingsError(f"setting '{name}' cells must be finite")
+            raise RS_InvalidArgumentException(f"setting '{name}' cells must be finite")
         if self.min is not None and cells.size and float(cells.min()) < self.min:
-            raise SettingsError(f"setting '{name}' has cells below {self.min}")
+            raise RS_InvalidArgumentException(
+                f"setting '{name}' has cells below {self.min}"
+            )
         if self.max is not None and cells.size and float(cells.max()) > self.max:
-            raise SettingsError(f"setting '{name}' has cells above {self.max}")
+            raise RS_InvalidArgumentException(
+                f"setting '{name}' has cells above {self.max}"
+            )
 
     def _encode_cells(self, cells: "np.ndarray") -> str:
         """Return the deterministic base64 text of the cells."""
@@ -881,14 +910,16 @@ class VoxelSize:
         ladder = list(VOXEL_SIZE_SCALE)
         for text in (default, min, max):
             if text is not None and text not in VOXEL_SIZE_SCALE:
-                raise SettingsError(
+                raise RS_InvalidArgumentException(
                     f"'{text}' is not on the voxel size ladder "
                     f"({', '.join(ladder)})"
                 )
         first = 0 if min is None else ladder.index(min)
         last = len(ladder) - 1 if max is None else ladder.index(max)
         if first > last:
-            raise SettingsError(f"voxel size range '{min}'..'{max}' is empty")
+            raise RS_InvalidArgumentException(
+                f"voxel size range '{min}'..'{max}' is empty"
+            )
         self.options: Tuple[str, ...] = tuple(ladder[first : last + 1])
         self.doc = str(doc)
         self.default = self.validate("default", default)
@@ -901,7 +932,7 @@ class VoxelSize:
             value: The unit text to check, such as ``"2cm"``.
         """
         if not isinstance(value, str) or value not in self.options:
-            raise SettingsError(
+            raise RS_InvalidArgumentException(
                 f"setting '{name}'={value!r} must be one of " + ", ".join(self.options)
             )
         return value
@@ -981,10 +1012,12 @@ class SettingsSchema:
 
     def __init__(self, **fields: object) -> None:
         if "seed" in fields:
-            raise SettingsError("'seed' is added automatically; do not declare it")
+            raise RS_InvalidArgumentException(
+                "'seed' is added automatically; do not declare it"
+            )
         for name, kind in fields.items():
             if not hasattr(kind, "validate") or not hasattr(kind, "default"):
-                raise SettingsError(
+                raise RS_InvalidArgumentException(
                     f"setting '{name}' needs a typed field with a default"
                 )
         self.fields = dict(fields)
@@ -1002,7 +1035,7 @@ class SettingsSchema:
         given = dict(values or {})
         unknown = set(given) - set(self.fields)
         if unknown:
-            raise SettingsError(f"unknown settings {sorted(unknown)}")
+            raise RS_InvalidArgumentException(f"unknown settings {sorted(unknown)}")
         checked = {}
         for name, kind in self.fields.items():
             if name in given:

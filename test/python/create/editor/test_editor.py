@@ -13,6 +13,12 @@ import threading
 import numpy as np
 import pytest
 
+from rise_origin import (
+    RS_ConcurrencyException,
+    RS_InvalidArgumentException,
+    RS_InvalidCharacterizationException,
+    RS_InvalidOperationException,
+)
 from rise_origin import create as cr
 from rise_origin import rsc as rsc_module
 from rise_origin.create.constants import SOFT_INTEGRATION_FREQUENCY_MULTIPLIER
@@ -244,7 +250,7 @@ class TestEditorSession:
 
     def test_a_held_session_folder_refuses_a_second_editor(self, tmp_path):
         editor = make_editor(tmp_path)
-        with pytest.raises(cr.FolderManagerError):
+        with pytest.raises(RS_ConcurrencyException):
             cr.Editor.open(editor.session_dir, cache=editor.cache)
         editor.close()
         reopened = cr.Editor.open(editor.session_dir, cache=editor.cache)
@@ -329,9 +335,9 @@ class TestEditorCreate:
 
     def test_settings_validate_against_the_schema(self, tmp_path):
         with make_editor(tmp_path) as editor:
-            with pytest.raises(cr.SettingsError):
+            with pytest.raises(RS_InvalidArgumentException):
                 editor.create(CUBE, {"size": 5.0})
-            with pytest.raises(cr.SettingsError):
+            with pytest.raises(RS_InvalidArgumentException):
                 editor.create(CUBE, {"stranger": 1})
 
     def test_an_evicted_entry_rebuilds_through_the_body(self, tmp_path):
@@ -445,7 +451,9 @@ class TestEditorNonDeterministic:
             return root
 
         with make_editor(tmp_path) as editor:
-            with pytest.raises(cr.ModuleError, match="is_deterministic=False"):
+            with pytest.raises(
+                RS_InvalidCharacterizationException, match="is_deterministic=False"
+            ):
                 editor.create(steady)
 
 
@@ -454,7 +462,7 @@ class TestEditorFreeze:
         with make_editor(tmp_path) as editor:
             editor.require(cr.MaterialRequire(f"{CLAY}@^1", "clay", 0.1))
             editor.set_simulation_rsc_frozen(True)
-            with pytest.raises(cr.EditorMaterialError):
+            with pytest.raises(RS_InvalidOperationException):
                 editor.require(cr.MaterialRequire(f"{FOAM}@^1", "foam", 0.1))
             editor.set_simulation_rsc_frozen(False)
             editor.require(cr.MaterialRequire(f"{FOAM}@^1", "foam", 0.1))
@@ -462,7 +470,7 @@ class TestEditorFreeze:
     def test_an_uncovered_require_faults_at_creation(self, tmp_path):
         with make_editor(tmp_path) as editor:
             editor.set_simulation_rsc_frozen(True)
-            with pytest.raises(cr.EditorError):
+            with pytest.raises(RS_InvalidOperationException):
                 editor.create(CUBE)
 
     def test_a_covered_require_creates_after_the_freeze(self, tmp_path):
@@ -496,7 +504,7 @@ class TestEditorFreeze:
 
         with make_editor(tmp_path) as editor:
             editor.set_simulation_rsc_frozen(True, base=Simulation(time=Time(dt=0.005)))
-            with pytest.raises(cr.EditorError):
+            with pytest.raises(RS_InvalidOperationException):
                 editor.create(soft_block)
 
 
@@ -646,7 +654,7 @@ class TestEditorCompile:
             )
             editor.insert(anchor, cr.Pose())
             editor.insert(mover, cr.Pose((0.05, 0.05, 0.05)))
-            with pytest.raises(cr.EditorError):
+            with pytest.raises(RS_InvalidOperationException):
                 editor.compile()
 
 
@@ -760,7 +768,7 @@ class TestEditorMaterials:
                 cr.MaterialRequire("rise_origin.test.material.unknown_b", "two", 0.1),
             ]
             editor.insert(block, cr.Pose())
-            with pytest.raises(cr.EditorMaterialError) as caught:
+            with pytest.raises(RS_InvalidCharacterizationException) as caught:
                 editor.compile()
             assert "unknown_a" in str(caught.value)
             assert "unknown_b" in str(caught.value)
@@ -779,7 +787,7 @@ class TestEditorMaterials:
             block = make_block_draft(editor, "block")
             block.requires = [cr.MaterialRequire(impostor, "self", 0.1)]
             editor.insert(block, cr.Pose())
-            with pytest.raises(cr.EditorMaterialError):
+            with pytest.raises(RS_InvalidCharacterizationException):
                 editor.compile()
 
     def test_conflicting_version_texts_have_no_matching_version(self, tmp_path):
@@ -789,7 +797,7 @@ class TestEditorMaterials:
             second.requires = [cr.MaterialRequire(f"{CLAY}@^9", "clay", 0.1)]
             editor.insert(first, cr.Pose())
             editor.insert(second, cr.Pose((1, 0, 0)))
-            with pytest.raises(cr.EditorMaterialError):
+            with pytest.raises(RS_InvalidCharacterizationException):
                 editor.compile()
 
     def test_a_module_builds_once_for_all_its_materials(self, tmp_path):
@@ -973,16 +981,16 @@ class TestEditorWall:
             make_editor(tmp_path / "b") as second,
         ):
             stranger = second.create(CUBE)
-            with pytest.raises(cr.EditorError):
+            with pytest.raises(RS_InvalidArgumentException):
                 first.insert(stranger, cr.Pose())
 
     def test_session_trees_refuse_draft_level_mutations(self, tmp_path):
         with make_editor(tmp_path) as editor:
             block = editor.create(CUBE)
             editor.insert(block, cr.Pose())
-            with pytest.raises(cr.DraftScopeError):
+            with pytest.raises(RS_InvalidOperationException):
                 editor.root.insert(editor.create(CUBE), cr.Pose((1, 0, 0)))
-            with pytest.raises(cr.DraftScopeError):
+            with pytest.raises(RS_InvalidOperationException):
                 block.insert(editor.create(CUBE), cr.Pose())
 
     def test_the_access_carries_builds_and_gated_reads(self, tmp_path):
@@ -1006,5 +1014,5 @@ class TestEditorWall:
         with make_editor(tmp_path) as editor:
             detached = editor.create(CUBE)
             assert not editor.root.editor_access.is_session_node(detached)
-            with pytest.raises(cr.EditorError):
+            with pytest.raises(RS_InvalidOperationException):
                 editor.root.editor_access.query_ray(detached, (0, 0, 0), (1, 0, 0))

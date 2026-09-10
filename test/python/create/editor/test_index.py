@@ -6,9 +6,14 @@ import fcl
 import numpy as np
 import pytest
 
-from rise_origin import RQuat3rf, RVec3rf
+from rise_origin import (
+    RQuat3rf,
+    RS_DuplicateException,
+    RS_NotFoundException,
+    RVec3rf,
+)
 from rise_origin import create as cr
-from rise_origin.create.editor import SceneIndex, SceneIndexError
+from rise_origin.create.editor import SceneIndex
 from rise_origin.rsc import entity
 
 
@@ -27,7 +32,7 @@ class TestSceneIndex:
     def test_insert_twice_is_a_loud_error(self):
         index = SceneIndex()
         index.insert(1, [cr.Box((0, 0, 0), (1, 1, 1))], cr.Pose())
-        with pytest.raises(SceneIndexError):
+        with pytest.raises(RS_DuplicateException):
             index.insert(1, [cr.Box((0, 0, 0), (1, 1, 1))], cr.Pose())
 
     def test_query_ray_hits_the_nearest_box(self):
@@ -61,7 +66,7 @@ class TestSceneIndex:
         index.insert(1, [cr.Box((0, 0, 0), (1, 1, 1))], cr.Pose((5, 0, 0)))
         index.remove(1)
         assert index.query_ray((0.0, 0.5, 0.5), (1.0, 0.0, 0.0)) is None
-        with pytest.raises(SceneIndexError):
+        with pytest.raises(RS_NotFoundException):
             index.remove(1)
 
     def test_query_overlaps_reports_the_pair(self):

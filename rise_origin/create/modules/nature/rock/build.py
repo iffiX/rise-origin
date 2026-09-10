@@ -14,7 +14,7 @@ from typing import Optional, Sequence, Tuple
 import cc3d
 import numpy as np
 
-from rise_origin import RQuat3rf, RS_NULL_INDEX, RVec3rf
+from rise_origin import RQuat3rf, RS_InvalidArgumentException, RS_NULL_INDEX, RVec3rf
 from rise_origin import create as cr
 from rise_origin.create.algorithm import GridSpan
 from rise_origin.create.algorithm.sediment import (
@@ -98,7 +98,7 @@ class RockBuild:
         """
         cell_size = settings.voxel_size / settings.wear_subdivision
         if size / cell_size < MIN_SIZE_CELL_NUM:
-            raise ValueError(
+            raise RS_InvalidArgumentException(
                 f"{kind_name}: size {size} m spans under {MIN_SIZE_CELL_NUM} "
                 f"internal cells at voxel_size {settings.voxel_size} m with "
                 f"wear_subdivision {settings.wear_subdivision}; raise size, "
@@ -143,7 +143,7 @@ class RockBuild:
         """
         cell_size = settings.voxel_size / settings.wear_subdivision
         if resolve_size / cell_size < MIN_SIZE_CELL_NUM:
-            raise ValueError(
+            raise RS_InvalidArgumentException(
                 f"{kind_name}: a feature of {resolve_size} m spans under "
                 f"{MIN_SIZE_CELL_NUM} internal cells at voxel_size "
                 f"{settings.voxel_size} m with wear_subdivision "
@@ -183,7 +183,7 @@ class RockBuild:
         """
         cell_size = settings.voxel_size / settings.wear_subdivision
         if stone_size / cell_size < MIN_SIZE_CELL_NUM:
-            raise ValueError(
+            raise RS_InvalidArgumentException(
                 f"{kind_name}: a stone of {stone_size} m spans under "
                 f"{MIN_SIZE_CELL_NUM} internal cells at voxel_size "
                 f"{settings.voxel_size} m with wear_subdivision "
@@ -420,7 +420,7 @@ class RockBuild:
         coarse = volume.make_coarser(settings.wear_subdivision)
         stones, occupancy = RockBuild._make_pile_stones(coarse)
         if not stones.size:
-            raise ValueError(
+            raise RS_InvalidArgumentException(
                 f"{kind_name}: the wear left no stone above the "
                 f"{MIN_STONE_VOXEL_NUM}-voxel contact floor; lower the "
                 "weathering or the voxel size"
@@ -721,7 +721,7 @@ class RockBuild:
         occupancy = coarse.get_solid_cells().cpu().numpy()
         occupied_num = int(occupancy.sum())
         if occupied_num < MIN_STONE_VOXEL_NUM:
-            raise ValueError(
+            raise RS_InvalidArgumentException(
                 f"{kind_name}: the stone keeps {occupied_num} voxels, under "
                 f"the {MIN_STONE_VOXEL_NUM}-voxel contact floor; raise size "
                 "or lower voxel_size"

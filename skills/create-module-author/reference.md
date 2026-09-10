@@ -61,7 +61,7 @@ voxel anywhere taxes every step of the world.
 
 Inside the body, read values as attributes: `settings.length_m`,
 `settings.seed`. Validation happens at `editor.create`; out-of-range or
-unknown keys raise `cr.SettingsError` there.
+unknown keys raise `RS_InvalidArgumentException` there.
 
 ## cr.Rng
 
@@ -204,9 +204,12 @@ soft material at a small voxel size makes every world using it slow.
 
 ## Errors you may see while iterating
 
+Every error is a kind from the engine's one exception table, imported from `rise_origin`;
+`except RS_BaseException` catches them all.
+
 | Error | Meaning |
 |---|---|
-| `cr.ModuleError` | protocol break: bad name/version, direct call, cycle, unresolvable dependency graph, unsatisfiable version set |
-| `cr.SettingsError` | settings validation failed at create |
-| `cr.EditorError` | honesty check failed, frozen-session fault, or another editor rule |
-| `cr.EditorMaterialError` | material resolution failed at compile: missing module, missing material in a module, version conflict |
+| `RS_InvalidArgumentException` | a bad module name or version text, or a setting out of range or unknown at create |
+| `RS_InvalidOperationException` | a protocol break: a direct call of a module body, a frozen-session fault, or another editor rule |
+| `RS_InvalidCharacterizationException` | declarations that do not hold together: a dependency cycle, an unresolvable dependency graph, an unsatisfiable version set, a material a module promised but does not carry |
+| `RS_NotFoundException` | a module, material, node or name that is not there |

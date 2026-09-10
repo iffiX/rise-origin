@@ -7,6 +7,7 @@ import math
 import pytest
 import torch
 
+from rise_origin import RS_InvalidArgumentException
 from rise_origin.create.algorithm import (
     GrainGenerator,
     GridSpan,
@@ -40,7 +41,7 @@ class TestUniformGenerator:
         assert not bool(volume.get_solid_cells()[0, 0, 0])
 
     def test_unknown_shape_is_refused(self):
-        with pytest.raises(ValueError):
+        with pytest.raises(RS_InvalidArgumentException):
             UniformGenerator(make_grid(), "cpu", Rng(7), 1, "blob")
 
     def test_ridge_shape_stays_inside_its_height_band(self):

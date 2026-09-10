@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import torch
 
+from rise_origin import RS_InvalidArgumentException
 from rise_origin.create.algorithm import GridSpan, Volume
 
 
@@ -44,7 +45,7 @@ class TestVolumeCoarsening:
     def test_ratio_must_divide_the_counts(self):
         grid = make_grid((6, 6, 6))
         volume = Volume(grid, "cpu")
-        with pytest.raises(ValueError):
+        with pytest.raises(RS_InvalidArgumentException):
             volume.make_coarser(4)
 
     def test_solid_majority_decides_occupancy(self):

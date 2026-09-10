@@ -4,6 +4,7 @@
 
 import pytest
 
+from rise_origin import RS_InvalidArgumentException
 from rise_origin import create as cr
 
 PLANT = "rise_origin.material.nature.plant"
@@ -24,9 +25,9 @@ class TestMaterialRequire:
         assert require.get_world_material_reference() == f"{PLANT}:leaf"
 
     def test_requires_must_name_a_material_and_a_size(self):
-        with pytest.raises(ValueError):
+        with pytest.raises(RS_InvalidArgumentException):
             cr.MaterialRequire(PLANT, "", 0.1)
-        with pytest.raises(ValueError):
+        with pytest.raises(RS_InvalidArgumentException):
             cr.MaterialRequire(PLANT, "leaf", ())
 
     def test_version_matching_asks_the_specifier(self):
@@ -51,9 +52,9 @@ class TestMaterialRequire:
 
     def test_merge_refuses_different_modules_or_materials(self):
         base = cr.MaterialRequire(f"{PLANT}@1.0.0", "leaf", 0.1)
-        with pytest.raises(ValueError):
+        with pytest.raises(RS_InvalidArgumentException):
             base.merge(cr.MaterialRequire(f"{PLANT}@0.2.0", "leaf", 0.1))
-        with pytest.raises(ValueError):
+        with pytest.raises(RS_InvalidArgumentException):
             base.merge(cr.MaterialRequire(f"{PLANT}@1.0.0", "bark", 0.1))
 
     def test_round_voxel_size_absorbs_float32(self):

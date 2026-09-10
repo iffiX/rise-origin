@@ -27,13 +27,11 @@ import uuid
 
 from filelock import FileLock, Timeout
 
+from rise_origin import RS_ConcurrencyException
+
 from ..constants import SESSION_LOCK_TIMEOUT_S
 
-__all__ = ["FolderManagerError", "FolderManager"]
-
-
-class FolderManagerError(RuntimeError):
-    """A folder that cannot be prepared or locked."""
+__all__ = ["FolderManager"]
 
 
 class FolderManager:
@@ -164,7 +162,7 @@ class FolderManager:
         try:
             lock.acquire()
         except Timeout as error:
-            raise FolderManagerError(
+            raise RS_ConcurrencyException(
                 f"'{session_dir}' is already held by another editor; waited "
                 f"{SESSION_LOCK_TIMEOUT_S:g} s for '{lock.lock_file}'"
             ) from error

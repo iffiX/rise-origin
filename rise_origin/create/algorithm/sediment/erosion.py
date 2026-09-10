@@ -14,6 +14,8 @@ and contact voxels are protected.
 import math
 from typing import Optional, Sequence, Tuple, TYPE_CHECKING
 
+from rise_origin import RS_InvalidArgumentException
+
 from ...protocol.rng import Rng
 from ..field import CellNoise, FBMNoiseField
 from .volume import Volume
@@ -450,7 +452,9 @@ class PileErosion:
         import torch
 
         if volume.segment_id is None:
-            raise ValueError("pile erosion needs a volume carrying segment ids")
+            raise RS_InvalidArgumentException(
+                "pile erosion needs a volume carrying segment ids"
+            )
         durability = self._make_durability(volume)
         offsets = self._make_ball_offsets(volume)
         if volume.wear_progress is None:

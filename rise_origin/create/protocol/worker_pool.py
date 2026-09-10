@@ -23,6 +23,8 @@ from typing import Optional, Tuple
 
 import numpy as np
 
+from rise_origin import RS_InvalidOperationException
+
 __all__ = ["WorkerPool"]
 
 
@@ -174,7 +176,7 @@ class WorkerPool:
     def _get_pool(self):
         """Return the running pool, starting it on first use."""
         if self._is_closed:
-            raise ValueError("Pool not running")
+            raise RS_InvalidOperationException("Pool not running")
         if self._pool is None:
             self._pool = self._context.Pool(self.processes)
         return self._pool

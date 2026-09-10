@@ -15,6 +15,8 @@ from typing import Optional, Sequence, Tuple, TYPE_CHECKING
 
 import numpy as np
 
+from rise_origin import RS_InvalidArgumentException
+
 from ...protocol.rng import Rng
 from ..field import CellNoise, FBMNoiseField, ValueNoiseField
 from .volume import Volume
@@ -606,7 +608,7 @@ class PlateFracture:
         if self.stain_run:
             run_lengths.add(len(self.stain_run))
         if len(run_lengths) > 1:
-            raise ValueError("plate family runs must share one length")
+            raise RS_InvalidArgumentException("plate family runs must share one length")
         # thin_dir: the normalized break_dir; plates stack along it, one
         #   plate ending every plate_thickness.
         # long_dir: world up projected into the weak plane, the plane's
@@ -1223,7 +1225,7 @@ class PlateFracture:
         direction = np.asarray(break_dir, dtype=np.float64)
         length = float(np.linalg.norm(direction))
         if length < 1.0e-9:
-            raise ValueError("break_dir must not be the zero vector")
+            raise RS_InvalidArgumentException("break_dir must not be the zero vector")
         thin = direction / length
         slope = np.array([0.0, 0.0, 1.0]) - thin * thin[2]
         if float(np.linalg.norm(slope)) < 1.0e-6:

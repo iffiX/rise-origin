@@ -7,7 +7,13 @@ import math
 import numpy as np
 import pytest
 
-from rise_origin import RQuat3rf, RVec3rf
+from rise_origin import (
+    RQuat3rf,
+    RS_InvalidArgumentException,
+    RS_InvalidOperationException,
+    RS_NotFoundException,
+    RVec3rf,
+)
 from rise_origin import create as cr
 from rise_origin.rsc import entity, essence
 
@@ -80,25 +86,25 @@ class TestTreeBasics:
     def test_scope_errors(self, access):
         world = cr.Draft(access, "world")
         stray = make_box_draft(access, "stray")
-        with pytest.raises(cr.DraftScopeError):
+        with pytest.raises(RS_InvalidArgumentException):
             world.get_pose(stray)
-        with pytest.raises(cr.DraftScopeError):
+        with pytest.raises(RS_NotFoundException):
             world.find_node_by_name("nothing")
 
     def test_placed_and_cross_access_inserts_refused(self, access):
         world = cr.Draft(access, "world")
         crate = make_box_draft(access, "crate")
         world.insert(crate, cr.Pose())
-        with pytest.raises(cr.DraftError):
+        with pytest.raises(RS_InvalidOperationException):
             world.insert(crate, cr.Pose())
         other = make_box_draft(FakeAccess(), "alien")
-        with pytest.raises(cr.DraftError):
+        with pytest.raises(RS_InvalidOperationException):
             world.insert(other, cr.Pose())
 
     def test_floor_refused_on_detached_trees(self, access):
         world = cr.Draft(access, "world")
         ground = cr.Draft(access, "ground", rscs=[entity.FloorFlat("floor")])
-        with pytest.raises(cr.DraftError):
+        with pytest.raises(RS_InvalidOperationException):
             world.insert(ground, cr.Pose())
 
     def test_effective_is_fixed_flows_down_only(self, access):

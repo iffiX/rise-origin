@@ -16,6 +16,8 @@ from typing import Optional, Sequence, Tuple, TYPE_CHECKING
 import cc3d
 import numpy as np
 
+from rise_origin import RS_InvalidArgumentException
+
 from ..grid_span import GridSpan
 
 if TYPE_CHECKING:
@@ -260,7 +262,9 @@ class Volume:
 
         for count in self.grid.cell_num:
             if count % coarsen_ratio:
-                raise ValueError("grid cell counts must divide by the coarsen ratio")
+                raise RS_InvalidArgumentException(
+                    "grid cell counts must divide by the coarsen ratio"
+                )
         coarse_grid = GridSpan(
             self.grid.origin,
             self.grid.cell_size * int(coarsen_ratio),

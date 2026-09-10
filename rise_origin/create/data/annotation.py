@@ -11,7 +11,7 @@ and the cache.
 from dataclasses import dataclass
 from typing import Optional
 
-from rise_origin import RQuat3rf, RVec3rf
+from rise_origin import RQuat3rf, RS_NotImplementedException, RVec3rf
 
 from .box import AABB
 from .path import Path
@@ -32,7 +32,7 @@ class Annotation:
 
     def to_json(self) -> dict:
         """Return the json form of this annotation."""
-        raise NotImplementedError
+        raise RS_NotImplementedException
 
     @staticmethod
     def from_json(annotation_json: dict) -> "Annotation":
@@ -42,7 +42,7 @@ class Annotation:
             annotation_json: The json form of an annotation, as
                 :meth:`to_json` returns it.
         """
-        raise NotImplementedError
+        raise RS_NotImplementedException
 
 
 @dataclass(frozen=True)

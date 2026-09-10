@@ -18,6 +18,8 @@ from typing import Dict, Sequence, Tuple, TYPE_CHECKING
 
 import numpy as np
 
+from rise_origin import RS_InvalidArgumentException
+
 from ...protocol.rng import Rng
 from ..field import ValueNoiseField
 from .generator import UniformGenerator
@@ -233,13 +235,15 @@ class PileGenerator(UniformGenerator):
         **shape_arguments,
     ) -> None:
         if int(cube_cell_num) < self.MIN_CUBE_CELL_NUM:
-            raise ValueError(
+            raise RS_InvalidArgumentException(
                 f"cube_cell_num {cube_cell_num} is under "
                 f"{self.MIN_CUBE_CELL_NUM}; a smaller corner cube has no "
                 "edge, face and center regions"
             )
         if not len(material_shares):
-            raise ValueError("a pile needs at least one material share")
+            raise RS_InvalidArgumentException(
+                "a pile needs at least one material share"
+            )
         super().__init__(grid, device, rng, 1, shape, **shape_arguments)
         self.material_shares = tuple(float(share) for share in material_shares)
         self.cell_span = max(1, int(round(float(stone_size) / grid.cell_size)))

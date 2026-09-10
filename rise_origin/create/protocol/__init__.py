@@ -23,7 +23,6 @@ from .types import (
     VoxelSize,
     Int,
     Settings,
-    SettingsError,
     SettingsSchema,
     Str,
     settings,
@@ -32,7 +31,6 @@ from .logger import Logger, LoggerProgress
 from .rng import Rng
 from .worker_pool import WorkerPool
 from .module import (
-    ModuleError,
     ModuleSpec,
     help_module,
     list_modules,
@@ -54,7 +52,6 @@ __all__ = [
     "VoxelSize",
     "Int",
     "Settings",
-    "SettingsError",
     "SettingsSchema",
     "Str",
     "settings",
@@ -62,7 +59,6 @@ __all__ = [
     "LoggerProgress",
     "Rng",
     "WorkerPool",
-    "ModuleError",
     "ModuleSpec",
     "help_module",
     "list_modules",

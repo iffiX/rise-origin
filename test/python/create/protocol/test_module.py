@@ -7,10 +7,15 @@ import warnings
 
 import pytest
 
+from rise_origin import (
+    RS_InvalidArgumentException,
+    RS_InvalidCharacterizationException,
+    RS_InvalidOperationException,
+    RS_NotFoundException,
+)
 from rise_origin.create.data import ModuleReference
 from rise_origin.create.protocol import (
     Float,
-    ModuleError,
     help_module,
     list_modules,
     module,
@@ -49,11 +54,11 @@ class TestModuleDecorator:
         assert stone.spec is spec
 
     def test_three_level_names_are_refused(self):
-        with pytest.raises(ModuleError):
+        with pytest.raises(RS_InvalidArgumentException):
             module(name="test.proto.pebble", version="1.0.0")
 
     def test_versions_must_be_semver(self):
-        with pytest.raises(ModuleError):
+        with pytest.raises(RS_InvalidArgumentException):
             module(name="rise_origin.test.proto.pebble", version="1.0")
 
     def test_direct_calls_point_at_the_editor(self):
@@ -61,7 +66,7 @@ class TestModuleDecorator:
         def brick(editor_access, values):
             """A brick."""
 
-        with pytest.raises(ModuleError):
+        with pytest.raises(RS_InvalidOperationException):
             brick()
 
 
@@ -83,8 +88,8 @@ class TestModuleRegistry:
             == "1.0.0"
         )
 
-    def test_unknown_names_and_versions_raise_key_errors(self):
-        with pytest.raises(KeyError):
+    def test_unknown_names_and_versions_are_not_found(self):
+        with pytest.raises(RS_NotFoundException):
             registry.resolve(
                 ModuleReference.from_text("rise_origin.test.proto.unknown")
             )
@@ -94,7 +99,7 @@ class TestModuleRegistry:
         def beam(editor_access, values):
             """A beam."""
 
-        with pytest.raises(KeyError):
+        with pytest.raises(RS_NotFoundException):
             registry.resolve(ModuleReference.from_text(f"{name}@^9"))
 
     def test_list_modules_sorts_the_names(self):
@@ -145,7 +150,7 @@ class TestModuleRegistry:
 class TestModuleGraph:
     def test_register_refuses_a_malformed_dependency(self):
         fresh = ModuleRegistry()
-        with pytest.raises(ModuleError):
+        with pytest.raises(RS_InvalidArgumentException):
             fresh.register(
                 make_spec("rise_origin.test.graph.bad", "1.0.0", ["not a reference"])
             )
@@ -166,7 +171,7 @@ class TestModuleGraph:
         fresh.register(
             make_spec("rise_origin.test.graph.b", "1.0.0", ["rise_origin.test.graph.a"])
         )
-        with pytest.raises(ModuleError) as caught:
+        with pytest.raises(RS_InvalidCharacterizationException) as caught:
             fresh.validate()
         message = str(caught.value)
         assert "rise_origin.test.graph.void" in message
@@ -188,7 +193,7 @@ class TestModuleGraph:
     def test_resolve_pins_lists_unresolved_names_together(self):
         fresh = ModuleRegistry()
         fresh.register(make_spec("rise_origin.test.graph.solo", "1.0.0"))
-        with pytest.raises(ModuleError) as caught:
+        with pytest.raises(RS_InvalidCharacterizationException) as caught:
             fresh.resolve_pins(
                 {
                     "rise_origin.test.graph.ghost": [None],

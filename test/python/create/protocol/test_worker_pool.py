@@ -11,6 +11,7 @@ import math
 
 import numpy as np
 
+from rise_origin import RS_InvalidOperationException
 from rise_origin.create.protocol.worker_pool import WorkerPool
 
 
@@ -40,6 +41,6 @@ class TestWorkerPool:
         pool.close()
         try:
             pool.map(math.sqrt, [1.0])
-        except ValueError:
+        except RS_InvalidOperationException:
             return
         raise AssertionError("closed pool accepted work")

@@ -20,6 +20,8 @@ from typing import Optional, Union
 
 import numpy as np
 
+from rise_origin import RS_NotImplementedException
+
 from ..protocol.rng import Rng
 from .dtype import float32, float64, int64, make_torch_dtype
 from .grid_span import GridSpan
@@ -81,7 +83,7 @@ class Field:
             pz: The z coordinates.
             xp: The array library the parts live in, numpy or torch.
         """
-        raise NotImplementedError
+        raise RS_NotImplementedException
 
     @staticmethod
     def _make_parts(
@@ -384,7 +386,7 @@ class _LayerNoiseField(Field):
 
     def _shape_layer(self, values: object, xp: object) -> object:
         """Return one layer's values under this field's shaping rule."""
-        raise NotImplementedError
+        raise RS_NotImplementedException
 
 
 class FBMNoiseField(_LayerNoiseField):

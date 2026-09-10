@@ -6,7 +6,8 @@ import os
 
 import pytest
 
-from rise_origin.create.editor import FolderManager, FolderManagerError
+from rise_origin import RS_ConcurrencyException
+from rise_origin.create.editor import FolderManager
 
 
 class TestFolderManager:
@@ -47,7 +48,7 @@ class TestFolderManager:
     def test_second_lock_of_one_folder_fails_fast(self, tmp_path):
         session = str(tmp_path / "session")
         lock = FolderManager.lock_session_folder(session)
-        with pytest.raises(FolderManagerError):
+        with pytest.raises(RS_ConcurrencyException):
             FolderManager.lock_session_folder(session)
         lock.release()
         again = FolderManager.lock_session_folder(session)

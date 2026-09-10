@@ -12,7 +12,11 @@ for no constraint at all.
 from dataclasses import dataclass
 from typing import Optional
 
-from rise_origin import RS_SerializationException, RS_Version
+from rise_origin import (
+    RS_InvalidArgumentException,
+    RS_SerializationException,
+    RS_Version,
+)
 
 from ..constants import DEFAULT_ORGANIZATION
 
@@ -79,7 +83,7 @@ class ModuleReference:
         if len(parts) == 3:
             parts = [DEFAULT_ORGANIZATION] + parts
         if len(parts) != 4 or not all(parts):
-            raise ValueError(
+            raise RS_InvalidArgumentException(
                 f"'{text}' is not an organization.area.group.kind module name"
             )
         return ModuleReference(*parts, version_text=(version_text or None))
@@ -94,11 +98,13 @@ class ModuleReference:
                 part of a reference may hold either.
 
         Raises:
-            ValueError: The text is not a concrete version.
+            RS_InvalidArgumentException: The text is not a concrete version.
         """
         version = RS_Version()
         try:
             version.from_string(text)
         except RS_SerializationException as error:
-            raise ValueError(f"'{text}' is not a concrete version") from error
+            raise RS_InvalidArgumentException(
+                f"'{text}' is not a concrete version"
+            ) from error
         return version

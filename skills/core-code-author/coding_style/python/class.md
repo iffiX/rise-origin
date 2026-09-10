@@ -129,11 +129,6 @@ from rise_origin import RS_NotFoundException
 raise RS_NotFoundException(f"Draft holds no node named {name!r}")
 ```
 
-The per-module classes still in the tree, `EditorError`, `EditorJournalError`,
-`EditorMaterialError`, `RealizationCacheError`, `FolderManagerError`, `SceneIndexError`,
-`ModuleError`, `SettingsError`, `DraftError` and `DraftScopeError`, are the old rule and are
-being replaced one module at a time. Do not add to them.
-
 ## Type annotations
 
 Annotate every public parameter and return type, including `-> None`. A forward reference to

@@ -15,7 +15,11 @@ from typing import ClassVar, Dict, List, Literal, Optional, Set, Tuple
 
 from filelock import FileLock, Timeout
 
-from rise_origin import RS_ENGINE_VERSION, RS_SerializationException
+from rise_origin import (
+    RS_ENGINE_VERSION,
+    RS_ConcurrencyException,
+    RS_SerializationException,
+)
 from rise_origin import rsc as rsc_module
 
 from ..constants import (
@@ -28,7 +32,6 @@ from ..data.identity import Identity
 from .folder_manager import FolderManager
 
 __all__ = [
-    "RealizationCacheError",
     "RealizationCacheStatus",
     "RealizationCacheHit",
     "RealizationCache",
@@ -60,10 +63,6 @@ CREATE TABLE IF NOT EXISTS entries (
     created_at REAL, last_access REAL
 )
 """
-
-
-class RealizationCacheError(RuntimeError):
-    """A cache location, content, or lock problem."""
 
 
 @dataclass(frozen=True)
@@ -386,7 +385,7 @@ class RealizationCache:
                             pass
                 self._remove_unused_blobs()
         except Timeout as error:
-            raise RealizationCacheError(
+            raise RS_ConcurrencyException(
                 f"timed out after {CACHE_LOCK_TIMEOUT_S:g} s waiting for "
                 f"'{prune_lock.lock_file}'; a dead holder may need cleanup"
             ) from error
@@ -501,7 +500,7 @@ class RealizationCache:
                 finally:
                     connection.close()
         except Timeout as error:
-            raise RealizationCacheError(
+            raise RS_ConcurrencyException(
                 f"timed out after {CACHE_LOCK_TIMEOUT_S:g} s waiting for "
                 f"'{self._lock.lock_file}'; a dead holder may need cleanup"
             ) from error

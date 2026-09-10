@@ -26,6 +26,11 @@ import numpy as np
 import requests
 
 from rise_origin import (
+    RS_ExecutionException,
+    RS_InvalidArgumentException,
+    RS_InvalidCharacterizationException,
+    RS_InvalidOperationException,
+    RS_OutOfBoundsException,
     RS_WorldTaskDataFailed,
     RSC_CosmicBackgroundBase,
     RSC_EntityBase,
@@ -72,7 +77,7 @@ from ..data.update import (
     WorldUpdateInstruction,
 )
 from ..draft.draft import Draft
-from ..protocol.module import ModuleError, ModuleSpec, registry
+from ..protocol.module import ModuleSpec, registry
 from ..protocol.logger import Logger
 from ..protocol.types import Settings
 from ..protocol.worker_pool import WorkerPool
@@ -80,17 +85,9 @@ from .cache import RealizationCache
 from .folder_manager import FolderManager
 from .index import SceneIndex
 from .journal import EditorJournal
-from .material import (
-    EditorMaterialDataTable,
-    EditorMaterialError,
-    EditorMaterialRequireTable,
-)
+from .material import EditorMaterialDataTable, EditorMaterialRequireTable
 
-__all__ = ["EditorError", "EditorAccess", "Editor"]
-
-
-class EditorError(RuntimeError):
-    """An editor operation that cannot be applied."""
+__all__ = ["EditorAccess", "Editor"]
 
 
 class EditorAccess:
@@ -244,7 +241,7 @@ class EditorAccess:
     def _check_session_node(self, node: Draft) -> None:
         """Refuse a session read from a node outside the live session tree."""
         if node.get_root() is not self._editor.root:
-            raise EditorError(
+            raise RS_InvalidOperationException(
                 f"'{node.name}' is not placed in the session; detached drafts "
                 "answer queries from their own tree"
             )
@@ -429,12 +426,12 @@ class Editor:
             pose: The root-frame pose the child would be inserted at.
         """
         if child is self._root or child.parent is not None:
-            raise EditorError(
+            raise RS_InvalidOperationException(
                 f"'{child.name}' is already placed; ask the root's own "
                 "check_placement_validity instead"
             )
         if child.editor_access is not self._access:
-            raise EditorError(
+            raise RS_InvalidArgumentException(
                 f"'{child.name}' belongs to a different editor; recreate it here"
             )
         violations, embeddings, pending = [], [], []
@@ -562,13 +559,15 @@ class Editor:
         """
         spec = registry.resolve(ModuleReference.from_text(name))
         if spec.name in self._creating:
-            raise ModuleError(f"dependency cycle through '{spec.name}'")
+            raise RS_InvalidCharacterizationException(
+                f"dependency cycle through '{spec.name}'"
+            )
         if (
             not spec.is_deterministic
             and self._creating_specs
             and self._creating_specs[-1].is_deterministic
         ):
-            raise ModuleError(
+            raise RS_InvalidCharacterizationException(
                 f"'{self._creating_specs[-1].name}' is declared deterministic "
                 f"but creates non-deterministic '{spec.name}'; declare "
                 "is_deterministic=False on it"
@@ -616,11 +615,13 @@ class Editor:
                 structure; None inserts under the root.
         """
         if child.parent is not None:
-            raise EditorError(f"'{child.name}' is already placed; remove it first")
+            raise RS_InvalidOperationException(
+                f"'{child.name}' is already placed; remove it first"
+            )
         if child is self._root:
-            raise EditorError("cannot insert the root into itself")
+            raise RS_InvalidArgumentException("cannot insert the root into itself")
         if child.editor_access is not self._access:
-            raise EditorError(
+            raise RS_InvalidArgumentException(
                 f"'{child.name}' belongs to a different editor; recreate it here"
             )
         for node in child.iterate_subtree_nodes():
@@ -633,11 +634,15 @@ class Editor:
         anchor = self._root if parent is None else self._resolve_session_node(parent)
         if child.has_floor:
             if anchor is not self._root:
-                raise EditorError("a floor may only be an immediate child of the root")
+                raise RS_InvalidArgumentException(
+                    "a floor may only be an immediate child of the root"
+                )
             if self._floor_uid is not None:
-                raise EditorError("the session already has a floor")
+                raise RS_InvalidOperationException("the session already has a floor")
             if not pose.is_identity():
-                raise EditorError("a floor must be inserted at the identity pose")
+                raise RS_InvalidArgumentException(
+                    "a floor must be inserted at the identity pose"
+                )
         relative = self._root.get_pose(anchor).invert().compose(pose)
         child.name = Draft.make_sibling_name(anchor, child.name)
         child.parent = anchor
@@ -673,7 +678,7 @@ class Editor:
         """
         target = self._resolve_session_node(node)
         if target.parent is None:
-            raise EditorError(f"'{target.name}' is not placed")
+            raise RS_InvalidOperationException(f"'{target.name}' is not placed")
         parent = target.parent
         args = {
             "node": target.uid,
@@ -709,9 +714,11 @@ class Editor:
         """
         target = self._resolve_session_node(node)
         if target is self._root:
-            raise EditorError("cannot move the root")
+            raise RS_InvalidOperationException("cannot move the root")
         if target.has_floor:
-            raise EditorError("a floor never moves; remove and reinsert terrain")
+            raise RS_InvalidOperationException(
+                "a floor never moves; remove and reinsert terrain"
+            )
         previous = target.relative_pose
         relative = self._root.get_pose(target.parent).invert().compose(pose)
         target.relative_pose = relative
@@ -1194,7 +1201,9 @@ class Editor:
         if isinstance(thing, str):
             return self._root.find_node_by_name(thing)
         if thing.get_root() is not self._root:
-            raise EditorError(f"'{thing.name}' is not placed in this session")
+            raise RS_InvalidOperationException(
+                f"'{thing.name}' is not placed in this session"
+            )
         return thing
 
     def _register_subtree(self, node: Draft) -> None:
@@ -1246,9 +1255,11 @@ class Editor:
         started = time.monotonic()
         draft = spec.fn(self._access, validated)
         if not isinstance(draft, Draft):
-            raise ModuleError(f"{spec.name} returned {type(draft).__name__}")
+            raise RS_InvalidOperationException(
+                f"{spec.name} returned {type(draft).__name__}"
+            )
         if draft.parent is not None:
-            raise ModuleError(f"{spec.name} returned a placed Draft")
+            raise RS_InvalidOperationException(f"{spec.name} returned a placed Draft")
         build_ms = (time.monotonic() - started) * 1000.0
         logger.info("built in %.1fs", build_ms / 1000.0)
         draft.identity = identity
@@ -1285,7 +1296,7 @@ class Editor:
                 + ")"
                 for require in uncovered
             )
-            raise EditorError(
+            raise RS_InvalidOperationException(
                 f"the simulation is frozen and '{draft.name}' requires "
                 "undeclared material and voxel size pairs: " + listing
             )
@@ -1294,7 +1305,7 @@ class Editor:
             return
         candidates = self._make_dt_candidates(draft)
         if candidates and min(candidates) < float(dt) - 1e-12:
-            raise EditorError(
+            raise RS_InvalidOperationException(
                 f"'{draft.name}' needs a step of {min(candidates):g} s below "
                 f"the frozen {float(dt):g} s"
             )
@@ -1344,10 +1355,7 @@ class Editor:
                 texts.append(reference.version_text)
         if not constraints:
             return data
-        try:
-            pins = registry.resolve_pins(constraints)
-        except ModuleError as error:
-            raise EditorMaterialError(str(error)) from error
+        pins = registry.resolve_pins(constraints)
         for name in sorted(pins):
             if name in placed:
                 continue
@@ -1356,7 +1364,7 @@ class Editor:
         for name in sorted(wanted_by_module):
             for reference in sorted(wanted_by_module[name]):
                 if not data.has_material(reference):
-                    raise EditorMaterialError(
+                    raise RS_InvalidCharacterizationException(
                         f"material module '{name}' carries no Material "
                         f"named '{reference}'"
                     )
@@ -1513,12 +1521,12 @@ class Editor:
                             name if text is None else f"{name}@{text}"
                         )
                     )
-            except KeyError:
+            except RS_NotFoundException:
                 continue
             resolvable[name] = texts
         try:
             return registry.resolve_pins(resolvable)
-        except ModuleError:
+        except RS_InvalidCharacterizationException:
             return {}
 
     def _get_material_module_essences(
@@ -1605,7 +1613,9 @@ class Editor:
                                         f"'{other.name}'"
                                     )
         if problems:
-            raise EditorError("embedding gate failed:\n" + "\n".join(problems[:20]))
+            raise RS_InvalidOperationException(
+                "embedding gate failed:\n" + "\n".join(problems[:20])
+            )
 
     def _apply_update_to_handle(
         self, update: WorldUpdate, handle, timeout_s: float
@@ -1661,13 +1671,13 @@ class Editor:
         for name, task in tasks:
             state = task.wait_for(timeout_s)
             if state == RSE_WorldTaskState.RSE_WORLD_TASK_PENDING:
-                raise EditorError(
+                raise RS_ExecutionException(
                     f"'{name}' stayed pending past {timeout_s:g} s; a paused "
                     "world applies tasks only after it resumes"
                 )
             data = task.get()
             if isinstance(data, RS_WorldTaskDataFailed):
-                raise EditorError(f"'{name}' failed: {data.error}")
+                raise RS_ExecutionException(f"'{name}' failed: {data.error}")
 
     def _apply_update_to_mcp(
         self,
@@ -1801,7 +1811,7 @@ class Editor:
                 references = list(entity.material_references)
                 for reference in references:
                     if reference not in provided and reference not in declared_names:
-                        raise ModuleError(
+                        raise RS_InvalidCharacterizationException(
                             f"{spec.name} references material '{reference}' "
                             "it neither requires nor provides"
                         )
@@ -1810,7 +1820,7 @@ class Editor:
                 for body in entity.bodies:
                     size = MaterialRequire.round_voxel_size(float(body.voxel_size))
                     if size not in declared_sizes and not is_private:
-                        raise ModuleError(
+                        raise RS_InvalidCharacterizationException(
                             f"{spec.name} builds voxels at {size:g} m without "
                             "declaring that size"
                         )
@@ -1819,7 +1829,7 @@ class Editor:
                         int(constraint.a_body_sid) >= body_count
                         or int(constraint.b_body_sid) >= body_count
                     ):
-                        raise ModuleError(
+                        raise RS_OutOfBoundsException(
                             f"a constraint in '{entity.name}' references a "
                             "body outside its own structure"
                         )
@@ -2051,7 +2061,7 @@ class Editor:
         inner = Editor._post_mcp_tool_call(address, token, name, arguments, timeout_s)
         while isinstance(inner, dict) and inner.get("status") == "pending":
             if time.monotonic() - started > timeout_s:
-                raise EditorError(
+                raise RS_ExecutionException(
                     f"MCP tool '{name}' stayed pending past {timeout_s:g} s; a "
                     "paused world applies tasks only after it resumes"
                 )
@@ -2060,7 +2070,9 @@ class Editor:
                 address, token, "get_result", {"id": inner["id"]}, timeout_s
             )
         if isinstance(inner, dict) and inner.get("ok") is False:
-            raise EditorError(f"MCP tool '{name}' failed: {inner.get('error')}")
+            raise RS_ExecutionException(
+                f"MCP tool '{name}' failed: {inner.get('error')}"
+            )
         return inner
 
     @staticmethod
@@ -2089,7 +2101,7 @@ class Editor:
         content = result.get("content", [])
         text = content[0].get("text", "") if content else ""
         if result.get("isError"):
-            raise EditorError(f"MCP tool '{name}' failed: {text}")
+            raise RS_ExecutionException(f"MCP tool '{name}' failed: {text}")
         try:
             return json.loads(text)
         except ValueError:

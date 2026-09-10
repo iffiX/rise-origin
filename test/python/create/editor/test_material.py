@@ -4,10 +4,10 @@
 
 import pytest
 
+from rise_origin import RS_DuplicateException, RS_InvalidOperationException
 from rise_origin.create.data import MaterialRequire
 from rise_origin.create.editor import (
     EditorMaterialDataTable,
-    EditorMaterialError,
     EditorMaterialRequireTable,
 )
 from rise_origin.rsc import essence
@@ -65,7 +65,7 @@ class TestEditorMaterialRequireTable:
         table = EditorMaterialRequireTable()
         table.add_requires([MaterialRequire(PLANT, "leaf", 0.1)])
         table.freeze()
-        with pytest.raises(EditorMaterialError):
+        with pytest.raises(RS_InvalidOperationException):
             table.add_requires([MaterialRequire(MINERAL, "iron", 0.1)])
 
     def test_has_require_checks_module_material_then_sizes(self):
@@ -89,7 +89,7 @@ class TestEditorMaterialDataTable:
         table.add_essence(essence.Material(CLAY))
         table.add_essence(essence.Material(CLAY))
         assert [rsc.name for rsc in table.get_essences()] == [CLAY]
-        with pytest.raises(EditorMaterialError):
+        with pytest.raises(RS_DuplicateException):
             table.add_essence(
                 essence.MaterialPhysicalPropertyFixed(CLAY, material_reference=CLAY)
             )

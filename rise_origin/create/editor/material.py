@@ -23,6 +23,8 @@ import tempfile
 from typing import Dict, List, Sequence, Set, Tuple
 
 from rise_origin import (
+    RS_DuplicateException,
+    RS_InvalidOperationException,
     RSC_Material,
     RSC_MaterialPairPropertyBase,
     RSC_MaterialPhysicalPropertyFixed,
@@ -34,14 +36,9 @@ from ..data.material import MaterialRequire
 from ..data.module_reference import ModuleReference
 
 __all__ = [
-    "EditorMaterialError",
     "EditorMaterialRequireTable",
     "EditorMaterialDataTable",
 ]
-
-
-class EditorMaterialError(RuntimeError):
-    """A material declaration or resolution that cannot be satisfied."""
 
 
 class EditorMaterialRequireTable:
@@ -86,7 +83,7 @@ class EditorMaterialRequireTable:
             requires: The requires to declare.
         """
         if self._is_frozen:
-            raise EditorMaterialError(
+            raise RS_InvalidOperationException(
                 "the material table is frozen with the simulation; declare "
                 "requires before freezing"
             )
@@ -230,7 +227,7 @@ class EditorMaterialDataTable:
         elif held is not rsc and not EditorMaterialDataTable._check_same_content(
             held, rsc
         ):
-            raise EditorMaterialError(
+            raise RS_DuplicateException(
                 f"two rscs named '{rsc.name}' carry different content"
             )
 

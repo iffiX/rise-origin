@@ -4,7 +4,8 @@
 
 import pytest
 
-from rise_origin.create.editor import EditorJournal, EditorJournalError
+from rise_origin import RS_DuplicateException, RS_InvalidOperationException
+from rise_origin.create.editor import EditorJournal
 from rise_origin.rsc import essence
 
 
@@ -49,7 +50,7 @@ class TestEditorJournal:
         journal = EditorJournal(None)
         journal.append("insert", {"child": 2}, {"remove": 2}, created=(2,))
         journal.append("move", {"node": 2}, {"node": 2}, touched=(2,))
-        with pytest.raises(EditorJournalError):
+        with pytest.raises(RS_InvalidOperationException):
             journal.retract(1)
 
     def test_resume_continues_entry_ids(self, tmp_path):
@@ -64,7 +65,7 @@ class TestEditorJournal:
     def test_new_journal_refuses_an_existing_file(self, tmp_path):
         session = str(tmp_path / "session")
         EditorJournal(session, head={"name": "world"})
-        with pytest.raises(EditorJournalError):
+        with pytest.raises(RS_DuplicateException):
             EditorJournal(session, head={"name": "world"})
 
     def test_rscs_round_trip_through_session_blobs(self, tmp_path):

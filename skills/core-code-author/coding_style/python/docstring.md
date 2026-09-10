@@ -27,7 +27,7 @@ def get_bounds(self, node=None, rotation=None) -> AABB:
         The axis-aligned cover bounds.
 
     Raises:
-        DraftScopeError: If the node lies outside this draft's subtree.
+        RS_InvalidArgumentException: If the node lies outside this draft's subtree.
     """
 ```
 

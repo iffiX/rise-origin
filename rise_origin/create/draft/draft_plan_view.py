@@ -15,6 +15,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from shapely import STRtree, box as shapely_box
 
+from rise_origin import RS_InvalidOperationException
+
 from ..data.box import AABB
 
 if TYPE_CHECKING:
@@ -92,7 +94,7 @@ class DraftPlanView:
         you really have.
         """
         if not self.boxes:
-            raise ValueError("the view holds no content")
+            raise RS_InvalidOperationException("the view holds no content")
         lowers = np.array(
             [[b.min_xy[0], b.min_xy[1], b.z_interval[0]] for b in self.boxes]
         )

@@ -7,6 +7,10 @@ import json
 import numpy as np
 import pytest
 
+from rise_origin import (
+    RS_InvalidArgumentException,
+    RS_SerializationException,
+)
 from rise_origin import create as cr
 
 
@@ -18,27 +22,27 @@ class TestSettingsSchema:
         assert values.seed == 0
 
     def test_declaring_seed_is_refused(self):
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             cr.settings(seed=cr.Int(0, 10, default=0))
 
     def test_unknown_names_refused(self):
         schema = cr.settings(height=cr.Float(2.0, 18.0, default=9.0))
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             schema.validate({"width": 1.0})
 
     def test_range_check(self):
         schema = cr.settings(height=cr.Float(2.0, 18.0, default=9.0))
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             schema.validate({"height": 30.0})
 
     def test_choice_check(self):
         schema = cr.settings(season=cr.Choice("spring", "summer", default="summer"))
         assert schema.validate({"season": "spring"}).season == "spring"
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             schema.validate({"season": "winter"})
 
     def test_untyped_field_refused(self):
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             cr.settings(height=9.0)
 
     def test_to_json_describes_every_field(self):
@@ -88,7 +92,7 @@ class TestArrays:
 
     def test_bool_cells_refuse_values_beyond_zero_and_one(self):
         field = cr.Array3D()
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             field.validate("occupancy", np.full((2, 2, 2), 2))
 
     def test_numeric_dtypes_round_trip_exactly(self):
@@ -105,46 +109,46 @@ class TestArrays:
 
     def test_cell_range_check(self):
         field = cr.Array2D(min=0.0, max=1.0)
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             field.validate("heights", np.full((2, 2), 3.0))
 
     def test_non_finite_cells_refused(self):
         field = cr.Array2D()
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             field.validate("heights", np.full((2, 2), np.inf))
 
     def test_cell_cap_check(self):
         field = cr.Array3D(cell_cap=8)
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             field.validate("occupancy", np.ones((3, 3, 3), dtype=bool))
 
     def test_wrong_rank_refused(self):
         field = cr.Array3D()
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             field.validate("occupancy", np.ones((2, 2), dtype=bool))
 
     def test_none_needs_a_none_default(self):
         optional = cr.Array3D(default=None)
         assert optional.validate("occupancy", None) is None
         required = cr.Array3D(default=np.ones((2, 2, 2), dtype=bool))
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             required.validate("occupancy", None)
 
     def test_bool_cells_take_no_range(self):
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             cr.Array3D(min=0.0)
 
     def test_tampered_json_form_refused(self):
         field = cr.Array2D()
         stored = field.validate("heights", np.zeros((2, 2), dtype=np.float32))
         wrong_dtype = dict(stored, dtype="int32")
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             field.validate("heights", wrong_dtype)
         short_data = dict(stored, cell_num=[2, 3])
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_SerializationException):
             field.validate("heights", short_data)
         stray_text = dict(stored, data="not base64!")
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_SerializationException):
             field.validate("heights", stray_text)
 
 
@@ -153,18 +157,18 @@ class TestStaticArrays:
         field = cr.StaticArray1D(shape=(3,), dtype="float32")
         stored = field.validate("corner", [0.1, 0.2, 0.3])
         assert stored["cell_num"] == [3]
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             field.validate("corner", [0.1, 0.2])
 
     def test_shape_must_match_the_rank(self):
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             cr.StaticArray2D(shape=(3,))
 
     def test_grid_shapes_pin_both_sides(self):
         field = cr.StaticArray2D(shape=(2, 3), dtype="int32")
         stored = field.validate("cells", np.zeros((2, 3), dtype=np.int32))
         assert stored["cell_num"] == [2, 3]
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             field.validate("cells", np.zeros((3, 2), dtype=np.int32))
 
 
@@ -178,24 +182,24 @@ class TestVoxelSize:
 
     def test_off_ladder_and_floats_are_refused(self):
         field = cr.VoxelSize(default="2cm")
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             field.validate("voxel_size", "3cm")
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             field.validate("voxel_size", 0.02)
 
     def test_outside_the_field_range_is_refused(self):
         field = cr.VoxelSize(default="2cm", min="1cm", max="5cm")
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             field.validate("voxel_size", "1mm")
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             field.validate("voxel_size", "1m")
 
     def test_bad_declarations_are_refused(self):
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             cr.VoxelSize(default="3cm")
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             cr.VoxelSize(default="1cm", min="5cm", max="2mm")
-        with pytest.raises(cr.SettingsError):
+        with pytest.raises(RS_InvalidArgumentException):
             cr.VoxelSize(default="1mm", min="1cm", max="10cm")
 
     def test_schema_hands_bodies_the_size_in_meters(self):

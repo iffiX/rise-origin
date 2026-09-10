@@ -17,7 +17,7 @@ property essences carry exactly this string.
 from dataclasses import dataclass
 from typing import Sequence, Tuple, Union
 
-from rise_origin import RS_Version
+from rise_origin import RS_InvalidArgumentException, RS_Version
 
 from ..constants import VOXEL_SIZE_DECIMALS
 from .module_reference import ModuleReference
@@ -54,7 +54,7 @@ class MaterialRequire:
                 ModuleReference.from_text(self.module_reference),
             )
         if not self.material_reference:
-            raise ValueError(
+            raise RS_InvalidArgumentException(
                 f"a require of '{self.module_reference.to_text()}' must name "
                 "one material"
             )
@@ -66,7 +66,7 @@ class MaterialRequire:
                 self, "voxel_size", tuple(float(value) for value in size)
             )
         if not self.voxel_size:
-            raise ValueError(
+            raise RS_InvalidArgumentException(
                 f"a require of '{self.get_world_material_reference()}' must "
                 "carry at least one voxel size"
             )
@@ -121,13 +121,13 @@ class MaterialRequire:
                 material must equal this one's.
 
         Raises:
-            ValueError: The module references or materials differ.
+            RS_InvalidArgumentException: The module references or materials differ.
         """
         if (
             other.module_reference != self.module_reference
             or other.material_reference != self.material_reference
         ):
-            raise ValueError(
+            raise RS_InvalidArgumentException(
                 f"cannot merge require '{other.module_reference.to_text()}:"
                 f"{other.material_reference}' into "
                 f"'{self.module_reference.to_text()}:{self.material_reference}'"

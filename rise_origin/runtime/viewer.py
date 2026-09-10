@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Callable, Optional, Tuple, Union
 import numpy as np
 
 import rise_origin as rs
+from rise_origin import RS_InvalidArgumentException, RS_InvalidOperationException
 
 if TYPE_CHECKING:
     from PySide6 import QtGui
@@ -51,7 +52,9 @@ Device = Union["rs.RS_DeviceLocation", str]
 #: device, ``(device, world)`` runs a world on a device, and
 #: ``(url, username, password)`` connects to a remote instance at
 #: ``"rise_origin://address:port"``.
-InstanceSpec = Union[None, Tuple[str, str, str], Tuple[Optional[Device], "rs.RSC_World"]]
+InstanceSpec = Union[
+    None, Tuple[str, str, str], Tuple[Optional[Device], "rs.RSC_World"]
+]
 
 
 class Viewer:
@@ -203,7 +206,7 @@ class Viewer:
         Args:
             path: Output mp4 path.
             duration: Simulation time in seconds to record. It is the max time of
-                a local world, and the connection time when connecting to a remote 
+                a local world, and the connection time when connecting to a remote
                 world.
             video_fps: Output video frame rate. Independent of the simulation
                 control frequency: the writer time-locks each captured frame to
@@ -232,7 +235,9 @@ class Viewer:
 
         frame = self._camera.frame()
         if frame is None:
-            raise RuntimeError("no frame captured yet; start a run first")
+            raise RS_InvalidOperationException(
+                "no frame captured yet; start a run first"
+            )
         imageio.imwrite(path, frame)
 
     def wait(self) -> None:
@@ -280,7 +285,9 @@ class Viewer:
             device, world = self._instance
             url, username, password = None, "", ""
         else:
-            raise TypeError(f"unsupported instance spec: {self._instance!r}")
+            raise RS_InvalidArgumentException(
+                f"unsupported instance spec: {self._instance!r}"
+            )
 
         self._world = world
         self._engine = rs.RiseOrigin() if device is None else rs.RiseOrigin(device)
