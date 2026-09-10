@@ -78,6 +78,24 @@ RS_WorldCharacterizationNames RS_WorldSupervisorUser::getCharacterizationNames(
     return _supervisor->getCharacterizationNames(_user_name, name_scope);
 }
 
+std::vector<RS_WorldCharacterizationName> RS_WorldSupervisorUser::findDirectDependencies(
+    const RS_WorldCharacterizationName &characterization_name
+) {
+    return _supervisor->findDirectDependencies(_user_name, characterization_name);
+}
+
+std::vector<RS_WorldCharacterizationName> RS_WorldSupervisorUser::findDirectDependents(
+    const RS_WorldCharacterizationName &characterization_name
+) {
+    return _supervisor->findDirectDependents(_user_name, characterization_name);
+}
+
+std::vector<RS_WorldCharacterizationName> RS_WorldSupervisorUser::findRemovalOrder(
+    const RS_WorldCharacterizationName &characterization_name
+) {
+    return _supervisor->findRemovalOrder(_user_name, characterization_name);
+}
+
 /*****************************************************************
  * Characterizations
  *****************************************************************/

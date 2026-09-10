@@ -430,6 +430,68 @@ void initRSPYWorldHandle(nb::module_ &m) {
         )doc"
         )
         .def(
+            "find_direct_dependencies",
+            &RSPY_WorldHandle::find_direct_dependencies,
+            nb::arg("name"),
+            nb::call_guard<nb::gil_scoped_release>(),
+            R"doc(
+            What the named characterization is built on, one level.
+
+            Args:
+                name: Kind and name of the characterization.
+
+            Returns:
+                The kind and name of each characterization it is built on.
+
+            Raises:
+                RS_NotFoundException: When no characterization carries the name.
+                RS_InvalidAccessException: When the account behind this handle neither holds
+                    the name nor administers the world.
+        )doc"
+        )
+        .def(
+            "find_direct_dependents",
+            &RSPY_WorldHandle::find_direct_dependents,
+            nb::arg("name"),
+            nb::call_guard<nb::gil_scoped_release>(),
+            R"doc(
+            What is built on the named characterization, one level.
+
+            Args:
+                name: Kind and name of the characterization.
+
+            Returns:
+                The kind and name of each characterization built on it.
+
+            Raises:
+                RS_NotFoundException: When no characterization carries the name.
+                RS_InvalidAccessException: When the account behind this handle neither holds
+                    the name nor administers the world.
+        )doc"
+        )
+        .def(
+            "remove_with_dependents",
+            &RSPY_WorldHandle::remove_with_dependents,
+            nb::arg("name"),
+            nb::call_guard<nb::gil_scoped_release>(),
+            R"doc(
+            Remove the named characterization and everything built on it, dependents first, as
+            one transaction.
+
+            Args:
+                name: Kind and name of the characterization.
+
+            Returns:
+                Task tracking the named characterization's own removal, which the whole
+                transaction shares.
+
+            Raises:
+                RS_NotFoundException: When no characterization carries the name.
+                RS_InvalidAccessException: When the account behind this handle neither holds
+                    the name nor administers the world.
+        )doc"
+        )
+        .def(
             "set_simulation",
             &RSPY_WorldHandle::set_simulation,
             nb::call_guard<nb::gil_scoped_release>(),

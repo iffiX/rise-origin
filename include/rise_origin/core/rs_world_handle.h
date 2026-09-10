@@ -356,6 +356,37 @@ class RS_WorldHandle {
     virtual RS_WorldCharacterizationNames getOwnedCharacterizationNames() = 0;
 
     /**
+     * @brief What the named characterization is built on, one level.
+     * @throws RS_NotFoundException when no characterization carries the name.
+     * @throws RS_InvalidAccessException when the account behind this handle neither holds the
+     *         name nor administers the world.
+     */
+    virtual std::vector<RS_WorldCharacterizationName> findDirectDependencies(
+        const RS_WorldCharacterizationName& name
+    ) = 0;
+
+    /**
+     * @brief What is built on the named characterization, one level.
+     * @throws RS_NotFoundException when no characterization carries the name.
+     * @throws RS_InvalidAccessException when the account behind this handle neither holds the
+     *         name nor administers the world.
+     */
+    virtual std::vector<RS_WorldCharacterizationName> findDirectDependents(
+        const RS_WorldCharacterizationName& name
+    ) = 0;
+
+    /**
+     * @brief Remove the named characterization and everything built on it, dependents first, as
+     *        one transaction.
+     * @return Task tracking the named characterization's own removal, which the whole transaction
+     *         shares.
+     * @throws RS_NotFoundException when no characterization carries the name.
+     * @throws RS_InvalidAccessException when the account behind this handle neither holds the
+     *         name nor administers the world.
+     */
+    virtual RS_WorldTask removeWithDependents(const RS_WorldCharacterizationName& name) = 0;
+
+    /**
      * @brief Apply a new simulation sub-characterization.
      * @return Task tracking the command.
      */

@@ -368,12 +368,13 @@ void RS_WorldRemoteServer::notifySendPackReady(RBigIndex session_id) {
 }
 
 bool RS_WorldRemoteServer::isHandleRequestWorldChangingCommand(const std::string &method) {
-    return method == "setSimulation" || method == "addResource" || method == "removeResource" ||
-           method == "addEssence" || method == "updateEssence" || method == "removeEssence" ||
-           method == "addEntity" || method == "removeEntity" || method == "freezeEntity" ||
-           method == "unfreezeEntity" || method == "addRecord" || method == "removeRecord" ||
-           method == "addSignal" || method == "removeSignal" || method == "addRecorder" ||
-           method == "removeRecorder" || method == "addController" || method == "removeController";
+    return method == "removeWithDependents" || method == "setSimulation" ||
+           method == "addResource" || method == "removeResource" || method == "addEssence" ||
+           method == "updateEssence" || method == "removeEssence" || method == "addEntity" ||
+           method == "removeEntity" || method == "freezeEntity" || method == "unfreezeEntity" ||
+           method == "addRecord" || method == "removeRecord" || method == "addSignal" ||
+           method == "removeSignal" || method == "addRecorder" || method == "removeRecorder" ||
+           method == "addController" || method == "removeController";
 }
 
 std::string RS_WorldRemoteServer::getHandleRequestRSCName(
@@ -394,6 +395,9 @@ std::string RS_WorldRemoteServer::getHandleRequestRSCName(
         return _getRSCName(request.argument->as<rsc::RSC_ControllerVariant>());
     if (method == "updateEssence")
         return request.argument->as<std::pair<std::string, rsc::RSC_EssenceVariant>>().first;
+
+    if (request.argument->is<RS_WorldCharacterizationName>())
+        return request.argument->as<RS_WorldCharacterizationName>().name;
 
     // What is left either names a characterization or names none, and getInfo names a piece of
     // information rather than a characterization.
@@ -910,6 +914,27 @@ void RS_WorldRemoteServer::_handleRunRequest(
             RS_WorldCharacterizationNames result =
                 session->getHandle()->getOwnedCharacterizationNames();
             response.result = _getResultBytes(result);
+        } else if (method == "findDirectDependencies") {
+            RS_WorldRemoteHandleCharacterizationNameListResult result;
+            result.names = session->getHandle()->findDirectDependencies(
+                request.argument->as<RS_WorldCharacterizationName>()
+            );
+            response.result = _getResultBytes(result);
+        } else if (method == "findDirectDependents") {
+            RS_WorldRemoteHandleCharacterizationNameListResult result;
+            result.names = session->getHandle()->findDirectDependents(
+                request.argument->as<RS_WorldCharacterizationName>()
+            );
+            response.result = _getResultBytes(result);
+        } else if (method == "removeWithDependents") {
+            _handleQueueWorldTask(
+                session,
+                request_id,
+                session->getHandle()->removeWithDependents(
+                    request.argument->as<RS_WorldCharacterizationName>()
+                )
+            );
+            return;
         } else if (method == "setSimulation") {
             _handleQueueWorldTask(
                 session,
@@ -1259,6 +1284,11 @@ RS_WorldRemoteHandleParsedRequest RS_WorldRemoteServer::_handleParseRequest(
                method == "findControllerName") {
         parsed.argument =
             std::make_shared<RS_Any>(_getArgument<RS_WorldRemoteHandleGidArgument>(bytes).gid);
+    } else if (method == "findDirectDependencies" || method == "findDirectDependents" ||
+               method == "removeWithDependents") {
+        parsed.argument = std::make_shared<RS_Any>(
+            _getArgument<RS_WorldRemoteHandleCharacterizationNameArgument>(bytes).name
+        );
     } else if (!bytes.empty()) {
         parsed.argument =
             std::make_shared<RS_Any>(_getArgument<RS_WorldRemoteHandleNameArgument>(bytes).name);

@@ -11,6 +11,7 @@ The tests walk what the handle answers, in order:
 5. Tasks, which carry the state of the command they stand for.
 6. The message log, which the handle bounds and reads back.
 7. Status, which pause and resume move.
+8. Dependencies, which the handle answers one level at a time and removes in order.
 
 Every world is paced to the wall clock and holds a couple of voxels, so nothing
 drifts out of range while a test runs. Each test builds its own world inline;
@@ -234,7 +235,8 @@ def test_a_transaction_lands_all_at_once():
         # A transaction holds command execution, so its tasks are collected here
         # and waited for once the bracket closes.
         tasks = [
-            handle.add_entity(_make_voxel(f"held{i}", 0.05 + 0.02 * i)) for i in range(3)
+            handle.add_entity(_make_voxel(f"held{i}", 0.05 + 0.02 * i))
+            for i in range(3)
         ]
         assert all(task.is_finished() is False for task in tasks)
         handle.end_modification_transaction()
@@ -401,5 +403,73 @@ def test_pause_and_resume_move_the_status():
             == rs.RSE_WorldStatus.RSE_WORLD_RUNNING
         )
         assert handle.is_running() is True
+    finally:
+        engine.stop()
+
+
+# ---------------------------------------------------------------------------
+# 8. Dependencies
+# ---------------------------------------------------------------------------
+
+
+def _mount_camera(handle):
+    """Add a voxel and a camera mounted on it, and answer the two names."""
+    handle.add_entity(_make_voxel("base", 0.05)).wait()
+    handle.add_entity(
+        rsc.entity.CameraPerspectiveRigidBodyLinked(
+            "cam",
+            structure_name="base",
+            image_width=1,
+            image_height=1,
+            samples_per_pixel=1,
+        )
+    ).wait()
+    base = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "base")
+    cam = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "cam")
+    return base, cam
+
+
+def test_the_handle_answers_what_is_built_on_what():
+    engine, handle = _make_handle("dependencies")
+    try:
+        base, cam = _mount_camera(handle)
+        material = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ESSENCE, "m")
+        assert handle.find_direct_dependents(base) == [cam]
+        assert handle.find_direct_dependencies(cam) == [base]
+        assert handle.find_direct_dependencies(base) == [material]
+        assert handle.find_direct_dependents(cam) == []
+    finally:
+        engine.stop()
+
+
+def test_removing_with_dependents_takes_the_camera_with_the_voxel():
+    engine, handle = _make_handle("remove_with_dependents")
+    try:
+        base, cam = _mount_camera(handle)
+        # On its own the voxel is refused, since the camera is built on it.
+        refused = handle.remove_entity("base")
+        refused.wait()
+        assert refused.state() == rs.RSE_WORLD_TASK_FAIL
+        assert "cam" in refused.get().value.error
+
+        task = handle.remove_with_dependents(base)
+        task.wait()
+        assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+        names = list(handle.get_world_characterization_names().entities)
+        assert names == ["cube"]
+        with pytest.raises(rs.RS_NotFoundException):
+            handle.find_direct_dependents(base)
+    finally:
+        engine.stop()
+
+
+def test_asking_about_an_unknown_name_raises():
+    engine, handle = _make_handle("dependencies_unknown")
+    try:
+        nobody = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "nobody")
+        with pytest.raises(rs.RS_NotFoundException):
+            handle.find_direct_dependencies(nobody)
+        with pytest.raises(rs.RS_NotFoundException):
+            handle.remove_with_dependents(nobody)
     finally:
         engine.stop()

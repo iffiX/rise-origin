@@ -101,6 +101,23 @@ RS_WorldCharacterizationNames RS_WorldForwardHandle::getOwnedCharacterizationNam
     return _raw->getOwnedCharacterizationNames();
 }
 
+std::vector<RS_WorldCharacterizationName> RS_WorldForwardHandle::findDirectDependencies(
+    const RS_WorldCharacterizationName &name
+) {
+    return _raw->findDirectDependencies(name);
+}
+
+std::vector<RS_WorldCharacterizationName> RS_WorldForwardHandle::findDirectDependents(
+    const RS_WorldCharacterizationName &name
+) {
+    return _raw->findDirectDependents(name);
+}
+
+RS_WorldTask RS_WorldForwardHandle::removeWithDependents(const RS_WorldCharacterizationName &name
+) {
+    return _raw->removeWithDependents(name);
+}
+
 RS_WorldTask RS_WorldForwardHandle::setSimulation(const rsc::RSC_Simulation &simulation) {
     return _raw->setSimulation(simulation);
 }

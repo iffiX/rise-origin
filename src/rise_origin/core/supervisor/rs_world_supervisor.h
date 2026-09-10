@@ -141,6 +141,37 @@ class RS_WorldSupervisor : public std::enable_shared_from_this<RS_WorldSuperviso
     getCharacterizationNames(const std::string &user_name, RSE_WorldSupervisorNameScope name_scope);
 
     /**
+     * @brief What the named characterization is built on, one level.
+     * @throws RS_NotFoundException when no characterization carries the name.
+     * @throws RS_InvalidAccessException when the user neither holds the name nor administers.
+     */
+    std::vector<RS_WorldCharacterizationName> findDirectDependencies(
+        const std::string &user_name,
+        const RS_WorldCharacterizationName &characterization_name
+    );
+
+    /**
+     * @brief What is built on the named characterization, one level.
+     * @throws RS_NotFoundException when no characterization carries the name.
+     * @throws RS_InvalidAccessException when the user neither holds the name nor administers.
+     */
+    std::vector<RS_WorldCharacterizationName> findDirectDependents(
+        const std::string &user_name,
+        const RS_WorldCharacterizationName &characterization_name
+    );
+
+    /**
+     * @brief The named characterization and everything built on it, dependents first, so
+     *        removing in that order breaks nothing.
+     * @throws RS_NotFoundException when no characterization carries the name.
+     * @throws RS_InvalidAccessException when the user neither holds the name nor administers.
+     */
+    std::vector<RS_WorldCharacterizationName> findRemovalOrder(
+        const std::string &user_name,
+        const RS_WorldCharacterizationName &characterization_name
+    );
+
+    /**
      * @brief Returns the characterization variant of the name's kind, empty when the world is not
      *        live.
      * @throws RS_NotFoundException when no characterization carries the name.
@@ -255,6 +286,13 @@ class RS_WorldSupervisor : public std::enable_shared_from_this<RS_WorldSuperviso
     std::condition_variable _transaction_cv;
 
     /**
+     * @brief Take one participant's votes and decide every transaction whose last vote came in,
+     *        until the participant closes. The kernel manager's monitor then fails everything
+     *        still waiting, since its closing is the world ending.
+     */
+    void _monitorThreadFunc(RSize participant_index);
+
+    /**
      * @brief Make the user and record it as admitted.
      * @throws RS_InvalidAccessException when a user of this name is still held.
      */
@@ -268,11 +306,14 @@ class RS_WorldSupervisor : public std::enable_shared_from_this<RS_WorldSuperviso
     void _requireAdministrator(const std::string &user_name, const char *what) const;
 
     /**
-     * @brief Take one participant's votes and decide every transaction whose last vote came in,
-     *        until the participant closes. The kernel manager's monitor then fails everything
-     *        still waiting, since its closing is the world ending.
+     * @brief Throws unless the name is recorded and the user holds it or is an administrator.
+     * @throws RS_NotFoundException when no characterization carries the name.
+     * @throws RS_InvalidAccessException when the user neither holds the name nor administers.
      */
-    void _monitorThreadFunc(RSize participant_index);
+    void _checkCharacterizationAccess(
+        const std::string &user_name,
+        const RS_WorldCharacterizationName &characterization_name
+    ) const;
 
     /**
      * @brief Read each command's name and dependencies and the transaction's rows.
@@ -316,7 +357,8 @@ class RS_WorldSupervisor : public std::enable_shared_from_this<RS_WorldSuperviso
     void _fillTransactionResults(SubmittedTransaction &transaction);
 
     /**
-     * @brief Set the refused command's result to the reason and every other to aborted.
+     * @brief Set the refused command's result to the reason and every other to aborted
+     *        naming that reason.
      */
     void _refuseTransaction(
         SubmittedTransaction &transaction,

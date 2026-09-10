@@ -34,7 +34,8 @@ def get_bounds(self, node=None, rotation=None) -> AABB:
 ## Rules
 
 - Every public API docstring is Google style: a description, then an `Args:` entry for every
-  parameter, plus `Returns:` and `Raises:` when they carry a contract.
+  parameter, plus `Returns:`, `Raises:` and `Note:` when they carry a contract, always in that
+  order. A binding's docstring in the `rspy_*` files follows the same shape.
 - The description holds only behavior not tied to one parameter. Every per-parameter fact
   moves into its `Args:` entry. Redistribute the information, never delete it.
 - Constructor parameters are documented under the class docstring's `Args:`, matching the

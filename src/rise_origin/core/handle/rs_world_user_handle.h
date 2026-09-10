@@ -66,6 +66,13 @@ class RS_WorldUserHandle : public RS_WorldHandle {
     RS_WorldCharacterizationNames getWorldCharacterizationNames() override;
     RS_WorldCharacterizationNames getModifiableCharacterizationNames() override;
     RS_WorldCharacterizationNames getOwnedCharacterizationNames() override;
+    std::vector<RS_WorldCharacterizationName> findDirectDependencies(
+        const RS_WorldCharacterizationName &name
+    ) override;
+    std::vector<RS_WorldCharacterizationName> findDirectDependents(
+        const RS_WorldCharacterizationName &name
+    ) override;
+    RS_WorldTask removeWithDependents(const RS_WorldCharacterizationName &name) override;
     RS_WorldTask setSimulation(const rsc::RSC_Simulation &simulation) override;
 
     // Resource.
@@ -136,6 +143,11 @@ class RS_WorldUserHandle : public RS_WorldHandle {
      *        own, and return its task.
      */
     RS_WorldTask _queueCommand(RSE_WorldCommandType type, RS_Any argument);
+
+    /**
+     * @brief The command that removes a characterization of the kind.
+     */
+    static RSE_WorldCommandType _getRemoveCommandType(RSE_WorldRSCType type);
 };
 
 }  // namespace rise

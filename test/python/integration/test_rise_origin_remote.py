@@ -679,6 +679,94 @@ def test_removing_what_something_is_built_on_is_refused():
         server.stop()
 
 
+def test_removing_with_dependents_takes_what_is_built_on_it():
+    port = 5998
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("dependents", port, [_account("watcher", "secret")]))
+    try:
+        client = rs.RiseOrigin("cpu")
+        handle, _ = client.connect(URL.format(port), "watcher", "secret")
+        try:
+            handle.add_entity(_make_voxel("base", 0.1)).wait()
+            handle.add_entity(
+                rsc.entity.CameraPerspectiveRigidBodyLinked(
+                    "cam",
+                    structure_name="base",
+                    image_width=8,
+                    image_height=8,
+                    samples_per_pixel=1,
+                )
+            ).wait()
+            base = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "base")
+            cam = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "cam")
+            assert handle.find_direct_dependents(base) == [cam]
+            assert handle.find_direct_dependencies(cam) == [base]
+
+            task = handle.remove_with_dependents(base)
+            task.wait()
+            assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+            assert list(handle.get_owned_characterization_names().entities) == []
+            with pytest.raises(rs.RS_NotFoundException):
+                handle.find_direct_dependents(base)
+        finally:
+            client.stop()
+    finally:
+        server.stop()
+
+
+def test_removing_with_dependents_stops_at_another_accounts_object():
+    port = 5999
+    server = rs.RiseOrigin("cpu")
+    server.hello(
+        _make_world(
+            "dependents_held",
+            port,
+            [_account("watcher", "secret"), _account("walker", "secret")],
+        )
+    )
+    try:
+        holder = rs.RiseOrigin("cpu")
+        holder_handle, _ = holder.connect(URL.format(port), "watcher", "secret")
+        holder_handle.add_entity(_make_voxel("base", 0.1)).wait()
+        try:
+            rival = rs.RiseOrigin("cpu")
+            rival_handle, _ = rival.connect(URL.format(port), "walker", "secret")
+            try:
+                rival_handle.add_entity(
+                    rsc.entity.CameraPerspectiveRigidBodyLinked(
+                        "cam",
+                        structure_name="base",
+                        image_width=8,
+                        image_height=8,
+                        samples_per_pixel=1,
+                    )
+                ).wait()
+                base = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "base")
+                cam = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "cam")
+
+                # The camera's holder may ask about the camera, not about the voxel it stands on.
+                assert rival_handle.find_direct_dependencies(cam) == [base]
+                with pytest.raises(rs.RS_InvalidAccessException):
+                    rival_handle.find_direct_dependents(base)
+
+                # The voxel's holder sees the camera on it, and a removal that would take the
+                # camera is refused naming who holds it.
+                assert holder_handle.find_direct_dependents(base) == [cam]
+                task = holder_handle.remove_with_dependents(base)
+                task.wait()
+                assert task.state() == rs.RSE_WORLD_TASK_FAIL
+                assert "walker" in task.get().value.error
+                assert list(
+                    rival_handle.get_owned_characterization_names().entities
+                ) == ["cam"]
+            finally:
+                rival.stop()
+        finally:
+            holder.stop()
+    finally:
+        server.stop()
+
+
 # ---------------------------------------------------------------------------
 # 5. Ending a connection
 # ---------------------------------------------------------------------------

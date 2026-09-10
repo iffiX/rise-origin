@@ -130,6 +130,34 @@ RS_WorldCharacterizationNames RS_WorldRemoteHandle::getOwnedCharacterizationName
     return _getResult<RS_WorldCharacterizationNames>(_call("getOwnedCharacterizationNames"));
 }
 
+std::vector<RS_WorldCharacterizationName> RS_WorldRemoteHandle::findDirectDependencies(
+    const RS_WorldCharacterizationName &name
+) {
+    RS_WorldRemoteHandleCharacterizationNameArgument argument;
+    argument.name = name;
+    return _getResult<RS_WorldRemoteHandleCharacterizationNameListResult>(
+               _call("findDirectDependencies", argument)
+    )
+        .names;
+}
+
+std::vector<RS_WorldCharacterizationName> RS_WorldRemoteHandle::findDirectDependents(
+    const RS_WorldCharacterizationName &name
+) {
+    RS_WorldRemoteHandleCharacterizationNameArgument argument;
+    argument.name = name;
+    return _getResult<RS_WorldRemoteHandleCharacterizationNameListResult>(
+               _call("findDirectDependents", argument)
+    )
+        .names;
+}
+
+RS_WorldTask RS_WorldRemoteHandle::removeWithDependents(const RS_WorldCharacterizationName &name) {
+    RS_WorldRemoteHandleCharacterizationNameArgument argument;
+    argument.name = name;
+    return _callTask("removeWithDependents", argument);
+}
+
 RS_WorldTask RS_WorldRemoteHandle::setSimulation(const rsc::RSC_Simulation &simulation) {
     RS_WorldRemoteHandleRSCArgument argument;
     argument.rsc = rsc::RS_RSCArchive::toBytesAny(simulation);

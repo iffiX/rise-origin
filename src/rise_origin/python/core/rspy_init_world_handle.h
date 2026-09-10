@@ -83,6 +83,19 @@ class RSPY_WorldHandle {
     [[nodiscard]] RS_WorldCharacterizationNames get_owned_characterization_names() const {
         return handle->getOwnedCharacterizationNames();
     }
+    [[nodiscard]] std::vector<RS_WorldCharacterizationName> find_direct_dependencies(
+        const RS_WorldCharacterizationName &name
+    ) const {
+        return handle->findDirectDependencies(name);
+    }
+    [[nodiscard]] std::vector<RS_WorldCharacterizationName> find_direct_dependents(
+        const RS_WorldCharacterizationName &name
+    ) const {
+        return handle->findDirectDependents(name);
+    }
+    RS_WorldTask remove_with_dependents(const RS_WorldCharacterizationName &name) const {
+        return handle->removeWithDependents(name);
+    }
 
     RS_WorldTask set_simulation(const rsc::RSC_Simulation &simulation) const {
         return handle->setSimulation(simulation);

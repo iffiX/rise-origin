@@ -3,6 +3,7 @@
 
 #include "rs_world_session_handle.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "rise_origin/core/rs_world_session.h"
@@ -33,6 +34,29 @@ RS_WorldCharacterizationNames RS_WorldSessionHandle::getModifiableCharacterizati
 
 RS_WorldCharacterizationNames RS_WorldSessionHandle::getOwnedCharacterizationNames() {
     return _session->_findOwnership(_component_name);
+}
+
+RS_WorldTask RS_WorldSessionHandle::removeWithDependents(const RS_WorldCharacterizationName &name
+) {
+    // Every name the removal reaches has to be in scope of the component.
+    std::vector<RS_WorldCharacterizationName> names = {name};
+    for (RSize i = 0; i < names.size(); i++) {
+        for (const auto &dependent : RS_WorldForwardHandle::findDirectDependents(names[i])) {
+            if (std::find(names.begin(), names.end(), dependent) == names.end()) {
+                names.push_back(dependent);
+            }
+        }
+    }
+    for (const auto &one : names) {
+        std::string error = _getScopeError(one.type, one.name);
+        if (!error.empty()) return RS_WorldTask::makeFinished(RS_WorldTaskDataFailed{error});
+    }
+
+    RS_WorldTask task = RS_WorldForwardHandle::removeWithDependents(name);
+    for (RSize i = names.size(); i-- > 1;) {
+        _session->_queueDropOwnership(names[i].type, names[i].name, task);
+    }
+    return _session->_queueDropOwnership(name.type, name.name, task);
 }
 
 /*****************************************************************

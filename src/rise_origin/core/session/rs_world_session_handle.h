@@ -37,6 +37,7 @@ class RS_WorldSessionHandle : public RS_WorldForwardHandle {
     // Root.
     RS_WorldCharacterizationNames getModifiableCharacterizationNames() override;
     RS_WorldCharacterizationNames getOwnedCharacterizationNames() override;
+    RS_WorldTask removeWithDependents(const RS_WorldCharacterizationName &name) override;
 
     // Resource.
     RS_WorldTask addResource(const rsc::RSC_ResourceVariant &resource) override;

@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "rise_origin/core/rs_world_def.h"
 #include "rise_origin/utils/data/rs_any.h"
 #include "rise_origin/utils/data/rs_bytes.h"
 #include "rise_origin/utils/rs_def.h"
@@ -249,6 +250,19 @@ struct RS_WorldRemoteHandleNameArgument {
 };
 
 /**
+ * @brief Argument of a handle call that takes a characterization name with its kind.
+ */
+struct RS_WorldRemoteHandleCharacterizationNameArgument {
+    /// Name the call acts on.
+    RS_WorldCharacterizationName name;
+
+    template <typename Serializer>
+    void serialize(Serializer& s) {
+        s("name", name);
+    }
+};
+
+/**
  * @brief Argument of a handle call that takes a global id.
  */
 struct RS_WorldRemoteHandleGidArgument {
@@ -327,6 +341,19 @@ struct RS_WorldRemoteHandleIndexResult {
     template <typename Serializer>
     void serialize(Serializer& s) {
         s("value", value);
+    }
+};
+
+/**
+ * @brief Result of a handle call that returns characterization names with their kinds.
+ */
+struct RS_WorldRemoteHandleCharacterizationNameListResult {
+    /// The names.
+    std::vector<RS_WorldCharacterizationName> names;
+
+    template <typename Serializer>
+    void serialize(Serializer& s) {
+        s("names", names);
     }
 };
 

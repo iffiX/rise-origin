@@ -175,6 +175,30 @@ RS_WorldCharacterizationNames RS_WorldSupervisor::getCharacterizationNames(
     return names;
 }
 
+std::vector<RS_WorldCharacterizationName> RS_WorldSupervisor::findDirectDependencies(
+    const std::string &user_name,
+    const RS_WorldCharacterizationName &characterization_name
+) {
+    _checkCharacterizationAccess(user_name, characterization_name);
+    return _database.findDependencies(characterization_name);
+}
+
+std::vector<RS_WorldCharacterizationName> RS_WorldSupervisor::findDirectDependents(
+    const std::string &user_name,
+    const RS_WorldCharacterizationName &characterization_name
+) {
+    _checkCharacterizationAccess(user_name, characterization_name);
+    return _database.findDependents(characterization_name);
+}
+
+std::vector<RS_WorldCharacterizationName> RS_WorldSupervisor::findRemovalOrder(
+    const std::string &user_name,
+    const RS_WorldCharacterizationName &characterization_name
+) {
+    _checkCharacterizationAccess(user_name, characterization_name);
+    return _database.findDependentsRecursively({characterization_name});
+}
+
 RS_Any RS_WorldSupervisor::findCharacterization(
     const std::string &user_name,
     const RS_WorldCharacterizationName &characterization_name
@@ -255,24 +279,6 @@ bool RS_WorldSupervisor::isEntityFrozen(const std::string &user_name, const std:
     return _world->kernel_manager->isEntityFrozen(name);
 }
 
-std::shared_ptr<RS_WorldSupervisorUser>
-RS_WorldSupervisor::_admitUser(const std::string &user_name, RSE_WorldUserType user_type) {
-    std::lock_guard lock(_admitted_user_mutex);
-    auto it = _admitted_users.find(user_name);
-    if (it != _admitted_users.end() && !it->second.expired()) {
-        RS_THROW(RS_InvalidAccessException("User '{}' is already admitted", user_name));
-    }
-    auto user = std::make_shared<RS_WorldSupervisorUser>(shared_from_this(), user_name, user_type);
-    _admitted_users[user_name] = user;
-    return user;
-}
-
-void RS_WorldSupervisor::_requireAdministrator(const std::string &user_name, const char *what)
-    const {
-    if (_database.findUserType(user_name) == RSE_WORLD_USER_TYPE_ADMINISTRATOR) return;
-    RS_THROW(RS_InvalidAccessException("User '{}' may not {}", user_name, what));
-}
-
 void RS_WorldSupervisor::_monitorThreadFunc(RSize participant_index) {
     RS_WorldTransactionReport report;
     while (_participants[participant_index]->takeTransactionReport(report)) {
@@ -327,6 +333,39 @@ void RS_WorldSupervisor::_monitorThreadFunc(RSize participant_index) {
     }
     _transaction_cv.notify_all();
     for (auto &one : finished) _answerTransactionPromises(one);
+}
+
+std::shared_ptr<RS_WorldSupervisorUser>
+RS_WorldSupervisor::_admitUser(const std::string &user_name, RSE_WorldUserType user_type) {
+    std::lock_guard lock(_admitted_user_mutex);
+    auto it = _admitted_users.find(user_name);
+    if (it != _admitted_users.end() && !it->second.expired()) {
+        RS_THROW(RS_InvalidAccessException("User '{}' is already admitted", user_name));
+    }
+    auto user = std::make_shared<RS_WorldSupervisorUser>(shared_from_this(), user_name, user_type);
+    _admitted_users[user_name] = user;
+    return user;
+}
+
+void RS_WorldSupervisor::_requireAdministrator(const std::string &user_name, const char *what)
+    const {
+    if (_database.findUserType(user_name) == RSE_WORLD_USER_TYPE_ADMINISTRATOR) return;
+    RS_THROW(RS_InvalidAccessException("User '{}' may not {}", user_name, what));
+}
+
+void RS_WorldSupervisor::_checkCharacterizationAccess(
+    const std::string &user_name,
+    const RS_WorldCharacterizationName &characterization_name
+) const {
+    const std::string owner = _database.findObjectOwner(characterization_name);
+    if (owner.empty()) {
+        RS_THROW(RS_NotFoundException("Name [{}] not found", characterization_name.name));
+    }
+    if (owner == user_name) return;
+    if (_database.findUserType(user_name) == RSE_WORLD_USER_TYPE_ADMINISTRATOR) return;
+    RS_THROW(RS_InvalidAccessException(
+        "Name [{}] is held by user '{}'", characterization_name.name, owner
+    ));
 }
 
 RS_WorldSupervisor::SubmittedTransaction RS_WorldSupervisor::_prepareTransaction(
@@ -570,10 +609,10 @@ void RS_WorldSupervisor::_refuseTransaction(
     RSize failed_index,
     const std::string &reason
 ) {
+    const std::string aborted = format("aborted because of a refused command: {}", reason);
     for (RSize i = 0; i < transaction.commands.size(); ++i) {
         const bool is_refused = failed_index == RS_MAX_SIZE || i == failed_index;
-        transaction.commands[i].result =
-            RS_WorldTaskDataFailed{is_refused ? reason : "aborted because of a refused command"};
+        transaction.commands[i].result = RS_WorldTaskDataFailed{is_refused ? reason : aborted};
     }
 }
 

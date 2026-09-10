@@ -3,8 +3,6 @@
 
 #include "rs_world_supervisor_database.h"
 
-#include <algorithm>
-
 #include "rise_origin/utils/rs_conf.h"
 #include "rise_origin/utils/rs_exception.h"
 
@@ -204,7 +202,7 @@ std::vector<RS_WorldCharacterizationName> RS_WorldSupervisorDatabase::findDepend
     std::lock_guard lock(_table_mutex);
 
     // Depth first over the dependents, each name written after everything built on it, so the
-    // reverse of the finishing order removes dependents first.
+    // finishing order removes dependents first.
     std::vector<RS_WorldCharacterizationName> finished;
     std::set<RS_WorldCharacterizationName> is_finished;
     std::set<RS_WorldCharacterizationName> is_on_path;
@@ -236,7 +234,6 @@ std::vector<RS_WorldCharacterizationName> RS_WorldSupervisorDatabase::findDepend
             }
         }
     }
-    std::reverse(finished.begin(), finished.end());
     return finished;
 }
 

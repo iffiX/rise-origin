@@ -34,6 +34,38 @@ void initRSPYWorldDef(nb::module_ &m) {
         .value("RSE_WORLD_ENTITY_TYPE_STRUCTURE_VOXEL", RSE_WORLD_ENTITY_TYPE_STRUCTURE_VOXEL)
         .export_values();
 
+    nb::enum_<RSE_WorldRSCType>(
+        m, "RSE_WorldRSCType", nb::is_arithmetic(), "Kind of a named characterization."
+    )
+        .value("RSE_WORLD_RSC_RESOURCE", RSE_WORLD_RSC_RESOURCE)
+        .value("RSE_WORLD_RSC_ESSENCE", RSE_WORLD_RSC_ESSENCE)
+        .value("RSE_WORLD_RSC_ENTITY", RSE_WORLD_RSC_ENTITY)
+        .value("RSE_WORLD_RSC_RECORD", RSE_WORLD_RSC_RECORD)
+        .value("RSE_WORLD_RSC_SIGNAL", RSE_WORLD_RSC_SIGNAL)
+        .value("RSE_WORLD_RSC_RECORDER", RSE_WORLD_RSC_RECORDER)
+        .value("RSE_WORLD_RSC_CONTROLLER", RSE_WORLD_RSC_CONTROLLER)
+        .export_values();
+
+    nb::class_<RS_WorldCharacterizationName>(
+        m, "RS_WorldCharacterizationName", "One characterization's kind and name."
+    )
+        .def(nb::init<>())
+        .def(
+            "__init__",
+            [](RS_WorldCharacterizationName *self, RSE_WorldRSCType type, const std::string &name) {
+                new (self) RS_WorldCharacterizationName{type, name};
+            },
+            nb::arg("type"),
+            nb::arg("name")
+        )
+        .def_rw("type", &RS_WorldCharacterizationName::type)
+        .def_rw("name", &RS_WorldCharacterizationName::name)
+        .def("__eq__", &RS_WorldCharacterizationName::operator==)
+        .def("__repr__", [](const RS_WorldCharacterizationName &self) {
+            return "RS_WorldCharacterizationName(" + std::to_string(int(self.type)) + ", '" +
+                   self.name + "')";
+        });
+
     nb::class_<RS_WorldCharacterizationNames>(
         m, "RS_WorldCharacterizationNames", "The names a world carries, one list per kind."
     )

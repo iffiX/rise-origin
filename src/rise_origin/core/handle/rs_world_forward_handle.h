@@ -64,6 +64,13 @@ class RS_WorldForwardHandle : public RS_WorldHandle {
     RS_WorldCharacterizationNames getWorldCharacterizationNames() override;
     RS_WorldCharacterizationNames getModifiableCharacterizationNames() override;
     RS_WorldCharacterizationNames getOwnedCharacterizationNames() override;
+    std::vector<RS_WorldCharacterizationName> findDirectDependencies(
+        const RS_WorldCharacterizationName &name
+    ) override;
+    std::vector<RS_WorldCharacterizationName> findDirectDependents(
+        const RS_WorldCharacterizationName &name
+    ) override;
+    RS_WorldTask removeWithDependents(const RS_WorldCharacterizationName &name) override;
     RS_WorldTask setSimulation(const rsc::RSC_Simulation &simulation) override;
 
     // Resource.

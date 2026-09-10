@@ -136,6 +136,31 @@ RS_WorldCharacterizationNames RS_WorldUserHandle::getOwnedCharacterizationNames(
     return _user->getCharacterizationNames(RSE_WORLD_SUPERVISOR_NAME_SCOPE_OWNED);
 }
 
+std::vector<RS_WorldCharacterizationName> RS_WorldUserHandle::findDirectDependencies(
+    const RS_WorldCharacterizationName &name
+) {
+    return _user->findDirectDependencies(name);
+}
+
+std::vector<RS_WorldCharacterizationName> RS_WorldUserHandle::findDirectDependents(
+    const RS_WorldCharacterizationName &name
+) {
+    return _user->findDirectDependents(name);
+}
+
+RS_WorldTask RS_WorldUserHandle::removeWithDependents(const RS_WorldCharacterizationName &name) {
+    std::vector<RS_WorldCharacterizationName> order = _user->findRemovalOrder(name);
+    std::lock_guard lock(_open_transaction_mutex);
+    const bool is_own_transaction = !_open_transaction;
+    if (is_own_transaction) beginModificationTransaction();
+    RS_WorldTask task;
+    for (const auto &one : order) {
+        task = _queueCommand(_getRemoveCommandType(one.type), RS_Any(one.name));
+    }
+    if (is_own_transaction) endModificationTransaction();
+    return task;
+}
+
 RS_WorldTask RS_WorldUserHandle::setSimulation(const RSC_Simulation &simulation) {
     return _queueCommand(RSE_WORLD_COMMAND_SET_SIMULATION, RS_Any(simulation));
 }
@@ -339,6 +364,26 @@ RS_WorldUserHandle::_queueCommand(RSE_WorldCommandType type, RS_Any argument) {
     RS_WorldTask task = transaction.addCommand(std::move(command));
     _user->submitTransaction(std::move(transaction));
     return task;
+}
+
+RSE_WorldCommandType RS_WorldUserHandle::_getRemoveCommandType(RSE_WorldRSCType type) {
+    switch (type) {
+        case RSE_WORLD_RSC_RESOURCE:
+            return RSE_WORLD_COMMAND_REMOVE_RESOURCE;
+        case RSE_WORLD_RSC_ESSENCE:
+            return RSE_WORLD_COMMAND_REMOVE_ESSENCE;
+        case RSE_WORLD_RSC_ENTITY:
+            return RSE_WORLD_COMMAND_REMOVE_ENTITY;
+        case RSE_WORLD_RSC_RECORD:
+            return RSE_WORLD_COMMAND_REMOVE_RECORD;
+        case RSE_WORLD_RSC_SIGNAL:
+            return RSE_WORLD_COMMAND_REMOVE_SIGNAL;
+        case RSE_WORLD_RSC_RECORDER:
+            return RSE_WORLD_COMMAND_REMOVE_RECORDER;
+        case RSE_WORLD_RSC_CONTROLLER:
+            return RSE_WORLD_COMMAND_REMOVE_CONTROLLER;
+    }
+    return RSE_WORLD_COMMAND_REMOVE_ENTITY;
 }
 
 }  // namespace rise

@@ -119,6 +119,33 @@ class RS_WorldSupervisorUser {
      */
     RS_WorldCharacterizationNames getCharacterizationNames(RSE_WorldSupervisorNameScope name_scope);
 
+    /**
+     * @brief What the named characterization is built on, one level.
+     * @throws RS_NotFoundException when no characterization carries the name.
+     * @throws RS_InvalidAccessException when the user neither holds the name nor administers.
+     */
+    std::vector<RS_WorldCharacterizationName> findDirectDependencies(
+        const RS_WorldCharacterizationName &characterization_name
+    );
+
+    /**
+     * @brief What is built on the named characterization, one level.
+     * @throws RS_NotFoundException when no characterization carries the name.
+     * @throws RS_InvalidAccessException when the user neither holds the name nor administers.
+     */
+    std::vector<RS_WorldCharacterizationName> findDirectDependents(
+        const RS_WorldCharacterizationName &characterization_name
+    );
+
+    /**
+     * @brief The named characterization and everything built on it, dependents first.
+     * @throws RS_NotFoundException when no characterization carries the name.
+     * @throws RS_InvalidAccessException when the user neither holds the name nor administers.
+     */
+    std::vector<RS_WorldCharacterizationName> findRemovalOrder(
+        const RS_WorldCharacterizationName &characterization_name
+    );
+
     /*****************************************************************
      * Characterizations
      *****************************************************************/

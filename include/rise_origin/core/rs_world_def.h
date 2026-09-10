@@ -85,6 +85,12 @@ struct RS_WorldCharacterizationName {
     bool operator<(const RS_WorldCharacterizationName& other) const {
         return type != other.type ? type < other.type : name < other.name;
     }
+
+    template <typename Serializer>
+    void serialize(Serializer& s) {
+        s("type", type);
+        s("name", name);
+    }
 };
 
 /**
