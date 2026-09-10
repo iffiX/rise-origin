@@ -180,10 +180,9 @@ bool RS_WorldExecutor::step() {
 
     _runAdvanceTime();
 
-    bool is_record_event_due =
-        _kernel->getTimeSinceLastExecutionOfEvent("record") >= 1.0 / _kernel->record_frequency;
+    bool is_record_event_due = _kernel->isEventDue("record", 1.0 / _kernel->record_frequency);
     bool is_callback_event_due =
-        _kernel->getTimeSinceLastExecutionOfEvent("callback") >= 1.0 / _kernel->control_frequency;
+        _kernel->isEventDue("callback", 1.0 / _kernel->control_frequency);
 
     if (is_record_event_due || is_callback_event_due) {
         _runRecordUpdate();

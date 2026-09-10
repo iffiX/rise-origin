@@ -183,6 +183,14 @@ struct alignas(8) RS_KernelBase {
         return it->second;
     }
 
+    /**
+     * @brief Whether this step is the one nearest to one period after the event last ran.
+     */
+    [[nodiscard]] bool isEventDue(const std::string& event_name, RBigFloat period) const {
+        return getTimeSinceLastExecutionOfEvent(event_name) + host_data->runtime_states.dt / 2 >=
+               period;
+    }
+
     void executeEvent(const std::string& event_name) const {
         host_data->event_time[event_name] = host_data->runtime_states.time;
         host_data->event_count[event_name]++;
