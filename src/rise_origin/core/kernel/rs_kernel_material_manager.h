@@ -111,14 +111,6 @@ class RS_KernelManager;
  */
 
 /**
- * @brief One material or material property whose registration has not reached the kernel data yet.
- */
-struct RS_KernelMaterialManagerPendingCommit {
-    /// Name the call named.
-    std::string name;
-};
-
-/**
  * @brief Singular manager for materials and their properties.
  *
  * @details Owns materials, per-material unary properties (physical + optical),
@@ -164,6 +156,18 @@ class RS_KernelMaterialManager {
     void free();
 
     /**
+     * @brief Erase every retired material and property, then reassemble the dirty
+     *        friction/restitution tables and reconcile the dirty vision slots against host state.
+     *        Run after the texture manager commit() so grid handles resolve.
+     */
+    void commit();
+
+    /**
+     * @brief Undo every add and removal since the last commit(), newest first.
+     */
+    void rollback();
+
+    /**
      * @brief Add a material.
      */
     void addMaterial(const rsc::RSC_Material &material);
@@ -189,7 +193,10 @@ class RS_KernelMaterialManager {
     ) const;
 
     /**
-     * @brief Remove a material.
+     * @brief Retire a material: its name, its properties' names and their gids go back now, the
+     *        material goes at commit().
+     * @throws RS_NotFoundException if no material has this name.
+     * @throws RS_InvalidOperationException if any consumer still holds a reference.
      */
     void removeMaterial(const std::string &name);
 
@@ -204,18 +211,6 @@ class RS_KernelMaterialManager {
      *        the vision slot dirty so the next commit() frees it.
      */
     void dereferenceMaterial(const std::string &name);
-
-    /**
-     * @brief Reassemble the dirty friction/restitution tables and reconcile the dirty vision slots
-     *        against host state. Run after the texture manager commit() so grid handles resolve.
-     */
-    void commit();
-
-    /**
-     * @brief Materials and properties added or removed since the last commit(), in the order they
-     *        were called.
-     */
-    const std::vector<RS_KernelMaterialManagerPendingCommit> &getPendingCommits() const;
 
     /**
      * @brief Get the use count of a material.
@@ -249,7 +244,10 @@ class RS_KernelMaterialManager {
     ) const;
 
     /**
-     * @brief Remove a material property.
+     * @brief Retire a material property: its name and gid go back now, the property goes at
+     *        commit().
+     * @throws RS_NotFoundException if no property has this name.
+     * @throws RS_InvalidOperationException if its material still holds a reference.
      */
     void removeMaterialProperty(const std::string &property_name);
 
@@ -360,6 +358,35 @@ class RS_KernelMaterialManager {
         std::vector<MaterialVisionOptical> opticals;
     };
 
+    /// A retired material's name entries, held until commit() erases it or rollback() restores it.
+    struct RetiredMaterial {
+        RS_KernelGidRegistration registration;
+        /// Unary property locations of the material, keyed by property name.
+        std::unordered_map<std::string, std::pair<RIndex, std::type_index>> unary_property_locs;
+        /// Pair property locations involving the material, keyed by property name.
+        std::unordered_map<std::string, std::pair<PairKey, std::type_index>> pair_property_locs;
+        /// Registrations of those properties, keyed by property name.
+        std::unordered_map<std::string, RS_KernelGidRegistration> property_registrations;
+    };
+
+    /// A retired unary property, held until commit() drops it or rollback() restores it.
+    struct RetiredUnaryProperty {
+        RIndex material_gid = RS_NULL_INDEX;
+        std::type_index type = std::type_index(typeid(void));
+        /// Slot in its type's vector, so an optical property restores in place.
+        RSize index = 0;
+        UnaryPropertyVariant property;
+        RS_KernelGidRegistration registration;
+    };
+
+    /// A retired pair property, held until commit() drops it or rollback() restores it.
+    struct RetiredPairProperty {
+        PairKey key;
+        std::type_index type = std::type_index(typeid(void));
+        PairPropertyVariant property;
+        RS_KernelGidRegistration registration;
+    };
+
     RS_KernelManager *_kernel_manager = nullptr;
 
     std::unordered_map<std::string, UnaryLutEntry> _unary_lut;
@@ -395,20 +422,47 @@ class RS_KernelMaterialManager {
     /// Target table dimension for the next reassemble.
     RSize _pending_table_dim = 0;
 
-    /// Materials and properties added or removed since the last commit().
-    std::vector<RS_KernelMaterialManagerPendingCommit> _pending_commits;
+    /// Names added since the last commit(), materials and properties, in the order they were added.
+    std::vector<std::string> _added_names;
+    /// Materials retired since the last commit(), keyed by gid.
+    std::unordered_map<RIndex, RetiredMaterial> _retired_materials;
+    /// Unary properties retired since the last commit(), in the order they were retired.
+    std::vector<RetiredUnaryProperty> _retired_unary_properties;
+    /// Pair properties retired since the last commit(), in the order they were retired.
+    std::vector<RetiredPairProperty> _retired_pair_properties;
 
     RSize _current_table_dim = 0;
     float _default_u_static = 0.5f;
     float _default_u_dynamic = 0.5f;
     float _default_restitution = 0.5f;
 
-    /**
-     * @brief Returns whether the name waits for the next commit(), which hides it from a finder.
-     */
-    bool _isNameStaged(const std::string &name) const;
-
     void _createLutTables();
+
+    /**
+     * @brief Drop the name from the added list. Returns whether it was there.
+     */
+    bool _retractAddedName(const std::string &name);
+
+    /**
+     * @brief Erase the material's gid keyed data: its characterization, use count, properties
+     *        and emissive mark.
+     */
+    void _eraseMaterial(RIndex material_gid);
+
+    /**
+     * @brief Move the material's property locations and registrations out of the name maps.
+     */
+    void _takeMaterialProperties(RIndex material_gid, RetiredMaterial &retired);
+
+    /**
+     * @brief Move a unary property out of the property maps, with its location and registration.
+     */
+    RetiredUnaryProperty _takeUnaryProperty(const std::string &property_name);
+
+    /**
+     * @brief Move a pair property out of the property maps, with its location and registration.
+     */
+    RetiredPairProperty _takePairProperty(const std::string &property_name);
 
     /**
      * @brief Resolve the material's optical channels host side into its vision slot.

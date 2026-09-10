@@ -114,7 +114,7 @@ class RS_WorldSession {
      * @brief Queue a component taking ownership of a name once its task succeeds.
      */
     RS_WorldTask _queueTakeOwnership(
-        RSE_WorldSessionRSCType type,
+        RSE_WorldRSCType type,
         const std::string &name,
         const std::string &component_name,
         const RS_WorldTask &task
@@ -124,7 +124,7 @@ class RS_WorldSession {
      * @brief Queue clearing ownership of a name once its task succeeds.
      */
     RS_WorldTask _queueDropOwnership(
-        RSE_WorldSessionRSCType type,
+        RSE_WorldRSCType type,
         const std::string &name,
         const RS_WorldTask &task
     );
@@ -132,7 +132,7 @@ class RS_WorldSession {
     /**
      * @brief Returns the component owning a name, empty when nobody is.
      */
-    std::string _findOwner(RSE_WorldSessionRSCType type, const std::string &name);
+    std::string _findOwner(RSE_WorldRSCType type, const std::string &name);
 
     /**
      * @brief Returns the names a component owns.
@@ -143,7 +143,7 @@ class RS_WorldSession {
     /// One ownership change waiting for its task.
     struct OwnershipChange {
         /// Characterization kind.
-        RSE_WorldSessionRSCType type;
+        RSE_WorldRSCType type;
 
         /// Characterization name.
         std::string name;
@@ -220,7 +220,7 @@ class RS_WorldSession {
      * @brief Queues one change and answers the task that finishes after it is recorded.
      */
     RS_WorldTask _queueChange(
-        RSE_WorldSessionRSCType type,
+        RSE_WorldRSCType type,
         const std::string &name,
         const std::string &component_name,
         const RS_WorldTask &task,
@@ -231,7 +231,7 @@ class RS_WorldSession {
      * @brief Records one change in the database, unless its task failed.
      */
     void _recordChange(
-        RSE_WorldSessionRSCType type,
+        RSE_WorldRSCType type,
         const std::string &name,
         const std::string &component_name,
         const RS_WorldTaskData &data,
@@ -248,7 +248,7 @@ class RS_WorldSession {
      *        core component every name the account owns that no component claims.
      */
     void _loadDatabaseKind(
-        RSE_WorldSessionRSCType type,
+        RSE_WorldRSCType type,
         const std::vector<std::string> &world_names,
         const std::vector<std::string> &owned_names
     );

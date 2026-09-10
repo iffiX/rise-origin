@@ -49,7 +49,7 @@ RS_WorldController &RS_WorldSessionAccess::controller(const std::string &name) {
 
 bool RS_WorldSessionAccess::_hasController(const std::string &name) const {
     if (_scope == RSE_WORLD_SESSION_SCOPE_FULL) return true;
-    return _session->_findOwner(RSE_WORLD_SESSION_RSC_CONTROLLER, name) == _component_name;
+    return _session->_findOwner(RSE_WORLD_RSC_CONTROLLER, name) == _component_name;
 }
 
 }  // namespace rise

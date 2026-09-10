@@ -155,6 +155,29 @@ subclasses holding dials and salt as members and called as `field(grid)`, is an 
 a smuggled callable. The ban targets a bare function, a lambda or a bound method passed as a
 parameter to stand in for an object.
 
+## A local def as the one repeated block
+
+One exception, and it is about reading, not about passing. When a function repeats the same
+block over several members that differ only in kind, a `def` of more than one line written
+inside that function and called right there is the easiest form to read, easier than several
+copies and easier than a private method whose body sits a screen away. Write it, and name it
+like a method: a verb and a noun, two words or more, `gather_records`, never `gather` or
+`f`. It stays local, it is never stored, never passed, and never outlives the function. A
+one-line `lambda` is not this exception; it is either a genuine callback or a comprehension.
+
+```python
+# GOOD, one block over three tables, read once
+def gather_records(managers):
+    for name, manager in managers.items():
+        ...
+        ...
+        ...
+
+gather_records(self._structure_managers)
+gather_records(self._camera_managers)
+gather_records(self._sensor_managers)
+```
+
 ## Mirror the siblings
 
 A new module built next to existing siblings copies the sibling's structure exactly: same

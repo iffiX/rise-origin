@@ -54,6 +54,13 @@ def _make_world(name, records=None, recorders=None):
     )
 
 
+def _make_region_record():
+    """Build the region record that feeds the recorder named rec."""
+    return rs.RSC_RecordVariant(
+        rsc.record.IntersectRegionSphere("region", radius=1.0, target_recorder_reference="rec")
+    )
+
+
 def _make_recorded_world(name, path):
     """Build the same world with a region record feeding one HDF5 recorder."""
     return _make_world(
@@ -80,8 +87,20 @@ def test_removing_a_recorder_mid_write_leaves_a_closed_file():
         assert handle.wait_for_running() is True
         try:
             size = _wait_for_a_written_file(path)
+            # The record is built on the recorder it feeds, so the recorder cannot go while the
+            # record stands; the two go in one transaction, the record first.
+            refused = handle.remove_recorder("rec")
+            refused.wait()
+            assert refused.state() == rs.RSE_WORLD_TASK_FAIL
+            assert "region" in refused.get().value.error
+
+            handle.begin_modification_transaction()
+            record_task = handle.remove_record("region")
             task = handle.remove_recorder("rec")
+            handle.end_modification_transaction()
+            record_task.wait()
             task.wait()
+            assert record_task.state() == rs.RSE_WORLD_TASK_SUCCESS
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
             assert "rec" not in handle.get_world_characterization_names().recorders
             assert handle.is_running() is True
@@ -108,15 +127,22 @@ def test_a_recorder_name_can_be_taken_again_after_it_is_removed():
         assert handle.wait_for_running() is True
         try:
             _wait_for_a_written_file(first)
-            removed = handle.remove_recorder("rec")
-            removed.wait()
-            assert removed.state() == rs.RSE_WORLD_TASK_SUCCESS
-
-            task = handle.add_recorder(
-                rs.RSC_RecorderVariant(rsc.recorder.RecorderHDF5("rec", path=second))
-            )
-            task.wait()
-            assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+            # The record is built on the recorder, so the two go and come back in one
+            # transaction: record, recorder, then the recorder under the same name, then the
+            # record on it again.
+            handle.begin_modification_transaction()
+            tasks = [
+                handle.remove_record("region"),
+                handle.remove_recorder("rec"),
+                handle.add_recorder(
+                    rs.RSC_RecorderVariant(rsc.recorder.RecorderHDF5("rec", path=second))
+                ),
+                handle.add_record(_make_region_record()),
+            ]
+            handle.end_modification_transaction()
+            for task in tasks:
+                task.wait()
+                assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
             assert "rec" in handle.get_world_characterization_names().recorders
             _wait_for_a_written_file(second)
         finally:
@@ -137,18 +163,23 @@ def test_a_recorder_survives_being_added_and_removed_in_a_row():
         try:
             _wait_for_a_written_file(path)
             for index in range(10):
-                removed = handle.remove_recorder("rec")
-                removed.wait()
-                assert removed.state() == rs.RSE_WORLD_TASK_SUCCESS
-                task = handle.add_recorder(
-                    rs.RSC_RecorderVariant(
-                        rsc.recorder.RecorderHDF5(
-                            "rec", path=os.path.join(directory, f"round{index}.h5")
+                handle.begin_modification_transaction()
+                tasks = [
+                    handle.remove_record("region"),
+                    handle.remove_recorder("rec"),
+                    handle.add_recorder(
+                        rs.RSC_RecorderVariant(
+                            rsc.recorder.RecorderHDF5(
+                                "rec", path=os.path.join(directory, f"round{index}.h5")
+                            )
                         )
-                    )
-                )
-                task.wait()
-                assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+                    ),
+                    handle.add_record(_make_region_record()),
+                ]
+                handle.end_modification_transaction()
+                for task in tasks:
+                    task.wait()
+                    assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
             assert handle.is_running() is True
         finally:
             handle.terminate()
@@ -217,11 +248,12 @@ def test_an_entity_a_record_hangs_off_is_removed_only_after_the_record():
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
 
-        # The record holds a reference on the cube, so the cube cannot go first.
+        # The record is built on the cube, so the cube cannot go first, and the refusal names
+        # the record.
         task = handle.remove_entity("cube")
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_FAIL
-        assert "still in use" in task.get().value.error
+        assert "linked_region" in task.get().value.error
         assert "cube" in handle.get_world_characterization_names().entities
         assert handle.is_running() is True
 

@@ -7,11 +7,11 @@
 #include <mutex>
 #include <unordered_map>
 
-#include "rise_origin/core/rs_context.h"
 #include "rise_origin/device/data/rs_value.h"
 #include "rise_origin/logic/vision/rs_vision_denoise_m.h"
 #include "rise_origin/utils/interchange/rs_json.h"
 #include "rise_origin/utils/math/rs_math_expr.h"
+#include "rs_kernel_context.h"
 
 namespace rise {
 
@@ -80,9 +80,9 @@ struct RS_KernelHostData {
  * kernel execution logic is implemented by global functions called by
  * RS_Kernel*Executor::doTimeStep
  */
-template <typename Context = RS_AnyContext>
+template <typename Context = RS_KernelAnyContext>
 struct alignas(8) RS_KernelBase {
-    static_assert(sizeof(Context) <= sizeof(RS_AnyContext), "Context is too big");
+    static_assert(sizeof(Context) <= sizeof(RS_KernelAnyContext), "Context is too big");
     /*
      * Note: the following update functions are designed to be called separately
      * on host and device on their corresponding copy of the kernel
@@ -149,8 +149,7 @@ struct alignas(8) RS_KernelBase {
 
     [[nodiscard]] RBigFloat getHostDt() const { return host_data->runtime_states.dt; }
 
-    [[nodiscard]] RBigFloat getHostTimeSinceLastOperation(
-        RSE_KernelUpdateOperation operation
+    [[nodiscard]] RBigFloat getHostTimeSinceLastOperation(RSE_KernelUpdateOperation operation
     ) const {
         return host_data->runtime_states.last_update_passed_time[operation];
     }
@@ -303,7 +302,7 @@ struct alignas(8) RS_KernelBase {
     using ContextType = Context;
 
     // Data structure that holds info for voxels, links, materials
-    // It is always at the end, so we can cast the RS_AnyContext to desired context
+    // It is always at the end, so we can cast the RS_KernelAnyContext to desired context
     RSE_FloatType ctx_accuracy = RSE_FLOAT_32;
     Context ctx;
 };
@@ -312,14 +311,18 @@ using RS_Kernel = RS_KernelBase<>;
 
 template <typename Function>
 void castKernelPtrAndCall(RS_Kernel* kernel, Function function) {
-    static_assert(sizeof(RS_Context<RSE_FLOAT_32>) <= sizeof(RS_AnyContext), "Context is too big");
-    static_assert(sizeof(RS_Context<RSE_FLOAT_64>) <= sizeof(RS_AnyContext), "Context is too big");
+    static_assert(
+        sizeof(RS_KernelContext<RSE_FLOAT_32>) <= sizeof(RS_KernelAnyContext), "Context is too big"
+    );
+    static_assert(
+        sizeof(RS_KernelContext<RSE_FLOAT_64>) <= sizeof(RS_KernelAnyContext), "Context is too big"
+    );
     switch (kernel->ctx_accuracy) {
         case RSE_FLOAT_32:
-            function(&kernel->castAsContextType<RS_Context<RSE_FLOAT_32>>());
+            function(&kernel->castAsContextType<RS_KernelContext<RSE_FLOAT_32>>());
             break;
         case RSE_FLOAT_64:
-            function(&kernel->castAsContextType<RS_Context<RSE_FLOAT_64>>());
+            function(&kernel->castAsContextType<RS_KernelContext<RSE_FLOAT_64>>());
             break;
         default:
             RS_THROW(RS_InvalidArgumentException("Invalid kernel type"));

@@ -9,9 +9,6 @@ using namespace std;
 
 namespace rise {
 
-/*****************************************************************
- * RS_KernelFloorManager
- *****************************************************************/
 RS_KernelFloorManager::RS_KernelFloorManager(
     RS_KernelManager* kernel_manager,
     const SupportedRSC& floor_rsc
@@ -121,23 +118,19 @@ void RS_KernelFloorManager::decommit() {
     }
 }
 
+void RS_KernelFloorManager::retire() { _material_reference = RS_KernelMaterialReference(); }
+
+void RS_KernelFloorManager::unretire() {
+    std::string material_reference =
+        _rsc.visit([](auto& c) -> std::string { return c.material_reference; });
+    _material_reference = RS_KernelMaterialReference(_kernel_manager, material_reference);
+}
+
 void RS_KernelFloorManager::freeze() { _is_frozen = true; }
 
 void RS_KernelFloorManager::unfreeze() { _is_frozen = false; }
 
 bool RS_KernelFloorManager::isFrozen() const { return _is_frozen; }
-
-void RS_KernelFloorManager::reference() { _use_count += 1; }
-
-void RS_KernelFloorManager::dereference() {
-    if (_use_count == 0) {
-        RS_LOG(_kernel_manager->getLogger(), error, "Floor use_count underflow on dereference.");
-        return;
-    }
-    _use_count -= 1;
-}
-
-RSize RS_KernelFloorManager::getUseCount() const { return _use_count; }
 
 const RS_KernelFloorManager::SupportedRSC& RS_KernelFloorManager::getRSC() const { return _rsc; }
 
@@ -348,46 +341,6 @@ std::vector<logic::RS_MeshTriangleMem> RS_KernelFloorManager::_generateArrayFloo
         }
     }
     return triangles;
-}
-
-/*****************************************************************
- * RS_KernelFloorReference
- *****************************************************************/
-RS_KernelFloorReference::RS_KernelFloorReference(RS_KernelManager* kernel_manager)
-    : _kernel_manager(kernel_manager) {
-    auto& floor = _kernel_manager->getKernelFloorManager();
-    if (!floor) {
-        RS_THROW(
-            RS_InvalidCharacterizationException("Floor is not registered in the kernel manager")
-        );
-    }
-    floor->reference();
-}
-
-RS_KernelFloorReference::~RS_KernelFloorReference() { _release(); }
-
-RS_KernelFloorReference::RS_KernelFloorReference(RS_KernelFloorReference&& other) noexcept
-    : _kernel_manager(other._kernel_manager) {
-    other._kernel_manager = nullptr;
-}
-
-RS_KernelFloorReference& RS_KernelFloorReference::operator=(
-    RS_KernelFloorReference&& other
-) noexcept {
-    if (this != &other) {
-        _release();
-        _kernel_manager = other._kernel_manager;
-        other._kernel_manager = nullptr;
-    }
-    return *this;
-}
-
-void RS_KernelFloorReference::_release() {
-    if (_kernel_manager == nullptr) return;
-    if (auto& floor = _kernel_manager->getKernelFloorManager()) {
-        floor->dereference();
-    }
-    _kernel_manager = nullptr;
 }
 
 }  // namespace rise

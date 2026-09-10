@@ -181,6 +181,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "name",
             &RSPY_WorldHandle::name,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Name of the world this handle controls.
         )doc"
@@ -188,6 +189,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "get_info",
             &RSPY_WorldHandle::get_info,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("info_name"),
             R"doc(
             Query a named piece of world or system info as a string.
@@ -218,6 +220,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "is_pending",
             &RSPY_WorldHandle::is_pending,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             True while the world is uninitialized or initializing.
         )doc"
@@ -225,6 +228,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "is_running",
             &RSPY_WorldHandle::is_running,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             True while the world is running.
         )doc"
@@ -232,6 +236,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "is_paused",
             &RSPY_WorldHandle::is_paused,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             True while the world is paused.
         )doc"
@@ -239,6 +244,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "is_end",
             &RSPY_WorldHandle::is_end,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             True once the world has ended, terminated or errored.
         )doc"
@@ -246,6 +252,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "pause",
             &RSPY_WorldHandle::pause,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Request the world pause.
         )doc"
@@ -253,6 +260,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "resume",
             &RSPY_WorldHandle::resume,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Request the world resume.
         )doc"
@@ -260,6 +268,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "terminate",
             &RSPY_WorldHandle::terminate,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Request the world terminate.
         )doc"
@@ -267,6 +276,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "get_status",
             &RSPY_WorldHandle::get_status,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Current world status.
         )doc"
@@ -274,6 +284,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "wait_for_running",
             &RSPY_WorldHandle::wait_for_running,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Block until the world is running; false if it ended first.
         )doc"
@@ -281,6 +292,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "wait_for_end",
             &RSPY_WorldHandle::wait_for_end,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Block until the world ends.
         )doc"
@@ -288,6 +300,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "wait_for_status_change",
             &RSPY_WorldHandle::wait_for_status_change,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("last_status"),
             R"doc(
             Block until the status differs from last_status, then return the status it reached.
@@ -299,6 +312,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "get_newest_message_index",
             &RSPY_WorldHandle::get_newest_message_index,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Index of the newest message in the log, or RS_NULL_BIG_INDEX when empty.
         )doc"
@@ -306,6 +320,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "get_oldest_message_index",
             &RSPY_WorldHandle::get_oldest_message_index,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Index of the oldest retained message; a cursor below it has missed entries.
         )doc"
@@ -313,6 +328,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "get_messages_matching",
             &RSPY_WorldHandle::get_messages_matching,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("max_count") = RS_MAX_SIZE,
             nb::arg("oldest_index") = 0,
             nb::arg("newest_index") = RS_NULL_BIG_INDEX,
@@ -332,6 +348,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "wait_for_message",
             &RSPY_WorldHandle::wait_for_message,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("level") = RSE_WORLD_MESSAGE_INFO,
             R"doc(
             Block until the next message at severity >= level, then return it.
@@ -343,6 +360,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "get_message_buffer_size",
             &RSPY_WorldHandle::get_message_buffer_size,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Number of entries the message log retains.
         )doc"
@@ -350,6 +368,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "set_message_buffer_size",
             &RSPY_WorldHandle::set_message_buffer_size,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("max_messages"),
             R"doc(
             Set the number of entries the message log retains; shrinking evicts the oldest.
@@ -361,6 +380,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "begin_modification_transaction",
             &RSPY_WorldHandle::begin_modification_transaction,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Open a modification transaction framing subsequent mutations.
 
@@ -371,6 +391,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "end_modification_transaction",
             &RSPY_WorldHandle::end_modification_transaction,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Close the current modification transaction.
         )doc"
@@ -378,6 +399,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "get_world",
             &RSPY_WorldHandle::get_world,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Snapshot the world as an RSC_World characterization, its recorders and controllers
             among them.
@@ -386,6 +408,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "get_world_characterization_names",
             &RSPY_WorldHandle::get_world_characterization_names,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             List the names of every characterization in the world.
         )doc"
@@ -393,6 +416,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "get_modifiable_characterization_names",
             &RSPY_WorldHandle::get_modifiable_characterization_names,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             List the names of the characterizations this handle may modify.
         )doc"
@@ -400,6 +424,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "get_owned_characterization_names",
             &RSPY_WorldHandle::get_owned_characterization_names,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             List the names of the characterizations the account behind this handle holds.
         )doc"
@@ -407,6 +432,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "set_simulation",
             &RSPY_WorldHandle::set_simulation,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("simulation"),
             R"doc(
             Apply a new simulation sub-characterization.
@@ -418,6 +444,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "add_resource",
             &RSPY_WorldHandle::add_resource,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("resource"),
             R"doc(
             Add a resource.
@@ -429,6 +456,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "remove_resource",
             &RSPY_WorldHandle::remove_resource,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Remove the named resource.
@@ -440,6 +468,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_resource",
             &RSPY_WorldHandle::find_resource,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Re-emit the named resource's characterization.
@@ -454,6 +483,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_resource_gid",
             &RSPY_WorldHandle::find_resource_gid,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Resolve a resource name to its global id, or RS_NULL_INDEX if absent.
@@ -465,6 +495,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_resource_name",
             &RSPY_WorldHandle::find_resource_name,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("gid"),
             R"doc(
             Resolve a global id to its resource name, or empty if absent.
@@ -476,6 +507,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "add_essence",
             &RSPY_WorldHandle::add_essence,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("essence"),
             R"doc(
             Add an essence.
@@ -487,6 +519,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "update_essence",
             &RSPY_WorldHandle::update_essence,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             nb::arg("essence"),
             R"doc(
@@ -500,6 +533,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "remove_essence",
             &RSPY_WorldHandle::remove_essence,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Remove the named essence.
@@ -511,6 +545,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_essence",
             &RSPY_WorldHandle::find_essence,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Re-emit the named essence's characterization.
@@ -525,6 +560,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_essence_gid",
             &RSPY_WorldHandle::find_essence_gid,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Resolve an essence name to its global id, or RS_NULL_INDEX if absent.
@@ -536,6 +572,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_essence_name",
             &RSPY_WorldHandle::find_essence_name,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("gid"),
             R"doc(
             Resolve a global id to its essence name, or empty if absent.
@@ -547,6 +584,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "add_entity",
             &RSPY_WorldHandle::add_entity,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("entity"),
             R"doc(
             Add an entity.
@@ -558,6 +596,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "remove_entity",
             &RSPY_WorldHandle::remove_entity,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Remove the named entity.
@@ -569,6 +608,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "freeze_entity",
             &RSPY_WorldHandle::freeze_entity,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Freeze the named entity so it stops simulating or rendering while staying present.
@@ -580,6 +620,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "unfreeze_entity",
             &RSPY_WorldHandle::unfreeze_entity,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Unfreeze the named entity so it resumes simulating or rendering.
@@ -591,6 +632,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "is_entity_frozen",
             &RSPY_WorldHandle::is_entity_frozen,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Whether the named entity is currently frozen.
@@ -602,6 +644,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_entity",
             &RSPY_WorldHandle::find_entity,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Re-emit the named entity's characterization.
@@ -616,6 +659,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_entity_gid",
             &RSPY_WorldHandle::find_entity_gid,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Resolve an entity name to its global id, or RS_NULL_INDEX if absent.
@@ -627,6 +671,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_entity_name",
             &RSPY_WorldHandle::find_entity_name,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("gid"),
             R"doc(
             Resolve a global id to its entity name, or empty if absent.
@@ -638,6 +683,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "add_record",
             &RSPY_WorldHandle::add_record,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("record"),
             R"doc(
             Add a record.
@@ -649,6 +695,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "remove_record",
             &RSPY_WorldHandle::remove_record,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Remove the named record.
@@ -660,6 +707,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_record",
             &RSPY_WorldHandle::find_record,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Re-emit the named record's characterization.
@@ -674,6 +722,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_record_gid",
             &RSPY_WorldHandle::find_record_gid,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Resolve a record name to its global id, or RS_NULL_INDEX if absent.
@@ -685,6 +734,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_record_name",
             &RSPY_WorldHandle::find_record_name,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("gid"),
             R"doc(
             Resolve a global id to its record name, or empty if absent.
@@ -696,6 +746,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "add_signal",
             &RSPY_WorldHandle::add_signal,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("signal"),
             R"doc(
             Add a signal.
@@ -707,6 +758,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "remove_signal",
             &RSPY_WorldHandle::remove_signal,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Remove the named signal.
@@ -718,6 +770,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_signal",
             &RSPY_WorldHandle::find_signal,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Re-emit the named signal's characterization.
@@ -732,6 +785,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_signal_gid",
             &RSPY_WorldHandle::find_signal_gid,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Resolve a signal name to its global id, or RS_NULL_INDEX if absent.
@@ -743,6 +797,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_signal_name",
             &RSPY_WorldHandle::find_signal_name,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("gid"),
             R"doc(
             Resolve a global id to its signal name, or empty if absent.
@@ -754,6 +809,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "add_recorder",
             &RSPY_WorldHandle::add_recorder,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("recorder"),
             R"doc(
             Add a recorder.
@@ -765,6 +821,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "remove_recorder",
             &RSPY_WorldHandle::remove_recorder,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Remove the named recorder.
@@ -776,6 +833,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_recorder",
             &RSPY_WorldHandle::find_recorder,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Re-emit the named recorder's characterization.
@@ -790,6 +848,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_recorder_gid",
             &RSPY_WorldHandle::find_recorder_gid,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Resolve a recorder name to its global id, or RS_NULL_INDEX if absent.
@@ -801,6 +860,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_recorder_name",
             &RSPY_WorldHandle::find_recorder_name,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("gid"),
             R"doc(
             Resolve a global id to its recorder name, or empty if absent.
@@ -812,6 +872,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "add_controller",
             &RSPY_WorldHandle::add_controller,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("controller"),
             R"doc(
             Add a controller.
@@ -823,6 +884,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "remove_controller",
             &RSPY_WorldHandle::remove_controller,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Remove the named controller.
@@ -834,6 +896,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_controller",
             &RSPY_WorldHandle::find_controller,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Re-emit the named controller's characterization.
@@ -848,6 +911,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_controller_gid",
             &RSPY_WorldHandle::find_controller_gid,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
             Resolve a controller name to its global id, or RS_NULL_INDEX if absent.
@@ -859,6 +923,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
         .def(
             "find_controller_name",
             &RSPY_WorldHandle::find_controller_name,
+            nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("gid"),
             R"doc(
             Resolve a global id to its controller name, or empty if absent.

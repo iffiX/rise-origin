@@ -15,10 +15,12 @@
 #include <utility>
 #include <vector>
 
-#include "core/user/rs_world_user_data.h"
+#include "rise_origin/core/common/rs_world_object_group_copy.h"
 #include "rise_origin/core/common/rs_world_record_metadata.h"
 #include "rise_origin/core/common/rs_world_signal_metadata.h"
+#include "rise_origin/core/handle/rs_world_user_handle.h"
 #include "rise_origin/core/rs_world_controller.h"
+#include "rise_origin/core/supervisor/rs_world_supervisor_user.h"
 #include "rise_origin/rsc/rsc_simulation.h"
 #include "rise_origin/utils/memory/rs_nd_memory.h"
 #include "rise_origin/utils/rs_def.h"
@@ -71,9 +73,9 @@ class RS_WorldRemoteServerSession {
     void init();
 
     /**
-     * @brief Takes the account this client connected under and what kind of account it is.
+     * @brief Takes the user this client connected as, and opens its handle on the world.
      */
-    void start(const std::string &user_name, RSE_WorldUserType user_type);
+    void start(std::shared_ptr<RS_WorldSupervisorUser> user);
 
     /**
      * @brief Marks the session gone and wakes the step waiting on it.
@@ -96,14 +98,20 @@ class RS_WorldRemoteServerSession {
     [[nodiscard]] RBigIndex getId() const;
 
     /**
-     * @brief Returns the account this client connected under, empty until it is admitted.
+     * @brief Returns the user this client connected as, empty until it is admitted.
      */
-    [[nodiscard]] const std::string &getUserName() const;
+    [[nodiscard]] std::string getUserName() const;
 
     /**
-     * @brief Returns what kind of account this client connected under.
+     * @brief Returns what kind of user this client connected as.
      */
     [[nodiscard]] RSE_WorldUserType getUserType() const;
+
+    /**
+     * @brief Returns this user's handle on the world, which every handle call of the client runs
+     *        on.
+     */
+    [[nodiscard]] const std::shared_ptr<RS_WorldUserHandle> &getHandle() const;
 
     /*****************************************************************
      * Control, called by the world thread
@@ -232,11 +240,11 @@ class RS_WorldRemoteServerSession {
     /// This client's codec.
     RS_RemoteControlCodec _codec;
 
-    /// Account this client connected under.
-    std::string _user_name;
+    /// User this client connected as.
+    std::shared_ptr<RS_WorldSupervisorUser> _user;
 
-    /// What kind of account this client connected under.
-    RSE_WorldUserType _user_type = RSE_WORLD_USER_TYPE_REGULAR;
+    /// This user's handle on the world.
+    std::shared_ptr<RS_WorldUserHandle> _handle;
 
     /// Whether the session is still live.
     std::atomic<bool> _is_connected{false};
@@ -327,20 +335,6 @@ class RS_WorldRemoteServerSession {
      *        is overwritten is the oldest of what nobody read yet.
      */
     static RIndex _takeWritablePackIndex(Pack (&packs)[2]);
-
-    /**
-     * @brief Returns the bytes one record or signal takes, rounded up to its alignment.
-     */
-    template <typename Variant>
-    static RBigSize _getGroupSize(const Variant &group, RBigSize align_size);
-
-    /**
-     * @brief Lays one record or signal over the given memory and copies every byte into it.
-     * @details A record is not always one block, since its objects can come from different buffers,
-     * so the root head and each object are copied one at a time.
-     */
-    template <typename Variant>
-    static void _copyGroup(const Variant &source, Variant &target, const RS_MemoryPtr &memory);
 };
 
 }  // namespace rise

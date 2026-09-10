@@ -9,6 +9,7 @@
 #include "rise_origin/utils/data/rs_variant.h"
 #include "rise_origin/utils/memory/rs_memory.h"
 #include "rise_origin/utils/rs_def.h"
+#include "rs_kernel_data_manager.h"
 #include "rs_kernel_gid_registration.h"
 #include "rs_kernel_structure_voxel_manager.h"
 
@@ -19,7 +20,7 @@ class RS_KernelManager;
 /**
  * @brief Manager for a single transform signal.
  */
-class RS_KernelTransformManager {
+class RS_KernelTransformManager : public RS_KernelDataManager {
    public:
     using SupportedRSC = RS_Variant<rsc::RSC_Transform>;
 
@@ -33,12 +34,22 @@ class RS_KernelTransformManager {
     /**
      * @brief Commit the built signal to the kernel context.
      */
-    void commit();
+    void commit() override;
 
     /**
      * @brief Decommit the signal from the kernel context.
      */
-    void decommit();
+    void decommit() override;
+
+    /**
+     * @brief Retire the signal's name and structure reference.
+     */
+    void retire() override;
+
+    /**
+     * @brief Unretire the signal's name and structure reference.
+     */
+    void unretire() override;
 
     /**
      * @brief True iff a controllable signal value is present (true once
@@ -78,6 +89,11 @@ class RS_KernelTransformManager {
     std::string getSignalName() const;
 
     /**
+     * @brief Name of the controller that drives this signal.
+     */
+    std::string getSignalControllerName() const;
+
+    /**
      * @brief Name of the structure this transform targets.
      */
     std::string getStructureName() const;
@@ -96,7 +112,8 @@ class RS_KernelTransformManager {
     RS_KernelManager *_kernel_manager = nullptr;
     std::unique_ptr<RS_MemoryScopedProvider> _scoped_device_provider;
 
-    RS_KernelStructureVoxelReference _structure_reference;
+    /// Gid of the structure the signal is bound to.
+    RIndex _structure_gid = RS_NULL_INDEX;
     RS_KernelGidRegistration _signal_registration;
 
     bool _is_kernel_data_inited = false;

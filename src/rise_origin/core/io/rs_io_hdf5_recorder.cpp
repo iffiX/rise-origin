@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Muhan Li (iffi/iffiX)
 
-#include "rs_world_hdf5_recorder.h"
+#include "rs_io_hdf5_recorder.h"
+
+#include <type_traits>
 
 #include "rise_origin/utils/rs_exception.h"
 
@@ -13,7 +15,7 @@ namespace HF = HighFive;
 
 namespace rise {
 
-RS_WorldHDF5Recorder::RS_WorldHDF5Recorder(const string &name, const string &file_path)
+RS_IOHDF5Recorder::RS_IOHDF5Recorder(const string &name, const string &file_path)
     : _name(name) {
     HF::FileAccessProps file_access_props;
     file_access_props.add(HF::FileVersionBounds(H5F_LIBVER_V110, H5F_LIBVER_LATEST));
@@ -28,11 +30,45 @@ RS_WorldHDF5Recorder::RS_WorldHDF5Recorder(const string &name, const string &fil
     H5Fstart_swmr_write(_hdf5_file->getId());
 }
 
-string RS_WorldHDF5Recorder::getName() const { return _name; }
+string RS_IOHDF5Recorder::getName() const { return _name; }
 
-void RS_WorldHDF5Recorder::start() {}
+void RS_IOHDF5Recorder::start() {}
 
-void RS_WorldHDF5Recorder::syncStructureVoxelRecords(
+void RS_IOHDF5Recorder::writeRecords(
+    const std::string &name,
+    const std::vector<RS_WorldRecordVariant> &records
+) {
+    if (records.empty()) return;
+    records[0].visit([&](const auto &first) {
+        using Record = std::decay_t<decltype(first)>;
+        std::vector<Record> frames;
+        frames.reserve(records.size());
+        for (const auto &record : records) frames.push_back(record.as<Record>());
+        if constexpr (std::is_same_v<Record, RS_WorldStructureVoxelRecord>) {
+            _writeStructureVoxelRecords(name, frames);
+        } else if constexpr (std::is_same_v<Record, RS_WorldCameraPerspectiveRecord>) {
+            _writeCameraPerspectiveRecords(name, frames);
+        } else if constexpr (std::is_same_v<Record, RS_WorldRaySensorRecord>) {
+            _writeRaySensorRecords(name, frames);
+        } else if constexpr (std::is_same_v<Record, RS_WorldIntersectRegionRecord>) {
+            _writeIntersectRegionRecords(name, frames);
+        }
+    });
+}
+
+void RS_IOHDF5Recorder::finish() {
+    if (!_hdf5_file) return;
+    _hdf5_file->flush();
+    // Every group holds an id into the file, so they must be cleaned before closing the file.
+    _structure_record_data.clear();
+    _camera_record_data.clear();
+    _ray_sensor_record_data.clear();
+    _intersect_region_record_data.clear();
+    _entity_root_group.reset();
+    _hdf5_file.reset();
+}
+
+void RS_IOHDF5Recorder::_writeStructureVoxelRecords(
     const std::string &name,
     const std::vector<RS_WorldStructureVoxelRecord> &records
 ) {
@@ -55,7 +91,7 @@ void RS_WorldHDF5Recorder::syncStructureVoxelRecords(
     }
 }
 
-void RS_WorldHDF5Recorder::syncCameraPerspectiveRecords(
+void RS_IOHDF5Recorder::_writeCameraPerspectiveRecords(
     const std::string &name,
     const std::vector<RS_WorldCameraPerspectiveRecord> &records
 ) {
@@ -92,7 +128,7 @@ void RS_WorldHDF5Recorder::syncCameraPerspectiveRecords(
     }
 }
 
-void RS_WorldHDF5Recorder::syncRaySensorRecords(
+void RS_IOHDF5Recorder::_writeRaySensorRecords(
     const std::string &name,
     const std::vector<RS_WorldRaySensorRecord> &records
 ) {
@@ -130,7 +166,7 @@ void RS_WorldHDF5Recorder::syncRaySensorRecords(
     }
 }
 
-void RS_WorldHDF5Recorder::syncIntersectRegionRecords(
+void RS_IOHDF5Recorder::_writeIntersectRegionRecords(
     const std::string &name,
     const std::vector<RS_WorldIntersectRegionRecord> &records
 ) {
@@ -145,19 +181,7 @@ void RS_WorldHDF5Recorder::syncIntersectRegionRecords(
     }
 }
 
-void RS_WorldHDF5Recorder::finish() {
-    if (!_hdf5_file) return;
-    _hdf5_file->flush();
-    // Every group holds an id into the file, so they must be cleaned before closing the file.
-    _structure_record_data.clear();
-    _camera_record_data.clear();
-    _ray_sensor_record_data.clear();
-    _intersect_region_record_data.clear();
-    _entity_root_group.reset();
-    _hdf5_file.reset();
-}
-
-RS_WorldHDF5Recorder::StructureRecordData &RS_WorldHDF5Recorder::_createOrGetStructureRecordData(
+RS_IOHDF5Recorder::StructureRecordData &RS_IOHDF5Recorder::_createOrGetStructureRecordData(
     const std::string &structure_name,
     bool has_voxel,
     bool has_link,
@@ -269,7 +293,7 @@ RS_WorldHDF5Recorder::StructureRecordData &RS_WorldHDF5Recorder::_createOrGetStr
     return _structure_record_data[structure_name];
 }
 
-RS_WorldHDF5Recorder::CameraRecordData &RS_WorldHDF5Recorder::_createOrGetCameraRecordData(
+RS_IOHDF5Recorder::CameraRecordData &RS_IOHDF5Recorder::_createOrGetCameraRecordData(
     const std::string &camera_name,
     RSize width,
     RSize height,
@@ -364,7 +388,7 @@ RS_WorldHDF5Recorder::CameraRecordData &RS_WorldHDF5Recorder::_createOrGetCamera
     return _camera_record_data[camera_name];
 }
 
-RS_WorldHDF5Recorder::RaySensorRecordData &RS_WorldHDF5Recorder::_createOrGetRaySensorRecordData(
+RS_IOHDF5Recorder::RaySensorRecordData &RS_IOHDF5Recorder::_createOrGetRaySensorRecordData(
     const std::string &sensor_name,
     RSize ray_num,
     bool has_hit,
@@ -452,8 +476,8 @@ RS_WorldHDF5Recorder::RaySensorRecordData &RS_WorldHDF5Recorder::_createOrGetRay
     return _ray_sensor_record_data[sensor_name];
 }
 
-RS_WorldHDF5Recorder::IntersectRegionRecordData &
-RS_WorldHDF5Recorder::_createOrGetIntersectRegionRecordData(const std::string &region_name) {
+RS_IOHDF5Recorder::IntersectRegionRecordData &
+RS_IOHDF5Recorder::_createOrGetIntersectRegionRecordData(const std::string &region_name) {
     if (_intersect_region_record_data.find(region_name) != _intersect_region_record_data.end()) {
         return _intersect_region_record_data[region_name];
     }
@@ -486,7 +510,7 @@ RS_WorldHDF5Recorder::_createOrGetIntersectRegionRecordData(const std::string &r
     return _intersect_region_record_data[region_name];
 }
 
-void RS_WorldHDF5Recorder::_writeStructureVoxelFrame(
+void RS_IOHDF5Recorder::_writeStructureVoxelFrame(
     StructureRecordData &d,
     const RS_WorldStructureRecordBase::Voxel &v
 ) {
@@ -587,7 +611,7 @@ void RS_WorldHDF5Recorder::_writeStructureVoxelFrame(
     d.voxel_offset += v_num;
 }
 
-void RS_WorldHDF5Recorder::_writeStructureLinkFrame(
+void RS_IOHDF5Recorder::_writeStructureLinkFrame(
     StructureRecordData &d,
     const RS_WorldStructureRecordBase::Link &l
 ) {
@@ -627,7 +651,7 @@ void RS_WorldHDF5Recorder::_writeStructureLinkFrame(
     d.link_offset += l_num;
 }
 
-void RS_WorldHDF5Recorder::_writeStructureRigidBodyFrame(
+void RS_IOHDF5Recorder::_writeStructureRigidBodyFrame(
     StructureRecordData &d,
     const RS_WorldStructureRecordBase::RigidBody &rb
 ) {
@@ -694,7 +718,7 @@ void RS_WorldHDF5Recorder::_writeStructureRigidBodyFrame(
     d.rigid_body_offset += rb_num;
 }
 
-void RS_WorldHDF5Recorder::_writeStructureJointFrame(
+void RS_IOHDF5Recorder::_writeStructureJointFrame(
     StructureRecordData &d,
     const RS_WorldStructureRecordBase::Joint &j
 ) {
@@ -788,7 +812,7 @@ void RS_WorldHDF5Recorder::_writeStructureJointFrame(
     d.joint_offset += j_num;
 }
 
-void RS_WorldHDF5Recorder::_writeCameraRgbFrame(
+void RS_IOHDF5Recorder::_writeCameraRgbFrame(
     CameraRecordData &d,
     const RS_WorldCameraRecordBase::RGB &rgb
 ) {
@@ -802,7 +826,7 @@ void RS_WorldHDF5Recorder::_writeCameraRgbFrame(
         .write_raw(reinterpret_cast<uint8_t *>(rgb.pixel));
 }
 
-void RS_WorldHDF5Recorder::_writeCameraDepthFrame(
+void RS_IOHDF5Recorder::_writeCameraDepthFrame(
     CameraRecordData &d,
     const RS_WorldCameraRecordBase::Depth &depth
 ) {
@@ -816,7 +840,7 @@ void RS_WorldHDF5Recorder::_writeCameraDepthFrame(
         .write_raw(reinterpret_cast<float *>(depth.pixel));
 }
 
-void RS_WorldHDF5Recorder::_writeCameraNormalFrame(
+void RS_IOHDF5Recorder::_writeCameraNormalFrame(
     CameraRecordData &d,
     const RS_WorldCameraRecordBase::Normal &normal
 ) {
@@ -830,7 +854,7 @@ void RS_WorldHDF5Recorder::_writeCameraNormalFrame(
         .write_raw(reinterpret_cast<float *>(normal.pixel));
 }
 
-void RS_WorldHDF5Recorder::_writeCameraMotionFrame(
+void RS_IOHDF5Recorder::_writeCameraMotionFrame(
     CameraRecordData &d,
     const RS_WorldCameraRecordBase::Motion &motion
 ) {
@@ -844,7 +868,7 @@ void RS_WorldHDF5Recorder::_writeCameraMotionFrame(
         .write_raw(reinterpret_cast<float *>(motion.pixel));
 }
 
-void RS_WorldHDF5Recorder::_writeCameraEntityInfoFrame(
+void RS_IOHDF5Recorder::_writeCameraEntityInfoFrame(
     CameraRecordData &d,
     const RS_WorldCameraRecordBase::EntityInfo &entity_info
 ) {
@@ -866,7 +890,7 @@ void RS_WorldHDF5Recorder::_writeCameraEntityInfoFrame(
         .write_raw(entity_info.entity_gid);
 }
 
-void RS_WorldHDF5Recorder::_writeCameraStateFrame(
+void RS_IOHDF5Recorder::_writeCameraStateFrame(
     CameraRecordData &d,
     const RS_WorldCameraRecordBase::State &camera_state
 ) {
@@ -913,7 +937,7 @@ void RS_WorldHDF5Recorder::_writeCameraStateFrame(
     fov_dataset.select({offset}, {1}).write_raw(camera_state.field_of_view);
 }
 
-void RS_WorldHDF5Recorder::_writeRaySensorHitFrame(
+void RS_IOHDF5Recorder::_writeRaySensorHitFrame(
     RaySensorRecordData &d,
     const RS_WorldRaySensorRecordBase::Hit &hit
 ) {
@@ -925,7 +949,7 @@ void RS_WorldHDF5Recorder::_writeRaySensorHitFrame(
     );
 }
 
-void RS_WorldHDF5Recorder::_writeRaySensorEntityInfoFrame(
+void RS_IOHDF5Recorder::_writeRaySensorEntityInfoFrame(
     RaySensorRecordData &d,
     const RS_WorldRaySensorRecordBase::EntityInfo &entity_info
 ) {
@@ -940,7 +964,7 @@ void RS_WorldHDF5Recorder::_writeRaySensorEntityInfoFrame(
     );
 }
 
-void RS_WorldHDF5Recorder::_writeRaySensorEntityDetailFrame(
+void RS_IOHDF5Recorder::_writeRaySensorEntityDetailFrame(
     RaySensorRecordData &d,
     const RS_WorldRaySensorRecordBase::EntityDetail &entity_detail
 ) {
@@ -950,7 +974,7 @@ void RS_WorldHDF5Recorder::_writeRaySensorEntityDetailFrame(
     _appendToGroupNd(d.entity_detail_group, "voxel_sid", entity_detail.voxel_sid, rn, 1);
 }
 
-void RS_WorldHDF5Recorder::_writeRaySensorMaterialFrame(
+void RS_IOHDF5Recorder::_writeRaySensorMaterialFrame(
     RaySensorRecordData &d,
     const RS_WorldRaySensorRecordBase::Material &material
 ) {
@@ -959,7 +983,7 @@ void RS_WorldHDF5Recorder::_writeRaySensorMaterialFrame(
     _appendToGroupNd(d.material_group, "emission", material.emission, rn, 1);
 }
 
-void RS_WorldHDF5Recorder::_writeRaySensorNormalFrame(
+void RS_IOHDF5Recorder::_writeRaySensorNormalFrame(
     RaySensorRecordData &d,
     const RS_WorldRaySensorRecordBase::Normal &normal
 ) {
@@ -968,7 +992,7 @@ void RS_WorldHDF5Recorder::_writeRaySensorNormalFrame(
     );
 }
 
-void RS_WorldHDF5Recorder::_writeRaySensorVelocityFrame(
+void RS_IOHDF5Recorder::_writeRaySensorVelocityFrame(
     RaySensorRecordData &d,
     const RS_WorldRaySensorRecordBase::Velocity &velocity
 ) {
@@ -978,7 +1002,7 @@ void RS_WorldHDF5Recorder::_writeRaySensorVelocityFrame(
     _appendToGroupNd(d.velocity_group, "v_radial", velocity.v_radial, rn, 1);
 }
 
-void RS_WorldHDF5Recorder::_writeRaySensorStateFrame(
+void RS_IOHDF5Recorder::_writeRaySensorStateFrame(
     RaySensorRecordData &d,
     const RS_WorldRaySensorRecordBase::State &sensor_state
 ) {
@@ -995,8 +1019,8 @@ void RS_WorldHDF5Recorder::_writeRaySensorStateFrame(
     _appendToGroupNd(d.sensor_state_group, "orientation", orientation_buf, 1, 4);
 }
 
-void RS_WorldHDF5Recorder::_writeIntersectRegionMembershipFrame(
-    RS_WorldHDF5Recorder::IntersectRegionRecordData &d,
+void RS_IOHDF5Recorder::_writeIntersectRegionMembershipFrame(
+    RS_IOHDF5Recorder::IntersectRegionRecordData &d,
     const RS_WorldIntersectRegionRecordBase::Membership &m
 ) {
     RBigSize m_num = m.object_num;
@@ -1014,7 +1038,7 @@ void RS_WorldHDF5Recorder::_writeIntersectRegionMembershipFrame(
 }
 
 template <typename T>
-void RS_WorldHDF5Recorder::_appendToGroupNd(
+void RS_IOHDF5Recorder::_appendToGroupNd(
     shared_ptr<HighFive::Group> &group,
     const std::string &dataset_name,
     T *data,

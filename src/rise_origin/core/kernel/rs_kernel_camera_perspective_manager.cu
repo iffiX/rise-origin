@@ -14,10 +14,6 @@ using namespace rise::logic;
 using namespace rise::device;
 
 namespace rise {
-
-/*****************************************************************
- * RS_KernelCameraPerspectiveManager
- *****************************************************************/
 RS_KernelCameraPerspectiveManager::RS_KernelCameraPerspectiveManager(
     RS_KernelManager* kernel_manager,
     const SupportedRSC& camera_rsc
@@ -77,8 +73,7 @@ RS_KernelCameraPerspectiveManager::RS_KernelCameraPerspectiveManager(
         );
 
         // Reference the structure so it cannot be removed while this camera is alive.
-        _structure_reference =
-            RS_KernelStructureVoxelReference(_kernel_manager, perspective.structure_name);
+        _structure_gid = structure_manager.getEntityGid();
     } else {
         auto& perspective = _rsc.as<RSC_CameraPerspectiveFree>();
         _camera_origin_position = perspective.origin_position;
@@ -215,6 +210,18 @@ void RS_KernelCameraPerspectiveManager::decommit() {
     }
 }
 
+void RS_KernelCameraPerspectiveManager::retire() {
+    _entity_registration.retire();
+    _record_registration.retire();
+    _signal_registration.retire();
+}
+
+void RS_KernelCameraPerspectiveManager::unretire() {
+    _entity_registration.unretire();
+    _record_registration.unretire();
+    _signal_registration.unretire();
+}
+
 void RS_KernelCameraPerspectiveManager::freeze() {
     if (_is_frozen || !_is_kernel_data_inited) return;
     _kernel_manager->enterKernelDataCriticalZone();
@@ -232,23 +239,6 @@ void RS_KernelCameraPerspectiveManager::unfreeze() {
 }
 
 bool RS_KernelCameraPerspectiveManager::isFrozen() const { return _is_frozen; }
-
-void RS_KernelCameraPerspectiveManager::reference() { _use_count += 1; }
-
-void RS_KernelCameraPerspectiveManager::dereference() {
-    if (_use_count == 0) {
-        RS_LOG(
-            _kernel_manager->getLogger(),
-            error,
-            "Camera '{}' use_count underflow on dereference.",
-            getEntityName()
-        );
-        return;
-    }
-    _use_count -= 1;
-}
-
-RSize RS_KernelCameraPerspectiveManager::getUseCount() const { return _use_count; }
 
 void RS_KernelCameraPerspectiveManager::syncRecorderRecords() {
     _recorder_buffer.swapAndCopy(true, false, false);
@@ -275,7 +265,7 @@ RS_KernelCameraPerspectiveManager::getRecorderRecords() {
             1
         );
         record.camera_gid = _entity_registration.gid();
-        record.structure_gid = _structure_reference.gid();
+        record.structure_gid = _structure_gid;
         record.rigid_body_sid = _rigid_body_sid;
         record.width = _width;
         record.height = _height;
@@ -336,7 +326,7 @@ RS_WorldCameraPerspectiveRecord RS_KernelCameraPerspectiveManager::getController
         1
     );
     record.camera_gid = _entity_registration.gid();
-    record.structure_gid = _structure_reference.gid();
+    record.structure_gid = _structure_gid;
     record.rigid_body_sid = _rigid_body_sid;
     record.width = _width;
     record.height = _height;
@@ -386,7 +376,7 @@ std::string RS_KernelCameraPerspectiveManager::getStructureName() const {
 
 RIndex RS_KernelCameraPerspectiveManager::getStructureGid() const {
     if (!_rsc.is<RSC_CameraPerspectiveRigidBodyLinked>()) return RS_NULL_INDEX;
-    return _structure_reference.gid();
+    return _structure_gid;
 }
 
 const RS_KernelCameraPerspectiveManager::SupportedRSC&
@@ -576,7 +566,7 @@ void RS_KernelCameraPerspectiveManager::_initKernelData() {
                     {1},
                     ctx.cameras.size() - 1,
                     ctx.host_data->structure_rigid_body_layout.segmentOffset(
-                        ctx.host_data->structure_rigid_body_layout.find(_structure_reference.gid())
+                        ctx.host_data->structure_rigid_body_layout.find(_structure_gid)
                     )
                 );
             });
@@ -807,59 +797,6 @@ void RS_KernelCameraPerspectiveManager::_freezeKernelData(bool is_freeze) {
         // Layout active state changed, needs to update kernel.
         _kernel_manager->markKernelModified();
     });
-}
-
-/*****************************************************************
- * RS_KernelCameraPerspectiveReference
- *****************************************************************/
-RS_KernelCameraPerspectiveReference::RS_KernelCameraPerspectiveReference(
-    RS_KernelManager* kernel_manager,
-    std::string name
-)
-    : _kernel_manager(kernel_manager), _name(std::move(name)) {
-    auto& managers = _kernel_manager->getKernelCameraPerspectiveManagers();
-    auto it = managers.find(_name);
-    if (it == managers.end()) {
-        RS_THROW(RS_InvalidCharacterizationException(
-            "Camera {} is not registered in the kernel manager", _name
-        ));
-    }
-    it->second->reference();
-    _gid = it->second->getEntityGid();
-}
-
-RS_KernelCameraPerspectiveReference::~RS_KernelCameraPerspectiveReference() { _release(); }
-
-RS_KernelCameraPerspectiveReference::RS_KernelCameraPerspectiveReference(
-    RS_KernelCameraPerspectiveReference&& other
-) noexcept
-    : _kernel_manager(other._kernel_manager), _name(std::move(other._name)), _gid(other._gid) {
-    other._kernel_manager = nullptr;
-    other._gid = RS_NULL_INDEX;
-}
-
-RS_KernelCameraPerspectiveReference& RS_KernelCameraPerspectiveReference::operator=(
-    RS_KernelCameraPerspectiveReference&& other
-) noexcept {
-    if (this != &other) {
-        _release();
-        _kernel_manager = other._kernel_manager;
-        _name = std::move(other._name);
-        _gid = other._gid;
-        other._kernel_manager = nullptr;
-        other._gid = RS_NULL_INDEX;
-    }
-    return *this;
-}
-
-void RS_KernelCameraPerspectiveReference::_release() {
-    if (_kernel_manager == nullptr) return;
-    auto& managers = _kernel_manager->getKernelCameraPerspectiveManagers();
-    if (auto it = managers.find(_name); it != managers.end()) {
-        it->second->dereference();
-    }
-    _kernel_manager = nullptr;
-    _gid = RS_NULL_INDEX;
 }
 
 }  // namespace rise

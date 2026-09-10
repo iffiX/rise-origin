@@ -16,9 +16,6 @@ using namespace rise::rsc;
 
 namespace rise {
 
-/*****************************************************************
- * RS_KernelCosmicBackgroundManager
- *****************************************************************/
 RS_KernelCosmicBackgroundManager::RS_KernelCosmicBackgroundManager(
     RS_KernelManager* kernel_manager,
     const SupportedRSC& cosmic_rsc
@@ -60,6 +57,23 @@ void RS_KernelCosmicBackgroundManager::decommit() {
     }
 }
 
+void RS_KernelCosmicBackgroundManager::retire() {
+    _texture_reference = RS_KernelTextureReference();
+}
+
+void RS_KernelCosmicBackgroundManager::unretire() {
+    if (!_rsc.is<RSC_CosmicBackgroundUniform>()) return;
+    auto& uniform = _rsc.as<RSC_CosmicBackgroundUniform>();
+    if (uniform.texture_reference.empty()) return;
+    auto& tex_mgr = _kernel_manager->getKernelTextureManager();
+    _texture_reference = RS_KernelTextureReference(
+        _kernel_manager,
+        uniform.texture_reference,
+        RSE_TEXTURE_COLOR_SPACE_SRGB,
+        tex_mgr.getTextureStorageFormat(uniform.texture_reference)
+    );
+}
+
 void RS_KernelCosmicBackgroundManager::freeze() { _is_frozen = true; }
 
 void RS_KernelCosmicBackgroundManager::unfreeze() { _is_frozen = false; }
@@ -70,22 +84,6 @@ const RS_KernelCosmicBackgroundManager::SupportedRSC&
 RS_KernelCosmicBackgroundManager::getRSC() const {
     return _rsc;
 }
-
-void RS_KernelCosmicBackgroundManager::reference() { _use_count += 1; }
-
-void RS_KernelCosmicBackgroundManager::dereference() {
-    if (_use_count == 0) {
-        RS_LOG(
-            _kernel_manager->getLogger(),
-            error,
-            "Cosmic background use_count underflow on dereference."
-        );
-        return;
-    }
-    _use_count -= 1;
-}
-
-RSize RS_KernelCosmicBackgroundManager::getUseCount() const { return _use_count; }
 
 void RS_KernelCosmicBackgroundManager::_updateKernelData() {
     if (_rsc.is<RSC_CosmicBackgroundUniform>()) {
@@ -268,50 +266,6 @@ double RS_KernelCosmicBackgroundManager::_evalHosekChannel(
     double val = (1.0 + c[0] * std::exp(c[1] / (cos_theta + 0.01))) *
                  (c[2] + c[3] * expM + c[5] * rayM + c[6] * mieM + c[7] * zenith);
     return val * state->radiances[ch];
-}
-
-/*****************************************************************
- * RS_KernelCosmicBackgroundReference
- *****************************************************************/
-RS_KernelCosmicBackgroundReference::RS_KernelCosmicBackgroundReference(
-    RS_KernelManager* kernel_manager
-)
-    : _kernel_manager(kernel_manager) {
-    auto& cosmic = _kernel_manager->getKernelCosmicBackgroundManager();
-    if (!cosmic) {
-        RS_THROW(RS_InvalidCharacterizationException(
-            "Cosmic background is not registered in the kernel manager"
-        ));
-    }
-    cosmic->reference();
-}
-
-RS_KernelCosmicBackgroundReference::~RS_KernelCosmicBackgroundReference() { _release(); }
-
-RS_KernelCosmicBackgroundReference::RS_KernelCosmicBackgroundReference(
-    RS_KernelCosmicBackgroundReference&& other
-) noexcept
-    : _kernel_manager(other._kernel_manager) {
-    other._kernel_manager = nullptr;
-}
-
-RS_KernelCosmicBackgroundReference& RS_KernelCosmicBackgroundReference::operator=(
-    RS_KernelCosmicBackgroundReference&& other
-) noexcept {
-    if (this != &other) {
-        _release();
-        _kernel_manager = other._kernel_manager;
-        other._kernel_manager = nullptr;
-    }
-    return *this;
-}
-
-void RS_KernelCosmicBackgroundReference::_release() {
-    if (_kernel_manager == nullptr) return;
-    if (auto& cosmic = _kernel_manager->getKernelCosmicBackgroundManager()) {
-        cosmic->dereference();
-    }
-    _kernel_manager = nullptr;
 }
 
 }  // namespace rise

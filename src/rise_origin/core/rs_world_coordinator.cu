@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Muhan Li (iffi/iffiX)
 
-#include "rs_world_coordinator.h"
-
 #include <memory>
 #include <thread>
 #include <utility>
 
 #include "rise_origin/core/executor/rs_world_executor.h"
+#include "rise_origin/core/io/rs_io_manager.h"
 #include "rise_origin/core/kernel/rs_kernel_manager.h"
 #include "rise_origin/core/remote/rs_world_remote_server.h"
+#include "rise_origin/rsc/rs_rsc_validator.h"
 #include "rise_origin/utils/rs_exception.h"
 #include "rise_origin/utils/rs_iterators.h"
 #include "rise_origin/utils/string/rs_format.h"
+#include "rs_world_coordinator.h"
 
 using namespace std;
 using namespace rise::device;
@@ -47,6 +48,8 @@ void RS_WorldCoordinator::free() {
             remote_server->free();
             remote_server = nullptr;
         }
+        local_user = nullptr;
+        supervisor = nullptr;
         world = nullptr;
         host_provider = nullptr;
         device_provider = nullptr;
@@ -54,7 +57,7 @@ void RS_WorldCoordinator::free() {
     }
 }
 
-std::pair<std::shared_ptr<RS_WorldLocalHandle>, std::shared_ptr<RS_WorldCallback>>
+std::pair<std::shared_ptr<RS_WorldUserHandle>, std::shared_ptr<RS_WorldCallback>>
 RS_WorldCoordinator::start(RSC_World world_rsc) {
     if (executor_thread)
         RS_THROW(RS_ExecutionException("A world is already run by the world coordinator."));
@@ -66,15 +69,16 @@ RS_WorldCoordinator::start(RSC_World world_rsc) {
 
     world = make_shared<RS_World>();
     world->kernel_manager = make_shared<RS_KernelManager>();
+    world->io_manager = make_shared<RS_IOManager>();
     world->setStatusAndStatusInfo(RSE_WORLD_UNINITIALIZED, "");
     world->name = world_rsc.name;
     world->simulation_memory_accuracy = sim_rsc.runtime.memory_accuracy;
 
-    // One profile builds the database, so a real database later is one more constructor here. It
-    // is built for every world, since the host records what it holds in it whether or not the
-    // world is served.
+    // One profile builds the supervisor's database, so a real database later is one more
+    // constructor here. The supervisor is built for every world, since the host goes through it
+    // whether or not the world is served.
     sim_rsc.user.authentication.visit([this](const auto &held) {
-        world->user_database = std::make_unique<RS_WorldUserDatabase>(held);
+        supervisor = make_shared<RS_WorldSupervisor>(world, held);
     });
 
     this->record_buffer_size =
@@ -99,8 +103,8 @@ RS_WorldCoordinator::start(RSC_World world_rsc) {
         )
     );
 
-    RS_WorldLocalHandle::takeInitialOwnership(world, world_rsc);
-    auto handle = make_shared<RS_WorldLocalHandle>(world);
+    local_user = supervisor->admitLocalUser();
+    auto handle = make_shared<RS_WorldUserHandle>(local_user);
     local_callback = make_shared<RS_WorldCallback>(world_rsc.name);
 
     // An endpoint that cannot be opened is a characterization the host cannot serve, so it ends the
@@ -109,7 +113,7 @@ RS_WorldCoordinator::start(RSC_World world_rsc) {
         try {
             remote_server = make_shared<RS_WorldRemoteServer>(sim_rsc.remote, host_provider.get());
             remote_server->init();
-            remote_server->start(world);
+            remote_server->start(world, supervisor);
         } catch (RS_BaseException &e) {
             world->setStatusAndStatusInfo(RSE_WORLD_END_FAILED_WITH_INVALID_CONFIG, e.what());
             RS_LOG(
@@ -156,7 +160,8 @@ bool RS_WorldCoordinator::_initWorld(
 
     try {
         RS_Timer timer;
-        world->validator.validate(world_rsc);
+        RS_RSCValidator validator;
+        validator.validate(world_rsc);
         RS_LOG(
             _logger,
             debug,
@@ -169,53 +174,75 @@ bool RS_WorldCoordinator::_initWorld(
     }
 
     try {
+        auto message_sink = [world_ptr = world.get()](
+                                RSE_WorldMessageLevel level, const std::string &text
+                            ) { world_ptr->message_log.postMessage(level, text); };
         world->kernel_manager->init(
-            host_provider.get(),
-            device_provider.get(),
-            this->record_buffer_size,
-            [world_ptr = world.get()](RSE_WorldMessageLevel level, const std::string &text) {
-                world_ptr->postMessage(level, text);
-            }
+            host_provider.get(), device_provider.get(), this->record_buffer_size, message_sink
         );
-
         world->kernel_manager->initKernel(world->simulation_memory_accuracy);
+        world->io_manager->init(message_sink);
+        supervisor->start();
 
-        // The preload is queued in one go and waited on at the end.
+        // Preload the pre-specified world as one transaction of the local user.
+        RS_WorldSupervisorTransaction preload;
         std::vector<RS_WorldTask> preload_tasks;
-        preload_tasks.push_back(world->kernel_manager->setSimulationRSC(world_rsc.simulation));
+        preload_tasks.push_back(
+            preload.addCommand({RSE_WORLD_COMMAND_SET_SIMULATION, RS_Any(*world_rsc.simulation)})
+        );
+        for (auto &resource : world_rsc.resources) {
+            preload_tasks.push_back(
+                preload.addCommand({RSE_WORLD_COMMAND_ADD_RESOURCE, RS_Any(resource)})
+            );
+        }
+        for (auto &essence : world_rsc.essences) {
+            preload_tasks.push_back(
+                preload.addCommand({RSE_WORLD_COMMAND_ADD_ESSENCE, RS_Any(essence)})
+            );
+        }
+        for (auto &entity : world_rsc.entities) {
+            preload_tasks.push_back(
+                preload.addCommand({RSE_WORLD_COMMAND_ADD_ENTITY, RS_Any(entity)})
+            );
+        }
+        for (auto &record : world_rsc.records) {
+            preload_tasks.push_back(
+                preload.addCommand({RSE_WORLD_COMMAND_ADD_RECORD, RS_Any(record)})
+            );
+        }
+        for (auto &signal : world_rsc.signals) {
+            preload_tasks.push_back(
+                preload.addCommand({RSE_WORLD_COMMAND_ADD_SIGNAL, RS_Any(signal)})
+            );
+        }
+        if (record_buffer_size != 0) {
+            for (auto &recorder : world_rsc.recorders) {
+                preload_tasks.push_back(
+                    preload.addCommand({RSE_WORLD_COMMAND_ADD_RECORDER, RS_Any(recorder)})
+                );
+            }
+        }
+        for (auto &controller : world_rsc.controllers) {
+            preload_tasks.push_back(
+                preload.addCommand({RSE_WORLD_COMMAND_ADD_CONTROLLER, RS_Any(controller)})
+            );
+        }
 
-        // Start paused when the world config asks for it.
+        // Start paused when the world config asks for it. The world is not live yet, so this is
+        // part of building it rather than a user's control of it.
         if (world_rsc.simulation->runtime.is_paused_on_start) {
             world->kernel_manager->pauseKernel();
         }
 
-        // Order matters — providers before consumers:
-        //   resources (textures) -> essences (materials reference textures)
-        //   essences -> entities (structures/floor reference materials)
-        //   entities -> records / controllers / signals (which reference entities)
-        for (auto &resource : world_rsc.resources) {
-            preload_tasks.push_back(world->kernel_manager->addResource(resource));
-        }
-        for (auto &essence : world_rsc.essences) {
-            preload_tasks.push_back(world->kernel_manager->addEssence(essence));
-        }
-        for (auto &entity : world_rsc.entities) {
-            preload_tasks.push_back(world->kernel_manager->addEntity(entity));
-        }
-        for (auto &record : world_rsc.records) {
-            preload_tasks.push_back(world->kernel_manager->addRecord(record));
-        }
-        for (auto &signal : world_rsc.signals) {
-            preload_tasks.push_back(world->kernel_manager->addSignal(signal));
-        }
-
-        world->kernel_manager->syncCommandExecution();
+        local_user->submitTransaction(std::move(preload));
         for (RS_WorldTask &task : preload_tasks) task.waitForSuccess();
     } catch (RS_BaseException &e) {
         world->setStatusAndStatusInfo(RSE_WORLD_END_FAILED_WITH_INVALID_CONFIG, e.what());
         world->kernel_manager->terminateKernel();
         world->kernel_manager->freeKernel();
         world->kernel_manager->free();
+        supervisor->stop();
+        world->io_manager->free();
         return false;
     } catch (...) {
         world->setStatusAndStatusInfo(
@@ -224,17 +251,9 @@ bool RS_WorldCoordinator::_initWorld(
         world->kernel_manager->terminateKernel();
         world->kernel_manager->freeKernel();
         world->kernel_manager->free();
+        supervisor->stop();
+        world->io_manager->free();
         return false;
-    }
-
-    for (auto &controller : world_rsc.controllers) {
-        world->addController(controller);
-    }
-
-    if (record_buffer_size != 0) {
-        for (auto &recorder : world_rsc.recorders) {
-            world->addRecorder(recorder);
-        }
     }
     return true;
 }
@@ -315,154 +334,45 @@ void RS_WorldCoordinator::_runWorld(
         if (record_buffer_size != 0 &&
             kernel.getExecutionCountOfEvent("record") == record_buffer_size) {
             kernel.clearExecutionCountOfEvent("record");
-            _syncWorldRecorders(world);
+            _writeWorldRecorders(world);
         }
     }
     world->kernel_manager->terminateKernel();
+    if (_recorder_write.isValid()) _recorder_write.wait();
 
-    world->waitForRecorderSync();
-    _finishWorldRecorders(world);
+    // The supervisor stops before the io manager, so every recorder a transaction still held is
+    // back in the table or finished before the table is emptied.
+    supervisor->stop();
+    RS_LOG(_logger, debug, _getLogFormatter(world->name), "supervisor stopped.");
 
     exec.free();
     RS_LOG(_logger, debug, _getLogFormatter(world->name), "executor freed.");
     world->kernel_manager->freeKernel();
     world->kernel_manager->free();
     RS_LOG(_logger, debug, _getLogFormatter(world->name), "kernel manager freed.");
+    world->io_manager->free();
+    RS_LOG(_logger, debug, _getLogFormatter(world->name), "io manager freed.");
     world->setStatusAndStatusInfo(end_status, "");
 }
 
-void RS_WorldCoordinator::_syncWorldRecorders(const std::shared_ptr<RS_World> &world) {
-    world->waitForRecorderSync();
-
-    RS_LOG(_logger, debug, _getLogFormatter(world->name), "record sync begin.");
-    world->kernel_manager->syncRecorderRecords();
-
-    world->beginRecorderSync();
-    thread_pool.detachTask([this, world]() {
-        try {
-            _writeWorldRecorders(world);
-        } catch (const std::exception &failure) {
-            RS_LOG(
-                _logger,
-                error,
-                _getLogFormatter(world->name),
-                format("record sync failed: {}.", failure.what())
-            );
-        }
-        world->endRecorderSync();
-    });
-}
-
 void RS_WorldCoordinator::_writeWorldRecorders(const std::shared_ptr<RS_World> &world) {
-    RS_KernelManagerCommandExecutionGuard guard(world->kernel_manager.get());
-    world->kernel_manager->waitForRecorderRecordsSync();
-
-    // Snapshot recorder shared_ptrs under lock so the parallel loop can run without holding
-    // the mutex (recorder lifetime kept alive by the snapshot).
-    std::vector<std::shared_ptr<RS_WorldRecorder>> recorders;
-    {
-        std::lock_guard lock(world->recorders_mutex);
-        recorders.reserve(world->recorders.size());
-        for (auto &[_, entry] : world->recorders) recorders.push_back(entry.second);
+    if (_recorder_write.isValid()) {
+        RS_LOG(_logger, debug, _getLogFormatter(world->name), "record write end.");
+        _recorder_write.wait();
     }
-    if (recorders.empty()) return;
 
-    auto structure_voxel_records = world->kernel_manager->getRecorderStructureVoxelRecords();
-    thread_pool
-        .submitLoop(
-            0,
-            recorders.size(),
-            [&](RIndex i) {
-                const auto &recorder = recorders[i];
-                auto it = structure_voxel_records.find(recorder->getName());
-                if (it == structure_voxel_records.end()) return;
-                for (auto &&[structure_name, records] : it->second.structure_records)
-                    recorder->syncStructureVoxelRecords(structure_name, records);
-            }
-        )
-        .wait();
-
-    auto camera_perspective_records = world->kernel_manager->getRecorderCameraPerspectiveRecords();
-    thread_pool
-        .submitLoop(
-            0,
-            recorders.size(),
-            [&](RIndex i) {
-                const auto &recorder = recorders[i];
-                auto it = camera_perspective_records.find(recorder->getName());
-                if (it == camera_perspective_records.end()) return;
-                for (auto &&[camera_name, records] : it->second.camera_records)
-                    recorder->syncCameraPerspectiveRecords(camera_name, records);
-            }
-        )
-        .wait();
-
-    auto camera_stereo_records = world->kernel_manager->getRecorderCameraStereoRecords();
-    thread_pool
-        .submitLoop(
-            0,
-            recorders.size(),
-            [&](RIndex i) {
-                const auto &recorder = recorders[i];
-                auto it = camera_stereo_records.find(recorder->getName());
-                if (it == camera_stereo_records.end()) return;
-                for (auto &&[camera_name, records] : it->second.camera_records)
-                    recorder->syncCameraStereoRecords(camera_name, records);
-            }
-        )
-        .wait();
-
-    auto ray_sensor_records = world->kernel_manager->getRecorderRaySensorRecords();
-    thread_pool
-        .submitLoop(
-            0,
-            recorders.size(),
-            [&](RIndex i) {
-                const auto &recorder = recorders[i];
-                auto it = ray_sensor_records.find(recorder->getName());
-                if (it == ray_sensor_records.end()) return;
-                for (auto &&[sensor_name, records] : it->second.ray_sensor_records)
-                    recorder->syncRaySensorRecords(sensor_name, records);
-            }
-        )
-        .wait();
-
-    auto intersect_region_records = world->kernel_manager->getRecorderIntersectRegionRecords();
-    thread_pool
-        .submitLoop(
-            0,
-            recorders.size(),
-            [&](RIndex i) {
-                const auto &recorder = recorders[i];
-                auto it = intersect_region_records.find(recorder->getName());
-                if (it == intersect_region_records.end()) return;
-                for (auto &&[region_name, records] : it->second.intersect_region_records)
-                    recorder->syncIntersectRegionRecords(region_name, records);
-            }
-        )
-        .wait();
-    RS_LOG(_logger, debug, _getLogFormatter(world->name), "record sync finished.");
+    // The records are copied out of the kernel's buffers before they are handed over, so the write
+    // never reads a buffer the kernel still owns.
+    RS_LOG(_logger, debug, _getLogFormatter(world->name), "record write begin.");
+    world->kernel_manager->syncRecorderRecords();
+    _recorder_write = world->io_manager->writeRecords(world->kernel_manager->getRecorderRecords());
 }
 
 void RS_WorldCoordinator::_flushWorldRecorders(const std::shared_ptr<RS_World> &world) {
     // Flush twice to ensure all buffered records are drained.
-    _syncWorldRecorders(world);
-    _syncWorldRecorders(world);
-    world->waitForRecorderSync();
-}
-
-void RS_WorldCoordinator::_finishWorldRecorders(const std::shared_ptr<RS_World> &world) {
-    std::vector<std::shared_ptr<RS_WorldRecorder>> recorders;
-    {
-        std::lock_guard lock(world->recorders_mutex);
-        recorders.reserve(world->recorders.size());
-        for (auto &[_, entry] : world->recorders) recorders.push_back(entry.second);
-        world->recorders.clear();
-    }
-    if (recorders.empty()) return;
-    RS_LOG(_logger, debug, _getLogFormatter(world->name), "finalizing recorders.");
-    thread_pool.submitLoop(0, recorders.size(), [&](RIndex i) { recorders[i]->finish(); }).wait();
-    RS_LOG(_logger, debug, _getLogFormatter(world->name), "recorders finalized.");
+    _writeWorldRecorders(world);
+    _writeWorldRecorders(world);
+    if (_recorder_write.isValid()) _recorder_write.wait();
 }
 
 }  // namespace rise

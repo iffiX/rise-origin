@@ -44,9 +44,9 @@ The split, and who throws:
   context. A built sub manager never throws: commit, decommit, reference, dereference and every
   getter either do the work or log, because they run on the sync thread, on the executor thread and
   in destructors, where a throw ends the process.
-- A reference object (`RS_KernelGidRegistration`, `RS_KernelStructureVoxelReference`) throws in its
-  constructor, because it is built during another manager's prepare. Releasing a reference never
-  throws.
+- A registration or a shared manager's reference object (`RS_KernelGidRegistration`,
+  `RS_KernelMaterialReference`) throws in its constructor, because it is built during another
+  manager's prepare. Releasing one never throws.
 - A shared manager, today the material manager and the texture manager, throws wherever it refuses,
   because it is called both from a handle command and from a sub manager's prepare.
 - `RS_KernelManager` throws where a handle call asked it to: a find, a remove or a freeze on a name

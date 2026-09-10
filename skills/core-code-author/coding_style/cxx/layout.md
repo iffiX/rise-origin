@@ -50,7 +50,7 @@ class RS_KernelTorqueManager : public RS_KernelDataManager {
 
    private:
     RS_KernelManager *_kernel_manager = nullptr;
-    RS_KernelStructureVoxelReference _structure_reference;
+    RIndex _structure_gid = RS_NULL_INDEX;
     bool _is_kernel_data_inited = false;
 
     void _initKernelData();
@@ -171,6 +171,11 @@ The sub banner also splits member groups inside one main-banner section, for exa
 `Config`, `OpenXR` and `Vulkan` groups inside a class's `Data` section. Never use a compact
 one-line form such as `/**** Config ****/`; always the three-line dashed sub banner.
 
+A main banner belongs in a header, including a header that holds its definitions such as the
+`logic/` files. A new `.cu` or `.cpp` carries no main banner: its order already mirrors the
+header, and the header's banners say where each section is. Inside a function a sub banner may
+split the steps. An old source file keeps its main banners until it is cleaned on its own.
+
 This says what a banner looks like, not when to write one. Do not add banners unasked.
 
 ## Definition order mirrors declaration order
@@ -223,6 +228,30 @@ void RS_KernelManager::resolveMaterials(RS_KernelStructureVoxelManager &root);
 Real strategy points are allowed: a serializer's store-this-blob hook, a math field function
 such as an sdf. The ban targets a bare function, a lambda or a bound method passed as a
 parameter to stand in for an object.
+
+## A local lambda as the one repeated block
+
+One exception, and it is about reading, not about passing. When a function repeats the same
+block over several members that differ only in type, such as the five manager maps of the
+kernel manager, a lambda of more than one line defined in that function and called right
+there is the easiest form to read, easier than five copies and easier than a private method
+whose definition sits a file away. Write it, and name it like a method: a verb and a noun, two
+words or more, `gather_records`, never `gather` or `f`. It stays local, it is never stored,
+never passed, and never outlives the function.
+
+```cpp
+// GOOD, one block over five maps, read once
+auto gather_records = [&batch](auto &managers) {
+    for (auto &[name, manager] : managers) {
+        ...
+        ...
+        ...
+    }
+};
+gather_records(_kernel_structure_voxel_managers);
+gather_records(_kernel_camera_perspective_managers);
+gather_records(_kernel_camera_stereo_managers);
+```
 
 ## Mirror the siblings
 

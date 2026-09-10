@@ -250,12 +250,19 @@ def test_moving_the_whole_world_is_administrator_only():
 def test_connection_mirrors_the_world_state():
     port = 5935
     server = rs.RiseOrigin("cpu")
-    server.hello(_make_world("state", port, [_account("watcher", "secret")]))
+    server.hello(
+        _make_world(
+            "state",
+            port,
+            [_account("keeper", "root", rs.RSE_SIMULATION_USER_TYPE_ADMINISTRATOR)],
+        )
+    )
     try:
         client = rs.RiseOrigin("cpu")
-        handle, _ = client.connect(URL.format(port), "watcher", "secret")
+        handle, _ = client.connect(URL.format(port), "keeper", "root")
         try:
             assert handle.is_end() is False
+            # The whole world is read by an administrator only.
             assert handle.get_world().name == "state"
         finally:
             client.stop()
@@ -615,6 +622,59 @@ def test_name_held_by_another_account_is_refused():
                 rival.stop()
         finally:
             holder.stop()
+    finally:
+        server.stop()
+
+
+def test_reading_the_whole_world_is_administrator_only():
+    port = 5996
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("whole", port, [_account("watcher", "secret")]))
+    try:
+        client = rs.RiseOrigin("cpu")
+        handle, _ = client.connect(URL.format(port), "watcher", "secret")
+        try:
+            # The names are open to every user, the world itself carries every password.
+            assert "cube" in list(handle.get_world_characterization_names().entities)
+            with pytest.raises(rs.RS_InvalidAccessException):
+                handle.get_world()
+        finally:
+            client.stop()
+    finally:
+        server.stop()
+
+
+def test_removing_what_something_is_built_on_is_refused():
+    port = 5997
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("mounted", port, [_account("watcher", "secret")]))
+    try:
+        client = rs.RiseOrigin("cpu")
+        handle, _ = client.connect(URL.format(port), "watcher", "secret")
+        try:
+            handle.add_entity(_make_voxel("base", 0.1)).wait()
+            handle.add_entity(
+                rsc.entity.CameraPerspectiveRigidBodyLinked(
+                    "cam",
+                    structure_name="base",
+                    image_width=8,
+                    image_height=8,
+                    samples_per_pixel=1,
+                )
+            ).wait()
+
+            # The camera is built on the structure, so the structure cannot go first, and the
+            # refusal names what is built on it.
+            refused = handle.remove_entity("base")
+            refused.wait()
+            assert refused.state() == rs.RSE_WORLD_TASK_FAIL
+            assert "cam" in refused.get().value.error
+
+            handle.remove_entity("cam").wait()
+            handle.remove_entity("base").wait()
+            assert list(handle.get_owned_characterization_names().entities) == []
+        finally:
+            client.stop()
     finally:
         server.stop()
 

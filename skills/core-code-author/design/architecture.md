@@ -40,15 +40,16 @@ Inside `src/rise_origin/core/`:
 
 | Directory or file | What it owns |
 | --- | --- |
-| `rs_world.h` | `RS_World`, the shared state of one running world: status and its waiters, the message log, the recorder table, the controller table, the validator, the kernel manager, the user database. |
-| `rs_context.h`, `rs_layout.h` | The kernel context, one flat block of device buffers built from the logic `*_m.h` structs, plus the accessor macros (`CTX_G`, `RB_G`, `L_G`). |
-| `kernel/` | `RS_KernelManager` and one sub manager per characterization kind, such as `RS_KernelStructureVoxelManager` and `RS_KernelForceManager`. |
+| `rs_world.h` | `RS_World`, the shared state of one running world: status and its waiters, the kernel manager, the io manager, the message log. |
+| `rs_world_transaction.h` | `RS_WorldTransaction` and `RS_WorldTransactionReport`, the command and vote grains, and `RS_WorldTransactionParticipant`, the two phase contract every manager that lands a transaction implements. |
+| `rs_layout.h` | The pooled layouts the kernel context grows its device buffers with. |
+| `kernel/` | `RS_KernelContext` in `rs_kernel_context.h`, one flat block of device buffers built from the logic `*_m.h` structs plus the accessor macros (`CTX_G`, `RB_G`, `L_G`); `RS_KernelManager` and one sub manager per characterization kind, such as `RS_KernelStructureVoxelManager` and `RS_KernelForceManager`. |
 | `executor/` | `RS_WorldExecutor`, which runs the step. |
-| `handle/` | `RS_WorldRawHandle` performs, `RS_WorldForwardHandle` passes down, `RS_WorldLocalHandle` records local ownership, `RS_WorldRemoteHandle` speaks to a served world. |
+| `handle/` | `RS_WorldUserHandle` assembles a user's transactions and reads through its user, `RS_WorldForwardHandle` passes down, `RS_WorldRemoteHandle` speaks to a served world. |
 | `session/` | `RS_WorldSession`, `RS_WorldSessionDatabase`, `RS_WorldSessionHandle` and the components (generic, camera, VR, MCP). |
-| `user/` | `RS_WorldUserDatabase`, who may connect and what each account holds. |
+| `supervisor/` | `RS_WorldSupervisor`, which admits users and runs their transactions over the participants, its database, its lock table, `RS_WorldSupervisorUser` and `RS_WorldSupervisorTransaction`. |
 | `remote/` | `RS_WorldRemoteServer`, `RS_WorldRemoteServerSession`, `RS_WorldRemoteClient` and the control and video codecs. Boost.Asio TCP with optional TLS. |
-| `recorder/` | `RS_WorldRecorder` and `RS_WorldHDF5Recorder`. |
+| `io/` | `RS_IOManager`, the recorders and controllers of one world and a participant like the kernel manager; `RS_IORecorder` and `RS_IOHDF5Recorder`. |
 | `common/` | The metadata structs the handle and the kernel both read. |
 
 ## 3. The Python side
@@ -111,16 +112,24 @@ utils  <-  device  <-  logic  <-  core internals
   no logic header.
 - `rsc/` never includes `core/`. A characterization describes a world, it does not know a running
   one.
-- `handle/`, `session/`, `remote/`, `user/` and `recorder/` never include a logic header. Exactly
-  one file reaches the kernel manager, `handle/rs_world_raw_handle.cpp`, because that is the handle
-  that performs a command. Every other handle passes the call down.
+- `handle/`, `session/`, `remote/`, `supervisor/` and `io/` never include a logic header. The
+  supervisor is the only thing that turns a handle call into a transaction, and it reaches the
+  kernel manager and the io manager only through `RS_WorldTransactionParticipant` and their reads.
+  Every handle passes the call down to its user.
+- The kernel manager and the io manager are peers. Neither includes the other, and neither waits on
+  the other: a participant waits only on its own locks and on the supervisor's decision. Cross
+  participant data, the records a recorder writes, goes through the coordinator as a batch that
+  owns its memory.
+- A reader holds one participant's command execution at a time, never two nested. A participant
+  holds its own command execution from prepare to the decision, and the decision waits for the
+  other participant's vote, so a reader pausing one while it holds the other closes a cycle.
 - No data class reaches back up into its owner, and no class touches another class's privates. A
   sub manager holding a bare `RS_KernelManager *` and calling its public methods is a dependency,
   not a reach into privates.
 
-The one loop that exists, and the debt it names: `core/rs_context.h` includes the logic `*_m.h`
-layouts, so layouts sit below the context, while the logic `*_c.h` compute headers include
-`core/kernel/rs_kernel.h` and `core/rs_layout.h`, so compute sits above it. The `*_c.h` headers are
+The one loop that exists, and the debt it names: `core/kernel/rs_kernel_context.h` includes the
+logic `*_m.h` layouts, so layouts sit below the context, while the logic `*_c.h` compute headers
+include `core/kernel/rs_kernel.h` and `core/rs_layout.h`, so compute sits above it. The `*_c.h` headers are
 not self-contained, they depend on each other's include order, and macros such as `RB_G` reach them
 only through an earlier header in the list. Of the 26 `*_c.h` headers, `logic/rigid/rs_constraint_c.h`
 has zero includes of its own. Do not add to this loop. A new compute header includes its own `*_m.h`

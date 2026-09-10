@@ -27,6 +27,8 @@ RS_ENUM(
 
 /**
  * @brief Registers a gid on construction and deregisters it on destruction.
+ * @details A retired registration has given its name back but keeps its gid, so the holder can
+ * still find its context segments, and can take the name back at the same gid.
  */
 class RS_KernelGidRegistration {
    public:
@@ -45,13 +47,32 @@ class RS_KernelGidRegistration {
 
     [[nodiscard]] RIndex gid() const { return _gid; }
 
-   private:
-    void _release();
+    /**
+     * @brief Deregister the name now and keep the gid.
+     */
+    void retire();
 
+    /**
+     * @brief Register the name again at the same gid.
+     */
+    void unretire();
+
+   private:
     RS_KernelManager *_kernel_manager = nullptr;
     RSE_KernelGidType _type = RSE_KERNEL_GID_ENTITY;
     std::string _name;
     RIndex _gid = RS_NULL_INDEX;
+    bool _is_retired = false;
+
+    /**
+     * @brief Deregister the name unless retired, then forget the kernel manager and the gid.
+     */
+    void _release();
+
+    /**
+     * @brief Deregister the name.
+     */
+    void _deregister();
 };
 
 }  // namespace rise

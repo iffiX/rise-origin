@@ -105,7 +105,7 @@ void RS_WorldSession::run(bool is_blocking) {
 }
 
 RS_WorldTask RS_WorldSession::_queueTakeOwnership(
-    RSE_WorldSessionRSCType type,
+    RSE_WorldRSCType type,
     const std::string &name,
     const std::string &component_name,
     const RS_WorldTask &task
@@ -115,7 +115,7 @@ RS_WorldTask RS_WorldSession::_queueTakeOwnership(
 }
 
 RS_WorldTask RS_WorldSession::_queueDropOwnership(
-    RSE_WorldSessionRSCType type,
+    RSE_WorldRSCType type,
     const std::string &name,
     const RS_WorldTask &task
 ) {
@@ -123,7 +123,7 @@ RS_WorldTask RS_WorldSession::_queueDropOwnership(
     return _queueChange(type, name, {}, task, false);
 }
 
-std::string RS_WorldSession::_findOwner(RSE_WorldSessionRSCType type, const std::string &name) {
+std::string RS_WorldSession::_findOwner(RSE_WorldRSCType type, const std::string &name) {
     return _database->findOwner(type, name);
 }
 
@@ -172,7 +172,7 @@ void RS_WorldSession::_stopMonitor() {
 }
 
 RS_WorldTask RS_WorldSession::_queueChange(
-    RSE_WorldSessionRSCType type,
+    RSE_WorldRSCType type,
     const std::string &name,
     const std::string &component_name,
     const RS_WorldTask &task,
@@ -195,7 +195,7 @@ RS_WorldTask RS_WorldSession::_queueChange(
 }
 
 void RS_WorldSession::_recordChange(
-    RSE_WorldSessionRSCType type,
+    RSE_WorldRSCType type,
     const std::string &name,
     const std::string &component_name,
     const RS_WorldTaskData &data,
@@ -223,17 +223,17 @@ void RS_WorldSession::_loadDatabase() {
 
     RS_WorldCharacterizationNames world = _raw->getWorldCharacterizationNames();
     RS_WorldCharacterizationNames owned = _raw->getOwnedCharacterizationNames();
-    _loadDatabaseKind(RSE_WORLD_SESSION_RSC_RESOURCE, world.resources, owned.resources);
-    _loadDatabaseKind(RSE_WORLD_SESSION_RSC_ESSENCE, world.essences, owned.essences);
-    _loadDatabaseKind(RSE_WORLD_SESSION_RSC_ENTITY, world.entities, owned.entities);
-    _loadDatabaseKind(RSE_WORLD_SESSION_RSC_RECORD, world.records, owned.records);
-    _loadDatabaseKind(RSE_WORLD_SESSION_RSC_SIGNAL, world.signals, owned.signals);
-    _loadDatabaseKind(RSE_WORLD_SESSION_RSC_RECORDER, world.recorders, owned.recorders);
-    _loadDatabaseKind(RSE_WORLD_SESSION_RSC_CONTROLLER, world.controllers, owned.controllers);
+    _loadDatabaseKind(RSE_WORLD_RSC_RESOURCE, world.resources, owned.resources);
+    _loadDatabaseKind(RSE_WORLD_RSC_ESSENCE, world.essences, owned.essences);
+    _loadDatabaseKind(RSE_WORLD_RSC_ENTITY, world.entities, owned.entities);
+    _loadDatabaseKind(RSE_WORLD_RSC_RECORD, world.records, owned.records);
+    _loadDatabaseKind(RSE_WORLD_RSC_SIGNAL, world.signals, owned.signals);
+    _loadDatabaseKind(RSE_WORLD_RSC_RECORDER, world.recorders, owned.recorders);
+    _loadDatabaseKind(RSE_WORLD_RSC_CONTROLLER, world.controllers, owned.controllers);
 }
 
 void RS_WorldSession::_loadDatabaseKind(
-    RSE_WorldSessionRSCType type,
+    RSE_WorldRSCType type,
     const std::vector<std::string> &world_names,
     const std::vector<std::string> &owned_names
 ) {

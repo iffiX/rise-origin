@@ -859,7 +859,7 @@ void RSC_SimulationUserAuthenticationConstant::_validate(RS_RSCValidator &valida
                         "RSC_SimulationUserAuthenticationConstant: an account carries no name"
                     ));
                 }
-                if (one.name == RS_WORLD_LOCAL_ACCOUNT) {
+                if (one.name == RS_WORLD_LOCAL_USER) {
                     RS_THROW(RS_InvalidCharacterizationException(
                         "RSC_SimulationUserAuthenticationConstant: account name '{}' is the host's "
                         "own and cannot be written",

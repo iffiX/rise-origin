@@ -15,6 +15,7 @@
 #include "rise_origin/utils/math/rs_vec.h"
 #include "rise_origin/utils/memory/rs_memory.h"
 #include "rise_origin/utils/rs_def.h"
+#include "rs_kernel_data_manager.h"
 #include "rs_kernel_gid_registration.h"
 #include "rs_kernel_structure_voxel_manager.h"
 
@@ -27,7 +28,7 @@ class RS_KernelManager;
  *        rigidly linked to a rigid body), publishes its source mem into the context, and stages
  *        the per-step membership record for controller / recorder delivery.
  */
-class RS_KernelIntersectRegionManager {
+class RS_KernelIntersectRegionManager : public RS_KernelDataManager {
    public:
     using SupportedRSC = RS_Variant<
         rsc::RSC_IntersectRegionCuboid,
@@ -48,12 +49,22 @@ class RS_KernelIntersectRegionManager {
     /**
      * @brief Commit the region source mem to the kernel context.
      */
-    void commit();
+    void commit() override;
 
     /**
      * @brief Decommit the region source mem from the kernel context.
      */
-    void decommit();
+    void decommit() override;
+
+    /**
+     * @brief Retire the region's name and structure reference.
+     */
+    void retire() override;
+
+    /**
+     * @brief Unretire the region's name and structure reference.
+     */
+    void unretire() override;
 
     /**
      * @brief Stage the latest membership set into the recorder records; non-blocking. The set is
@@ -142,7 +153,9 @@ class RS_KernelIntersectRegionManager {
     std::unique_ptr<RS_MemoryScopedProvider> _scoped_device_provider;
 
     RS_KernelGidRegistration _record_registration;
-    RS_KernelStructureVoxelReference _structure_reference;
+
+    /// Gid of the structure the region is linked to, RS_NULL_INDEX for a free region.
+    RIndex _structure_gid = RS_NULL_INDEX;
 
     bool _is_kernel_data_inited = false;
 

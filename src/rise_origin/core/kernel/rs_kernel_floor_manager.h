@@ -7,8 +7,9 @@
 #include <string>
 #include <vector>
 
+#include "rise_origin/core/kernel/rs_kernel_context.h"
+#include "rise_origin/core/kernel/rs_kernel_entity_manager.h"
 #include "rise_origin/core/kernel/rs_kernel_material_manager.h"
-#include "rise_origin/core/rs_context.h"
 #include "rise_origin/logic/mesh/rs_mesh_triangle_m.h"
 #include "rise_origin/rsc/entity/rsc_floor.h"
 #include "rise_origin/utils/memory/rs_memory.h"
@@ -17,7 +18,7 @@ namespace rise {
 
 class RS_KernelManager;
 
-class RS_KernelFloorManager {
+class RS_KernelFloorManager : public RS_KernelEntityManager {
    public:
     using SupportedRSC = rsc::RSC_FloorVariant;
 
@@ -30,42 +31,37 @@ class RS_KernelFloorManager {
     /**
      * @brief Commit the floor to the kernel context.
      */
-    void commit();
+    void commit() override;
 
     /**
      * @brief Decommit the floor from the kernel context.
      */
-    void decommit();
+    void decommit() override;
+
+    /**
+     * @brief Retire the floor's material reference.
+     */
+    void retire() override;
+
+    /**
+     * @brief Unretire the floor's material reference.
+     */
+    void unretire() override;
 
     /**
      * @brief Mark the floor frozen. Only records the state for dispatch uniformity.
      */
-    void freeze();
+    void freeze() override;
 
     /**
      * @brief Mark the floor unfrozen. Only records the state for dispatch uniformity.
      */
-    void unfreeze();
+    void unfreeze() override;
 
     /**
      * @brief Whether the floor is currently frozen.
      */
-    [[nodiscard]] bool isFrozen() const;
-
-    /**
-     * @brief Increment use_count.
-     */
-    void reference();
-
-    /**
-     * @brief Decrement use_count.
-     */
-    void dereference();
-
-    /**
-     * @brief Observe the live use_count.
-     */
-    [[nodiscard]] RSize getUseCount() const;
+    [[nodiscard]] bool isFrozen() const override;
 
     /**
      * @brief Read-only access to the active floor characterization.
@@ -82,9 +78,6 @@ class RS_KernelFloorManager {
 
     /// Frozen state tracked for dispatch uniformity.
     bool _is_frozen = false;
-
-    /// Live use_count from external consumers.
-    RSize _use_count = 0;
 
     SupportedRSC _rsc;
 
@@ -148,27 +141,6 @@ class RS_KernelFloorManager {
         RFloat x_size,
         RFloat y_size
     );
-};
-
-/**
- * @brief References the floor on construction and dereferences it on destruction.
- * @throws RS_InvalidCharacterizationException if the world holds no floor.
- */
-class RS_KernelFloorReference {
-   public:
-    RS_KernelFloorReference() = default;
-    RS_KernelFloorReference(RS_KernelManager *kernel_manager);
-    ~RS_KernelFloorReference();
-
-    RS_KernelFloorReference(RS_KernelFloorReference &&other) noexcept;
-    RS_KernelFloorReference &operator=(RS_KernelFloorReference &&other) noexcept;
-    RS_KernelFloorReference(const RS_KernelFloorReference &) = delete;
-    RS_KernelFloorReference &operator=(const RS_KernelFloorReference &) = delete;
-
-   private:
-    void _release();
-
-    RS_KernelManager *_kernel_manager = nullptr;
 };
 
 }  // namespace rise

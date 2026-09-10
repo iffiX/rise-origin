@@ -13,6 +13,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "rise_origin/core/kernel/rs_kernel_entity_manager.h"
 #include "rise_origin/core/kernel/rs_kernel_gid_registration.h"
 #include "rise_origin/core/kernel/rs_kernel_material_manager.h"
 #include "rise_origin/core/rs_world_record.h"
@@ -112,7 +113,7 @@ struct RS_VoxelKeyHasher {
 /**
  * @brief Manager for a single structure made of voxels.
  */
-class RS_KernelStructureVoxelManager {
+class RS_KernelStructureVoxelManager : public RS_KernelEntityManager {
    public:
     using SupportedRSC = RS_Variant<rsc::RSC_StructureVoxel>;
 
@@ -130,12 +131,22 @@ class RS_KernelStructureVoxelManager {
     /**
      * @brief Commit the built structure to the kernel context.
      */
-    void commit();
+    void commit() override;
 
     /**
      * @brief Decommit the structure from the kernel context.
      */
-    void decommit();
+    void decommit() override;
+
+    /**
+     * @brief Retire the structure's names and material references.
+     */
+    void retire() override;
+
+    /**
+     * @brief Unretire the structure's names and material references.
+     */
+    void unretire() override;
 
     /**
      * @brief Stop simulating the structure while keeping it collidable and rendered.
@@ -143,34 +154,19 @@ class RS_KernelStructureVoxelManager {
      * subset, and deactivates the link, rigid-body, constraint, signal and record layouts.
      * Idempotent, and a no-op for a permanently fixed structure.
      */
-    void freeze();
+    void freeze() override;
 
     /**
      * @brief Resume simulating a frozen structure.
      * @details Restores each voxel and rigid body to is_static = is_fixed and reactivates the
      * compute layouts that were not permanently fixed. Idempotent.
      */
-    void unfreeze();
+    void unfreeze() override;
 
     /**
      * @brief Whether the structure is currently frozen.
      */
-    [[nodiscard]] bool isFrozen() const;
-
-    /**
-     * @brief Increment use_count (mark this structure as not-removable).
-     */
-    void reference();
-
-    /**
-     * @brief Decrement use_count.
-     */
-    void dereference();
-
-    /**
-     * @brief Get the use count of this structure.
-     */
-    RSize getUseCount() const;
+    [[nodiscard]] bool isFrozen() const override;
 
     /**
      * @brief Stage the latest voxel/link/rigid-body/joint device records
@@ -1017,9 +1013,6 @@ class RS_KernelStructureVoxelManager {
     /// used.
     bool _is_constrained = false;
 
-    /// Live use_count from external consumers (force / camera RBLinked / etc.).
-    RSize _use_count = 0;
-
     /// Counters
     RSize _body_num = 0;
     RSize _voxel_num = 0;
@@ -1263,32 +1256,6 @@ class RS_KernelStructureVoxelManager {
      * @brief Cache a body build, evicting down to budget.
      */
     static void _putCachedBody(const rsc::RSC_StructureVoxelBody *key, BuildCachedBody entry);
-};
-
-/**
- * @brief References a structure on construction and dereferences it on destruction.
- * @throws RS_InvalidCharacterizationException if the name holds no structure.
- */
-class RS_KernelStructureVoxelReference {
-   public:
-    RS_KernelStructureVoxelReference() = default;
-    RS_KernelStructureVoxelReference(RS_KernelManager *kernel_manager, std::string name);
-    ~RS_KernelStructureVoxelReference();
-
-    RS_KernelStructureVoxelReference(RS_KernelStructureVoxelReference &&other) noexcept;
-    RS_KernelStructureVoxelReference &operator=(RS_KernelStructureVoxelReference &&other) noexcept;
-    RS_KernelStructureVoxelReference(const RS_KernelStructureVoxelReference &) = delete;
-    RS_KernelStructureVoxelReference &operator=(const RS_KernelStructureVoxelReference &) = delete;
-
-    [[nodiscard]] const std::string &name() const { return _name; }
-    [[nodiscard]] RIndex gid() const { return _gid; }
-
-   private:
-    void _release();
-
-    RS_KernelManager *_kernel_manager = nullptr;
-    std::string _name;
-    RIndex _gid = RS_NULL_INDEX;
 };
 
 }  // namespace rise

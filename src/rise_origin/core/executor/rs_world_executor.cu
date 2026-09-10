@@ -8,6 +8,7 @@
 #include <thread>
 #include <utility>
 
+#include "rise_origin/core/io/rs_io_manager.h"
 #include "rise_origin/core/rs_world.h"
 #include "rise_origin/device/rs_constant_memory.h"
 #include "rise_origin/logic/mesh/rs_mesh_triangle_c.h"
@@ -157,7 +158,7 @@ bool RS_WorldExecutor::step() {
         bool is_hard_abort = false;
         RSize purged = _runSentinel(is_hard_abort);
         if (is_hard_abort || purged == 0) {
-            _world->postMessage(
+            _world->message_log.postMessage(
                 RSE_WORLD_MESSAGE_ERROR, "world aborted: unrecoverable degenerate time step"
             );
             _kernel->terminate();
@@ -200,7 +201,7 @@ bool RS_WorldExecutor::step() {
         bool is_hard_abort = false;
         _runSentinel(is_hard_abort);
         if (is_hard_abort) {
-            _world->postMessage(
+            _world->message_log.postMessage(
                 RSE_WORLD_MESSAGE_ERROR, "world aborted: sentinel purge ceiling exceeded"
             );
             _kernel->terminate();
@@ -587,7 +588,7 @@ RSize RS_WorldExecutor::_runSentinel(bool &is_hard_abort) {
                 reason
             );
             std::string name = _kernel_manager->purgeStructure(gid);
-            _world->postMessage(
+            _world->message_log.postMessage(
                 RSE_WORLD_MESSAGE_WARNING, format("structure {} purged: {}", name, reason)
             );
             if (++purged > 100) {
@@ -1048,7 +1049,10 @@ void RS_WorldExecutor::_runRigidbodyContactAndConstraintUpdate() {
 }
 
 void RS_WorldExecutor::_runRecordUpdate() {
-    _runWithCriticalDataAccessGuard([&](auto *, auto *, auto, bool) {
+    // Note: guard command execution, not critical data access: the region managers
+    // are walked to fill their records, and a command adds or removes one outside
+    // the critical zone.
+    _runWithCommandExecutionGuard([&](auto *, auto *, auto, bool) {
         _updateVisionAndRay();
         _updateIntersectRegionRecord();
     });
@@ -1147,7 +1151,10 @@ void RS_WorldExecutor::_runMechanicalSignalDynamicsUpdate() {
 
 bool RS_WorldExecutor::_runMechanicalSignalTransformUpdate() {
     bool is_transform_applied = false;
-    _runWithCriticalDataAccessGuard([&](auto *k_ptr, auto *p_ptr, auto acc_const, bool) {
+    // Note: guard command execution, not critical data access: the transform managers are
+    // walked after the signals are applied, and a command adds or removes one outside the
+    // critical zone.
+    _runWithCommandExecutionGuard([&](auto *k_ptr, auto *p_ptr, auto acc_const, bool) {
         static constexpr RSE_FloatType ComputeAccuracy = acc_const.value;
         using KernelType = std::remove_pointer_t<std::remove_reference_t<decltype(k_ptr)>>;
         auto &ctx = k_ptr->ctx;
@@ -1185,12 +1192,16 @@ bool RS_WorldExecutor::_runMechanicalSignalTransformUpdate() {
 
 void RS_WorldExecutor::_performControl() {
     if (!_local_callback && !_remote_callback) return;
+
+    // The controller table is read before the kernel is paused: a reader holds one manager's
+    // command execution at a time, since a transaction spanning both managers lands only once
+    // each has run its part.
+    auto controller_devices = _world->io_manager->getControllerDevices(_device_provider->device);
+    auto remote_names = _world->io_manager->getRemoteControllerNames();
+
     _runWithCommandExecutionGuard([&](auto *k_ptr, auto *, auto, bool) {
         // Complete in-flight operations so the timer measures the copy.
         _device_provider->sync();
-
-        auto controller_devices = _world->getControllerDevices();
-        auto remote_names = _world->getRemoteControllerNames();
 
         RS_Timer timer;
         _kernel_manager->syncControllerRecords(controller_devices);

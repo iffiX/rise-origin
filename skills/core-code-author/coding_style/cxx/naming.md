@@ -91,11 +91,42 @@ Record and signal classes have their own rules in their docstrings, and those wi
 If B is a smaller part of the public class A, name A `SomeTool` and B `SomeToolComponent`,
 and place B directly before A in the file. `VoxelBlockView` sitting next to `OccupancyIndex`
 shows no relation; it should read as `OccupancyIndexBlock`. Real pairs in this tree:
-`RS_KernelStructureVoxelReference` before `RS_KernelStructureVoxelManager`,
-`RS_KernelMaterialManagerPendingCommit` before `RS_KernelMaterialManager`.
+`RS_KernelControllerBundle` before `RS_KernelManager`, `RS_WorldSupervisorTransaction` before
+`RS_WorldSupervisor`.
 
 Prefer longer method names that say what the method does or returns. `check_point()` reads
 like "checkpoint" and hides that it returns the material sid at a world point.
+
+## Two or three words, and care with one
+
+A member or a method is usually two or three words that say what it holds or does. One word
+is not refused, but it is a decision to make on purpose, not a default. It fits in two cases.
+
+- A member that is one noun and the class holds exactly one of that kind: `_world`,
+  `_database`, `_kernel_manager`. A class may hold several mutexes, queues or threads, so those
+  say which: `_transaction_queue_mutex`, `_report_queue_cv`, `_monitor_thread`.
+- A method whose one word the repo already agrees on and that shortens every use of the
+  class a great deal: `size()`, `data()`, `ptr()`, `commit()`, `retire()`. Ask whether the
+  new one is in that company before writing it.
+
+No adjective or bare state word as a member. `_suspended`, `_in_flight`, `_pending` say a
+state and hide the noun. Write the noun: `_suspended_transactions`, `_in_flight_transactions`.
+
+```cpp
+// BAD
+std::deque<Transaction> _suspended;
+std::mutex _mutex;
+void _prepare(...);
+void _check(...);
+void _finish(...);
+
+// GOOD
+std::deque<Transaction> _suspended_transactions;
+std::mutex _transaction_mutex;
+void _prepareTransaction(...);
+void _checkTransactionUnderLocks(...);
+void _finishTransaction(...);
+```
 
 ## Plain common words only
 

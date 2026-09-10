@@ -1,17 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Muhan Li (iffi/iffiX)
 
-#ifndef RS_WORLD_RAW_HANDLE_H
-#define RS_WORLD_RAW_HANDLE_H
+#ifndef RS_WORLD_USER_HANDLE_H
+#define RS_WORLD_USER_HANDLE_H
 
-#include "rise_origin/core/rs_world.h"
+#include <memory>
+#include <mutex>
+#include <string>
+
 #include "rise_origin/core/rs_world_handle.h"
+#include "rise_origin/core/supervisor/rs_world_supervisor_transaction.h"
+#include "rise_origin/core/supervisor/rs_world_supervisor_user.h"
 
 namespace rise {
 
-class RS_WorldRawHandle : public RS_WorldHandle {
+/**
+ * @brief The world as one user sees it. Every call goes to the user's door into the supervisor.
+ * @details A modification transaction is assembled here and handed to the supervisor whole at
+ * its end; a modification outside one is a transaction of its own. The handle's own mutex keeps
+ * one thread's begin to end together, so another thread's modification waits for the end.
+ */
+class RS_WorldUserHandle : public RS_WorldHandle {
    public:
-    explicit RS_WorldRawHandle(const std::shared_ptr<RS_World> &world);
+    explicit RS_WorldUserHandle(std::shared_ptr<RS_WorldSupervisorUser> user);
 
     // Identity.
     std::string name() override;
@@ -66,8 +77,8 @@ class RS_WorldRawHandle : public RS_WorldHandle {
 
     // Essence.
     RS_WorldTask addEssence(const rsc::RSC_EssenceVariant &essence) override;
-    RS_WorldTask
-    updateEssence(const std::string &name, const rsc::RSC_EssenceVariant &essence) override;
+    RS_WorldTask updateEssence(const std::string &name, const rsc::RSC_EssenceVariant &essence)
+        override;
     RS_WorldTask removeEssence(const std::string &name) override;
     rsc::RSC_EssenceVariant findEssence(const std::string &name) override;
     RIndex findEssenceGID(const std::string &name) override;
@@ -112,9 +123,21 @@ class RS_WorldRawHandle : public RS_WorldHandle {
     std::string findControllerName(RIndex gid) override;
 
    private:
-    std::shared_ptr<RS_World> _world;
+    std::shared_ptr<RS_WorldSupervisorUser> _user;
+
+    /// Transaction between beginModificationTransaction() and endModificationTransaction().
+    std::unique_ptr<RS_WorldSupervisorTransaction> _open_transaction;
+
+    /// Held from begin to end, and by every modification, so a transaction is one thread's.
+    std::recursive_mutex _open_transaction_mutex;
+
+    /**
+     * @brief Append the command to the open transaction, or submit it as a transaction of its
+     *        own, and return its task.
+     */
+    RS_WorldTask _queueCommand(RSE_WorldCommandType type, RS_Any argument);
 };
 
 }  // namespace rise
 
-#endif  // RS_WORLD_RAW_HANDLE_H
+#endif  // RS_WORLD_USER_HANDLE_H

@@ -270,7 +270,7 @@ struct RS_ReservoirGI {
     RSize Z_count = 0;
 };
 
-/// Per-camera RGB canvas; ping-pong pair lives on RS_Context.
+/// Per-camera RGB canvas.
 using RS_CameraRGBCanvas = device::RS_Array<RVec3f, 2>;
 
 /// General info-pass AOV buffers for denoising and ReSTIR.

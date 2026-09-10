@@ -84,7 +84,7 @@ class RS_WorldSessionHandle : public RS_WorldForwardHandle {
      * @brief Returns the error when the name is outside this component's scope, empty when it is
      *        not.
      */
-    std::string _getScopeError(RSE_WorldSessionRSCType type, const std::string &name);
+    std::string _getScopeError(RSE_WorldRSCType type, const std::string &name);
 };
 
 }  // namespace rise

@@ -7,7 +7,6 @@
 using namespace std;
 
 namespace rise {
-
 RS_KernelForceManager::RS_KernelForceManager(
     RS_KernelManager *kernel_manager,
     const SupportedRSC &force_rsc
@@ -55,8 +54,7 @@ RS_KernelForceManager::RS_KernelForceManager(
         }
     }
 
-    // Reference the structure so it cannot be removed while this signal is bound.
-    _structure_reference = RS_KernelStructureVoxelReference(_kernel_manager, force.structure_name);
+    _structure_gid = structure_manager.getEntityGid();
 
     // Allocate per-manager host and device buffers backing one unified force
     // signal entry (one 3D vector).
@@ -67,9 +65,9 @@ RS_KernelForceManager::RS_KernelForceManager(
     _device_signal_buffer.set(0);
 
     _host_signal.initFromMemory(_host_signal_buffer, 1);
-    _host_signal.structure_gid = _structure_reference.gid();
+    _host_signal.structure_gid = _structure_gid;
     _device_signal.initFromMemory(_device_signal_buffer, 1);
-    _device_signal.structure_gid = _structure_reference.gid();
+    _device_signal.structure_gid = _structure_gid;
 
     _signal_registration =
         RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_SIGNAL, force.name);
@@ -91,6 +89,14 @@ void RS_KernelForceManager::decommit() {
     }
 }
 
+void RS_KernelForceManager::retire() {
+    _signal_registration.retire();
+}
+
+void RS_KernelForceManager::unretire() {
+    _signal_registration.unretire();
+}
+
 bool RS_KernelForceManager::hasControllerSignal() { return _is_kernel_data_inited; }
 
 void RS_KernelForceManager::syncControllerSignal(RS_DeviceLocation target) {
@@ -105,7 +111,7 @@ RS_WorldForceSignal RS_KernelForceManager::getControllerSignal(RS_DeviceLocation
                                                            : _host_signal_buffer;
         RS_WorldForceSignal signal;
         signal.initFromMemory(buffer, 1);
-        signal.structure_gid = _structure_reference.gid();
+        signal.structure_gid = _structure_gid;
         return signal;
     }
     return {};
@@ -115,26 +121,30 @@ const RS_KernelForceManager::SupportedRSC &RS_KernelForceManager::getRSC() const
 
 std::string RS_KernelForceManager::getSignalName() const { return _rsc.as<rsc::RSC_Force>().name; }
 
+std::string RS_KernelForceManager::getSignalControllerName() const {
+    return _rsc.as<rsc::RSC_Force>().source_controller_reference;
+}
+
 std::string RS_KernelForceManager::getStructureName() const {
     return _rsc.as<rsc::RSC_Force>().structure_name;
 }
 
 RIndex RS_KernelForceManager::getSignalGid() const { return _signal_registration.gid(); }
 
-RIndex RS_KernelForceManager::getStructureGid() const { return _structure_reference.gid(); }
+RIndex RS_KernelForceManager::getStructureGid() const { return _structure_gid; }
 
 void RS_KernelForceManager::_initKernelData() {
     castKernelPtrAndCall(&_kernel_manager->kernel, [&](auto k_ptr) {
         auto &ctx = k_ptr->ctx;
 
         // Update host + device layout
-        ctx.host_data->force_signal_layout.add(1, _structure_reference.gid());
+        ctx.host_data->force_signal_layout.add(1, _structure_gid);
         ctx.host_data->force_signal_layout.syncDeviceLayout(ctx.force_signal_layout);
 
         // Resize device signal vector and publish this manager's unified entry
         ctx.force_signals.resize({ctx.host_data->force_signal_layout.capacity()});
         _force_signal = ctx.host_data->force_signal_layout.segmentOffset(
-            ctx.host_data->force_signal_layout.find(_structure_reference.gid())
+            ctx.host_data->force_signal_layout.find(_structure_gid)
         );
         ctx.force_signals.writeSlice(&_device_signal, 1, _force_signal);
 
@@ -146,12 +156,12 @@ void RS_KernelForceManager::_initKernelData() {
             logic::RS_RigidForceMem rigid_force_mem(
                 force_signal_handle,
                 1.0,  // unit_portion = 1.0 for rigid bodies
-                _structure_reference.gid(),
+                _structure_gid,
                 _rigid_body_sid
             );
 
             // Add to host layout to track position in vector
-            ctx.host_data->force_rigid_layout.add(1, _structure_reference.gid());
+            ctx.host_data->force_rigid_layout.add(1, _structure_gid);
             ctx.force_rigid.append(rigid_force_mem);
         } else {
             // Create soft force memory
@@ -160,14 +170,14 @@ void RS_KernelForceManager::_initKernelData() {
             logic::RS_SoftForceMem soft_force_mem(
                 force_signal_handle,
                 unit_portion,
-                _structure_reference.gid(),
+                _structure_gid,
                 force.voxel_range,
                 force.body_sid,
                 force.segment_bid
             );
 
             // Add to host layout to track position in vector
-            ctx.host_data->force_soft_layout.add(1, _structure_reference.gid());
+            ctx.host_data->force_soft_layout.add(1, _structure_gid);
             ctx.force_soft.append(soft_force_mem);
         }
 
@@ -183,16 +193,14 @@ void RS_KernelForceManager::_freeKernelData() {
 
             // Remove force memory from appropriate vector and layout
             if (_is_rigid) {
-                RIndex force_mem_index =
-                    ctx.host_data->force_rigid_layout.find(_structure_reference.gid());
+                RIndex force_mem_index = ctx.host_data->force_rigid_layout.find(_structure_gid);
                 // Remove from rigid force memory vector
                 ctx.force_rigid.erase(force_mem_index);
 
                 // Update host layout
                 ctx.host_data->force_rigid_layout.remove(force_mem_index);
             } else {
-                RIndex force_mem_index =
-                    ctx.host_data->force_soft_layout.find(_structure_reference.gid());
+                RIndex force_mem_index = ctx.host_data->force_soft_layout.find(_structure_gid);
                 // Remove from soft force memory vector
                 ctx.force_soft.erase(force_mem_index);
 
@@ -202,7 +210,7 @@ void RS_KernelForceManager::_freeKernelData() {
 
             // Update force signal layout
             ctx.host_data->force_signal_layout.remove(
-                ctx.host_data->force_signal_layout.find(_structure_reference.gid())
+                ctx.host_data->force_signal_layout.find(_structure_gid)
             );
 
             // Update device layout

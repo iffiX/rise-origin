@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Muhan Li (iffi/iffiX)
 
-#ifndef RS_CONTEXT_H
-#define RS_CONTEXT_H
+#ifndef RS_KERNEL_CONTEXT_H
+#define RS_KERNEL_CONTEXT_H
 
 #include <unordered_map>
 #include <vector>
 
+#include "rise_origin/core/rs_layout.h"
 #include "rise_origin/core/rs_world_record.h"
 #include "rise_origin/core/rs_world_signal.h"
 #include "rise_origin/device/data/rs_array_tree.h"
@@ -42,7 +43,6 @@
 #include "rise_origin/logic/vision/rs_vision_material_m.h"
 #include "rise_origin/logic/vision/rs_vision_texture_m.h"
 #include "rise_origin/utils/math/rs_color.h"
-#include "rs_layout.h"
 
 namespace rise {
 
@@ -72,7 +72,7 @@ struct RS_FloorMem {
     device::RS_Array<RVec3f, 2> normals;  // unit normal per cell, shape {y_values, x_values}
 };
 
-struct RS_ContextHostData {
+struct RS_KernelContextHostData {
     // Texture context data layout
     RS_PooledLayout texture_grid_layout;
 
@@ -157,7 +157,7 @@ struct RS_ContextHostData {
 };
 
 template <RSE_FloatType FloatMemAccuracy_>
-struct RS_Context {
+struct RS_KernelContext {
     constexpr static RSE_FloatType FloatMemAccuracy = FloatMemAccuracy_;
 
     using LinkMaterialMemType = logic::RS_LinkMaterialMem<FloatMemAccuracy_>;
@@ -382,10 +382,10 @@ struct RS_Context {
     device::RS_DeviceLayout transform_signal_layout;
     device::RS_Vector<logic::RS_TransformMem> transform_mem;
 
-    RS_ContextHostData *host_data = nullptr;
+    RS_KernelContextHostData *host_data = nullptr;
 };
 
-struct RS_AnyContext {
+struct RS_KernelAnyContext {
     char data[20480];
 };
 
@@ -851,4 +851,4 @@ struct RS_AnyContext {
         IR_S_0(__VA_ARGS__)  \
     )
 
-#endif  // RS_CONTEXT_H
+#endif  // RS_KERNEL_CONTEXT_H

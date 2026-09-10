@@ -100,8 +100,8 @@
 
 // Account the host acts as in its own world. It holds objects but cannot be connected as, so no
 // written account may take the name.
-#ifndef RS_WORLD_LOCAL_ACCOUNT
-#define RS_WORLD_LOCAL_ACCOUNT "local"
+#ifndef RS_WORLD_LOCAL_USER
+#define RS_WORLD_LOCAL_USER "local"
 #endif
 
 // Most calls one modification transaction may hold before it refuses the next.

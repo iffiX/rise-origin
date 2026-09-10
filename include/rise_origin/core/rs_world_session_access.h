@@ -36,21 +36,6 @@ RS_ENUM(
 )
 
 /**
- * @brief Kind of characterization a session ownership row is about.
- */
-RS_ENUM(
-    RSE_WorldSessionRSCType,
-    RIndex,
-    (RSE_WORLD_SESSION_RSC_RESOURCE, 0),
-    (RSE_WORLD_SESSION_RSC_ESSENCE, 1),
-    (RSE_WORLD_SESSION_RSC_ENTITY, 2),
-    (RSE_WORLD_SESSION_RSC_RECORD, 3),
-    (RSE_WORLD_SESSION_RSC_SIGNAL, 4),
-    (RSE_WORLD_SESSION_RSC_RECORDER, 5),
-    (RSE_WORLD_SESSION_RSC_CONTROLLER, 6)
-)
-
-/**
  * @brief Channel name for a broker message; the empty string is the broadcast channel.
  */
 inline const std::string RS_WORLD_SESSION_BROADCAST{};

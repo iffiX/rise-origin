@@ -27,7 +27,7 @@ void RS_WorldSessionDatabase::dropComponent(const std::string &component_name) {
 }
 
 void RS_WorldSessionDatabase::setOwner(
-    RSE_WorldSessionRSCType type,
+    RSE_WorldRSCType type,
     const std::string &rsc_name,
     const std::string &component_name
 ) {
@@ -47,7 +47,7 @@ void RS_WorldSessionDatabase::setOwner(
 }
 
 void RS_WorldSessionDatabase::clearOwner(
-    RSE_WorldSessionRSCType type,
+    RSE_WorldRSCType type,
     const std::string &rsc_name
 ) {
     std::lock_guard lock(_mutex);
@@ -61,7 +61,7 @@ void RS_WorldSessionDatabase::clearOwner(
 }
 
 std::string RS_WorldSessionDatabase::findOwner(
-    RSE_WorldSessionRSCType type,
+    RSE_WorldRSCType type,
     const std::string &rsc_name
 ) const {
     std::lock_guard lock(_mutex);
@@ -77,7 +77,7 @@ RS_WorldSessionOwnership RS_WorldSessionDatabase::findOwnership(
     return owned == _ownership.end() ? RS_WorldSessionOwnership() : owned->second;
 }
 
-std::vector<std::string> RS_WorldSessionDatabase::findNames(RSE_WorldSessionRSCType type) const {
+std::vector<std::string> RS_WorldSessionDatabase::findNames(RSE_WorldRSCType type) const {
     std::lock_guard lock(_mutex);
     std::vector<std::string> names;
     for (const auto &[owned, component_name] : _owner) {
@@ -129,38 +129,38 @@ void RS_WorldSessionDatabase::fromJson(const std::string &text) {
         ownership.controllers = component.value("controllers", std::unordered_set<std::string>());
 
         for (const std::string &name : ownership.resources)
-            _owner[std::make_pair(RSE_WORLD_SESSION_RSC_RESOURCE, name)] = component_name;
+            _owner[std::make_pair(RSE_WORLD_RSC_RESOURCE, name)] = component_name;
         for (const std::string &name : ownership.essences)
-            _owner[std::make_pair(RSE_WORLD_SESSION_RSC_ESSENCE, name)] = component_name;
+            _owner[std::make_pair(RSE_WORLD_RSC_ESSENCE, name)] = component_name;
         for (const std::string &name : ownership.entities)
-            _owner[std::make_pair(RSE_WORLD_SESSION_RSC_ENTITY, name)] = component_name;
+            _owner[std::make_pair(RSE_WORLD_RSC_ENTITY, name)] = component_name;
         for (const std::string &name : ownership.records)
-            _owner[std::make_pair(RSE_WORLD_SESSION_RSC_RECORD, name)] = component_name;
+            _owner[std::make_pair(RSE_WORLD_RSC_RECORD, name)] = component_name;
         for (const std::string &name : ownership.signals)
-            _owner[std::make_pair(RSE_WORLD_SESSION_RSC_SIGNAL, name)] = component_name;
+            _owner[std::make_pair(RSE_WORLD_RSC_SIGNAL, name)] = component_name;
         for (const std::string &name : ownership.recorders)
-            _owner[std::make_pair(RSE_WORLD_SESSION_RSC_RECORDER, name)] = component_name;
+            _owner[std::make_pair(RSE_WORLD_RSC_RECORDER, name)] = component_name;
         for (const std::string &name : ownership.controllers)
-            _owner[std::make_pair(RSE_WORLD_SESSION_RSC_CONTROLLER, name)] = component_name;
+            _owner[std::make_pair(RSE_WORLD_RSC_CONTROLLER, name)] = component_name;
     }
 }
 
 std::unordered_set<std::string> &RS_WorldSessionDatabase::_getOwnershipSet(
     RS_WorldSessionOwnership &ownership,
-    RSE_WorldSessionRSCType type
+    RSE_WorldRSCType type
 ) {
     switch (type) {
-        case RSE_WORLD_SESSION_RSC_RESOURCE:
+        case RSE_WORLD_RSC_RESOURCE:
             return ownership.resources;
-        case RSE_WORLD_SESSION_RSC_ESSENCE:
+        case RSE_WORLD_RSC_ESSENCE:
             return ownership.essences;
-        case RSE_WORLD_SESSION_RSC_ENTITY:
+        case RSE_WORLD_RSC_ENTITY:
             return ownership.entities;
-        case RSE_WORLD_SESSION_RSC_RECORD:
+        case RSE_WORLD_RSC_RECORD:
             return ownership.records;
-        case RSE_WORLD_SESSION_RSC_SIGNAL:
+        case RSE_WORLD_RSC_SIGNAL:
             return ownership.signals;
-        case RSE_WORLD_SESSION_RSC_RECORDER:
+        case RSE_WORLD_RSC_RECORDER:
             return ownership.recorders;
         default:
             return ownership.controllers;

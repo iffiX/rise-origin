@@ -38,9 +38,6 @@ static_assert(
 RS_KernelStructureVoxelManager::BuildCache RS_KernelStructureVoxelManager::_build_cache;
 std::mutex RS_KernelStructureVoxelManager::_build_cache_mutex;
 
-/*****************************************************************
- * RS_KernelStructureVoxelManager
- *****************************************************************/
 RS_KernelStructureVoxelManager::RS_KernelStructureVoxelManager(
     RS_KernelManager *kernel_manager,
     const SupportedRSC &structure_rsc
@@ -214,6 +211,25 @@ void RS_KernelStructureVoxelManager::decommit() {
     }
 }
 
+void RS_KernelStructureVoxelManager::retire() {
+    _entity_registration.retire();
+    _record_registration.retire();
+    _signal_registration.retire();
+    _material_references.clear();
+}
+
+void RS_KernelStructureVoxelManager::unretire() {
+    _entity_registration.unretire();
+    _record_registration.unretire();
+    _signal_registration.unretire();
+    std::unordered_set<std::string> taken_material_references;
+    for (const std::string& material_reference : _structure().material_references) {
+        if (taken_material_references.insert(material_reference).second) {
+            _material_references.emplace_back(_kernel_manager, material_reference);
+        }
+    }
+}
+
 void RS_KernelStructureVoxelManager::freeze() {
     // A permanently fixed structure has no dynamic voxels and no active compute layouts to pause.
     if (_structure().is_fixed || _is_frozen) return;
@@ -232,23 +248,6 @@ void RS_KernelStructureVoxelManager::unfreeze() {
 }
 
 bool RS_KernelStructureVoxelManager::isFrozen() const { return _is_frozen; }
-
-void RS_KernelStructureVoxelManager::reference() { _use_count += 1; }
-
-void RS_KernelStructureVoxelManager::dereference() {
-    if (_use_count == 0) {
-        RS_LOG(
-            _kernel_manager->getLogger(),
-            error,
-            "Structure '{}' use_count underflow on dereference.",
-            _structure().name
-        );
-        return;
-    }
-    _use_count -= 1;
-}
-
-RSize RS_KernelStructureVoxelManager::getUseCount() const { return _use_count; }
 
 void RS_KernelStructureVoxelManager::syncRecorderRecords() {
     _recorder_buffer.swapAndCopy(true, false, false);
@@ -3690,59 +3689,6 @@ void RS_KernelStructureVoxelManager::_putCachedBody(
         _build_cache.map.erase(it);
         _build_cache.lru.pop_back();
     }
-}
-
-/*****************************************************************
- * RS_KernelStructureVoxelReference
- *****************************************************************/
-RS_KernelStructureVoxelReference::RS_KernelStructureVoxelReference(
-    RS_KernelManager *kernel_manager,
-    std::string name
-)
-    : _kernel_manager(kernel_manager), _name(std::move(name)) {
-    auto &managers = _kernel_manager->getKernelStructureVoxelManagers();
-    auto it = managers.find(_name);
-    if (it == managers.end()) {
-        RS_THROW(RS_InvalidCharacterizationException(
-            "Structure {} is not registered in the kernel manager", _name
-        ));
-    }
-    it->second->reference();
-    _gid = it->second->getEntityGid();
-}
-
-RS_KernelStructureVoxelReference::~RS_KernelStructureVoxelReference() { _release(); }
-
-RS_KernelStructureVoxelReference::RS_KernelStructureVoxelReference(
-    RS_KernelStructureVoxelReference &&other
-) noexcept
-    : _kernel_manager(other._kernel_manager), _name(std::move(other._name)), _gid(other._gid) {
-    other._kernel_manager = nullptr;
-    other._gid = RS_NULL_INDEX;
-}
-
-RS_KernelStructureVoxelReference &RS_KernelStructureVoxelReference::operator=(
-    RS_KernelStructureVoxelReference &&other
-) noexcept {
-    if (this != &other) {
-        _release();
-        _kernel_manager = other._kernel_manager;
-        _name = std::move(other._name);
-        _gid = other._gid;
-        other._kernel_manager = nullptr;
-        other._gid = RS_NULL_INDEX;
-    }
-    return *this;
-}
-
-void RS_KernelStructureVoxelReference::_release() {
-    if (_kernel_manager == nullptr) return;
-    auto &managers = _kernel_manager->getKernelStructureVoxelManagers();
-    if (auto it = managers.find(_name); it != managers.end()) {
-        it->second->dereference();
-    }
-    _kernel_manager = nullptr;
-    _gid = RS_NULL_INDEX;
 }
 
 }  // namespace rise

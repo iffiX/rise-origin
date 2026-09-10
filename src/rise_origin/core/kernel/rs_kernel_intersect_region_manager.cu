@@ -12,7 +12,6 @@ using namespace rise::logic;
 using namespace rise::device;
 
 namespace rise {
-
 RS_KernelIntersectRegionManager::RS_KernelIntersectRegionManager(
     RS_KernelManager* kernel_manager,
     const SupportedRSC& region_rsc
@@ -73,6 +72,14 @@ void RS_KernelIntersectRegionManager::decommit() {
         _kernel_manager->exitKernelDataCriticalZone();
         _is_kernel_data_inited = false;
     }
+}
+
+void RS_KernelIntersectRegionManager::retire() {
+    _record_registration.retire();
+}
+
+void RS_KernelIntersectRegionManager::unretire() {
+    _record_registration.unretire();
 }
 
 void RS_KernelIntersectRegionManager::syncRecorderRecords() {}
@@ -158,7 +165,7 @@ std::string RS_KernelIntersectRegionManager::getStructureName() const {
 }
 
 RIndex RS_KernelIntersectRegionManager::getStructureGid() const {
-    return _structure_reference.gid();
+    return _structure_gid;
 }
 
 const RS_KernelIntersectRegionManager::SupportedRSC&
@@ -215,7 +222,7 @@ void RS_KernelIntersectRegionManager::_initKernelData() {
                     {1},
                     ctx.intersect_regions.size() - 1,
                     ctx.host_data->structure_rigid_body_layout.segmentOffset(
-                        ctx.host_data->structure_rigid_body_layout.find(_structure_reference.gid())
+                        ctx.host_data->structure_rigid_body_layout.find(_structure_gid)
                     )
                 );
             });
@@ -273,8 +280,7 @@ void RS_KernelIntersectRegionManager::_resolveLinkedRigidBody(
     auto& body_rsc = structure_manager.getRSC().as<rsc::RSC_StructureVoxel>().bodies[body_sid];
     _rb_orientation = body_rsc.relative_orientation.inverse() * relative_orientation;
 
-    // Reference the structure so it cannot be removed while this region is alive.
-    _structure_reference = RS_KernelStructureVoxelReference(_kernel_manager, structure_name);
+    _structure_gid = structure_manager.getEntityGid();
 }
 
 }  // namespace rise

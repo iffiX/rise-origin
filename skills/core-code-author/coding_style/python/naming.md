@@ -97,6 +97,37 @@ before `EditorJournal`, `EditorMaterialRequireTable` and `EditorMaterialDataTabl
 Prefer longer method names that say what the method does or returns. `check_point()` reads
 like "checkpoint" and hides that it returns the material sid at a world point.
 
+## Two or three words, and care with one
+
+A member or a method is usually two or three words that say what it holds or does. One word
+is not refused, but it is a decision to make on purpose, not a default. It fits in two cases.
+
+- A member that is one noun and the class holds exactly one of that kind: `_journal`,
+  `_cache`, `_editor`. A class may hold several locks, queues or threads, so those say which:
+  `_realize_queue_lock`, `_monitor_thread`.
+- A method whose one word the repo already agrees on and that shortens every use of the
+  class a great deal: `size()`, `data()`, `realize()`. Ask whether the new one is in that
+  company before writing it.
+
+No adjective or bare state word as a member. `_suspended`, `_in_flight`, `_pending` say a
+state and hide the noun. Write the noun: `_suspended_drafts`, `_in_flight_realizations`.
+
+```python
+# BAD
+self._suspended = []
+self._lock = threading.Lock()
+def _prepare(self, ...): ...
+def _check(self, ...): ...
+def _finish(self, ...): ...
+
+# GOOD
+self._suspended_drafts = []
+self._realize_queue_lock = threading.Lock()
+def _prepare_draft(self, ...): ...
+def _check_draft_under_lock(self, ...): ...
+def _finish_draft(self, ...): ...
+```
+
 ## Plain common words only
 
 Use the ordinary vocabulary of software engineering. Two failures, one on each side.

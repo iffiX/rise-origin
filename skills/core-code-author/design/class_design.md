@@ -68,8 +68,8 @@ There are four roots. Every other class is a component of one of them, by name a
 - Same rule for files. Do not flatten a package into many top-level files. The create layer groups
   into `data/`, `draft/`, `editor/`, `protocol/`, `algorithm/`, `modules/`, `utils/`.
 - A component of a public class carries the parent's name and sits directly before it:
-  `RS_KernelStructureVoxelReference` before `RS_KernelStructureVoxelManager`, `EditorJournalEntry`
-  before `EditorJournal`.
+  `RS_KernelControllerBundle` before `RS_KernelManager`, `EditorJournalEntry` before
+  `EditorJournal`.
 
 ## Step 4, choose the members
 

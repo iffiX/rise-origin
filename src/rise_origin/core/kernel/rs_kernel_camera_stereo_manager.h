@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "rise_origin/core/kernel/rs_kernel_entity_manager.h"
 #include "rise_origin/core/kernel/rs_kernel_gid_registration.h"
 #include "rise_origin/core/kernel/rs_kernel_structure_voxel_manager.h"
 #include "rise_origin/core/rs_world_record.h"
@@ -31,7 +32,7 @@ class RS_KernelManager;
  *        left_/right_ fields at the two sub-cameras' fields. Per-camera buffers are kept as arrays
  *        of two, indexed by eye (0 left, 1 right).
  */
-class RS_KernelCameraStereoManager {
+class RS_KernelCameraStereoManager : public RS_KernelEntityManager {
    public:
     using SupportedRSC =
         RS_Variant<rsc::RSC_CameraStereoFree, rsc::RSC_CameraStereoRigidBodyLinked>;
@@ -46,44 +47,39 @@ class RS_KernelCameraStereoManager {
     /**
      * @brief Commit the camera to the kernel context.
      */
-    void commit();
+    void commit() override;
 
     /**
      * @brief Decommit the camera from the kernel context.
      */
-    void decommit();
+    void decommit() override;
+
+    /**
+     * @brief Retire the camera's names and structure reference.
+     */
+    void retire() override;
+
+    /**
+     * @brief Unretire the camera's names and structure reference.
+     */
+    void unretire() override;
 
     /**
      * @brief Stop rendering the camera while keeping its canvas at the last frame.
      * @details Deactivates both eyes' layouts so every render launch skips it. Idempotent.
      */
-    void freeze();
+    void freeze() override;
 
     /**
      * @brief Resume rendering a frozen camera.
      * @details Reactivates both eyes' layouts. Idempotent.
      */
-    void unfreeze();
+    void unfreeze() override;
 
     /**
      * @brief Whether the camera is currently frozen.
      */
-    [[nodiscard]] bool isFrozen() const;
-
-    /**
-     * @brief Increment use_count.
-     */
-    void reference();
-
-    /**
-     * @brief Decrement use_count.
-     */
-    void dereference();
-
-    /**
-     * @brief Observe the live use_count.
-     */
-    RSize getUseCount() const;
+    [[nodiscard]] bool isFrozen() const override;
 
     /**
      * @brief Stage the latest device-side frame of both eyes into the recorder
@@ -207,7 +203,9 @@ class RS_KernelCameraStereoManager {
     RS_KernelGidRegistration _entity_registration;
     RS_KernelGidRegistration _record_registration;
     RS_KernelGidRegistration _signal_registration;
-    RS_KernelStructureVoxelReference _structure_reference;
+
+    /// Gid of the structure the camera is mounted on, RS_NULL_INDEX for a free camera.
+    RIndex _structure_gid = RS_NULL_INDEX;
 
     bool _is_kernel_data_inited = false;
 
@@ -291,9 +289,6 @@ class RS_KernelCameraStereoManager {
     /// Camera orientation, only valid if the camera is a free camera
     RQuat3rf _camera_orientation = RQuat3rf::unit();
 
-    /// Live use_count from external consumers. No consumer today, but the API stays uniform.
-    RSize _use_count = 0;
-
     /**
      * @brief Concrete view of this camera's record characterization.
      */
@@ -335,32 +330,6 @@ class RS_KernelCameraStereoManager {
 
     /** @brief Toggle both eyes' layouts so render launches skip a frozen camera. */
     void _freezeKernelData(bool is_freeze);
-};
-
-/**
- * @brief References a camera on construction and dereferences it on destruction.
- * @throws RS_InvalidCharacterizationException if the name holds no camera.
- */
-class RS_KernelCameraStereoReference {
-   public:
-    RS_KernelCameraStereoReference() = default;
-    RS_KernelCameraStereoReference(RS_KernelManager *kernel_manager, std::string name);
-    ~RS_KernelCameraStereoReference();
-
-    RS_KernelCameraStereoReference(RS_KernelCameraStereoReference &&other) noexcept;
-    RS_KernelCameraStereoReference &operator=(RS_KernelCameraStereoReference &&other) noexcept;
-    RS_KernelCameraStereoReference(const RS_KernelCameraStereoReference &) = delete;
-    RS_KernelCameraStereoReference &operator=(const RS_KernelCameraStereoReference &) = delete;
-
-    [[nodiscard]] const std::string &name() const { return _name; }
-    [[nodiscard]] RIndex gid() const { return _gid; }
-
-   private:
-    void _release();
-
-    RS_KernelManager *_kernel_manager = nullptr;
-    std::string _name;
-    RIndex _gid = RS_NULL_INDEX;
 };
 
 }  // namespace rise

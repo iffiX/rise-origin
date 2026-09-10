@@ -13,10 +13,6 @@ using namespace rise::logic;
 using namespace rise::device;
 
 namespace rise {
-
-/*****************************************************************
- * RS_KernelRaySensorManager
- *****************************************************************/
 RS_KernelRaySensorManager::RS_KernelRaySensorManager(
     RS_KernelManager* kernel_manager,
     const SupportedRSC& ray_sensor_rsc
@@ -70,8 +66,7 @@ RS_KernelRaySensorManager::RS_KernelRaySensorManager(
             body_rsc.relative_orientation.inverse() * linked.relative_orientation;
 
         // Reference the structure so it cannot be removed while this sensor is alive.
-        _structure_reference =
-            RS_KernelStructureVoxelReference(_kernel_manager, linked.structure_name);
+        _structure_gid = structure_manager.getEntityGid();
     } else {
         auto& free = _rsc.as<RSC_RaySensorFree>();
         _origin_position = free.origin_position;
@@ -125,6 +120,18 @@ void RS_KernelRaySensorManager::decommit() {
     }
 }
 
+void RS_KernelRaySensorManager::retire() {
+    _entity_registration.retire();
+    _record_registration.retire();
+    _signal_registration.retire();
+}
+
+void RS_KernelRaySensorManager::unretire() {
+    _entity_registration.unretire();
+    _record_registration.unretire();
+    _signal_registration.unretire();
+}
+
 void RS_KernelRaySensorManager::freeze() {
     if (_is_frozen || !_is_kernel_data_inited) return;
     _kernel_manager->enterKernelDataCriticalZone();
@@ -142,23 +149,6 @@ void RS_KernelRaySensorManager::unfreeze() {
 }
 
 bool RS_KernelRaySensorManager::isFrozen() const { return _is_frozen; }
-
-void RS_KernelRaySensorManager::reference() { _use_count += 1; }
-
-void RS_KernelRaySensorManager::dereference() {
-    if (_use_count == 0) {
-        RS_LOG(
-            _kernel_manager->getLogger(),
-            error,
-            "Ray sensor '{}' use_count underflow on dereference.",
-            getEntityName()
-        );
-        return;
-    }
-    _use_count -= 1;
-}
-
-RSize RS_KernelRaySensorManager::getUseCount() const { return _use_count; }
 
 void RS_KernelRaySensorManager::syncRecorderRecords() {
     _recorder_buffer.swapAndCopy(true, false, false);
@@ -185,7 +175,7 @@ std::vector<RS_WorldRaySensorRecord> RS_KernelRaySensorManager::getRecorderRecor
             1
         );
         record.sensor_gid = _entity_registration.gid();
-        record.structure_gid = _structure_reference.gid();
+        record.structure_gid = _structure_gid;
         record.rigid_body_sid = _rigid_body_sid;
         record.ray_num = _ray_num;
         records.emplace_back(record);
@@ -240,7 +230,7 @@ RS_WorldRaySensorRecord RS_KernelRaySensorManager::getControllerRecord(RS_Device
         1
     );
     record.sensor_gid = _entity_registration.gid();
-    record.structure_gid = _structure_reference.gid();
+    record.structure_gid = _structure_gid;
     record.rigid_body_sid = _rigid_body_sid;
     record.ray_num = _ray_num;
     return record;
@@ -283,7 +273,7 @@ std::string RS_KernelRaySensorManager::getStructureName() const {
 
 RIndex RS_KernelRaySensorManager::getStructureGid() const {
     if (!_rsc.is<RSC_RaySensorRigidBodyLinked>()) return RS_NULL_INDEX;
-    return _structure_reference.gid();
+    return _structure_gid;
 }
 
 const RS_KernelRaySensorManager::SupportedRSC& RS_KernelRaySensorManager::getRSC() const {
@@ -405,7 +395,7 @@ void RS_KernelRaySensorManager::_initKernelData() {
                     {1},
                     ctx.ray_sensors.size() - 1,
                     ctx.host_data->structure_rigid_body_layout.segmentOffset(
-                        ctx.host_data->structure_rigid_body_layout.find(_structure_reference.gid())
+                        ctx.host_data->structure_rigid_body_layout.find(_structure_gid)
                     )
                 );
             });
@@ -617,60 +607,6 @@ void RS_KernelRaySensorManager::_freezeKernelData(bool is_freeze) {
         // Layout active state changed, needs to update kernel.
         _kernel_manager->markKernelModified();
     });
-}
-
-/*****************************************************************
- * RS_KernelRaySensorReference
- *****************************************************************/
-RS_KernelRaySensorReference::RS_KernelRaySensorReference(
-    RS_KernelManager* kernel_manager,
-    std::string name
-)
-    : _kernel_manager(kernel_manager), _name(std::move(name)) {
-    auto& managers = _kernel_manager->getKernelRaySensorManagers();
-    auto it = managers.find(_name);
-    if (it == managers.end()) {
-        RS_THROW(RS_InvalidCharacterizationException(
-            "Ray sensor {} is not registered in the kernel manager", _name
-        ));
-    }
-    it->second->reference();
-    _gid = it->second->getEntityGid();
-}
-
-RS_KernelRaySensorReference::~RS_KernelRaySensorReference() { _release(); }
-
-RS_KernelRaySensorReference::RS_KernelRaySensorReference(
-    RS_KernelRaySensorReference&& other
-) noexcept
-    : _kernel_manager(other._kernel_manager), _name(std::move(other._name)), _gid(other._gid) {
-    other._kernel_manager = nullptr;
-    other._gid = RS_NULL_INDEX;
-}
-
-RS_KernelRaySensorReference& RS_KernelRaySensorReference::operator=(
-    RS_KernelRaySensorReference&& other
-) noexcept {
-    if (this != &other) {
-        _release();
-        _kernel_manager = other._kernel_manager;
-        _name = std::move(other._name);
-        _gid = other._gid;
-        other._kernel_manager = nullptr;
-        other._gid = RS_NULL_INDEX;
-    }
-    return *this;
-}
-
-void RS_KernelRaySensorReference::_release() {
-    if (_kernel_manager == nullptr) return;
-    auto& managers = _kernel_manager->getKernelRaySensorManagers();
-    auto it = managers.find(_name);
-    if (it != managers.end()) {
-        it->second->dereference();
-    }
-    _kernel_manager = nullptr;
-    _gid = RS_NULL_INDEX;
 }
 
 }  // namespace rise

@@ -33,19 +33,9 @@ class RSPY_WorldHandle {
     void terminate() const { handle->terminate(); }
     [[nodiscard]] RSE_WorldStatus get_status() const { return handle->getStatus(); }
 
-    bool wait_for_running() const {
-        // Release the GIL before blocking on the simulation thread.
-        nb::gil_scoped_release release;
-        return handle->waitForRunning();
-    }
-
-    void wait_for_end() const {
-        nb::gil_scoped_release release;
-        handle->waitForEnd();
-    }
-
+    bool wait_for_running() const { return handle->waitForRunning(); }
+    void wait_for_end() const { handle->waitForEnd(); }
     [[nodiscard]] RSE_WorldStatus wait_for_status_change(RSE_WorldStatus last_status) const {
-        nb::gil_scoped_release release;
         return handle->waitForStatusChange(last_status);
     }
 
@@ -68,7 +58,6 @@ class RSPY_WorldHandle {
     }
 
     RS_WorldMessage wait_for_message(RSE_WorldMessageLevel level = RSE_WORLD_MESSAGE_INFO) const {
-        nb::gil_scoped_release release;
         return handle->waitForMessage(level);
     }
 
@@ -120,8 +109,8 @@ class RSPY_WorldHandle {
     RS_WorldTask add_essence(const rsc::RSC_EssenceVariant &essence) const {
         return handle->addEssence(essence);
     }
-    RS_WorldTask
-    update_essence(const std::string &name, const rsc::RSC_EssenceVariant &essence) const {
+    RS_WorldTask update_essence(const std::string &name, const rsc::RSC_EssenceVariant &essence)
+        const {
         return handle->updateEssence(name, essence);
     }
     RS_WorldTask remove_essence(const std::string &name) const {

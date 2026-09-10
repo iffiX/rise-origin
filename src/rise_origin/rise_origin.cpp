@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include "core/handle/rs_world_local_handle.h"
+#include "core/handle/rs_world_user_handle.h"
 #include "core/rs_world_coordinator.h"
 #include "core/rs_world_guest.h"
 #include "device/platform/rs_platform.h"

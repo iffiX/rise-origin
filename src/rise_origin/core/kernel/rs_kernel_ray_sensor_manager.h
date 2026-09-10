@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "rise_origin/core/kernel/rs_kernel_entity_manager.h"
 #include "rise_origin/core/kernel/rs_kernel_gid_registration.h"
 #include "rise_origin/core/kernel/rs_kernel_structure_voxel_manager.h"
 #include "rise_origin/core/rs_world_record.h"
@@ -25,7 +26,7 @@ class RS_KernelManager;
  * @brief Owns one ray sensor (free or rigid-body-linked), its ray direction buffer, and the
  *        recorder/controller plumbing for hit records and pose signals.
  */
-class RS_KernelRaySensorManager {
+class RS_KernelRaySensorManager : public RS_KernelEntityManager {
    public:
     using SupportedRSC = RS_Variant<rsc::RSC_RaySensorFree, rsc::RSC_RaySensorRigidBodyLinked>;
 
@@ -39,42 +40,37 @@ class RS_KernelRaySensorManager {
     /**
      * @brief Commit the ray sensor to the kernel context.
      */
-    void commit();
+    void commit() override;
 
     /**
      * @brief Decommit the ray sensor from the kernel context.
      */
-    void decommit();
+    void decommit() override;
+
+    /**
+     * @brief Retire the ray sensor's names and structure reference.
+     */
+    void retire() override;
+
+    /**
+     * @brief Unretire the ray sensor's names and structure reference.
+     */
+    void unretire() override;
 
     /**
      * @brief Stop tracing the ray sensor while keeping its last record.
      */
-    void freeze();
+    void freeze() override;
 
     /**
      * @brief Resume tracing a frozen ray sensor.
      */
-    void unfreeze();
+    void unfreeze() override;
 
     /**
      * @brief Whether the ray sensor is currently frozen.
      */
-    [[nodiscard]] bool isFrozen() const;
-
-    /**
-     * @brief Increment use_count.
-     */
-    void reference();
-
-    /**
-     * @brief Decrement use_count.
-     */
-    void dereference();
-
-    /**
-     * @brief Observe the live use_count.
-     */
-    RSize getUseCount() const;
+    [[nodiscard]] bool isFrozen() const override;
 
     /**
      * @brief Stage the latest device-side hit record into the recorder double-buffer.
@@ -188,7 +184,9 @@ class RS_KernelRaySensorManager {
     RS_KernelGidRegistration _entity_registration;
     RS_KernelGidRegistration _record_registration;
     RS_KernelGidRegistration _signal_registration;
-    RS_KernelStructureVoxelReference _structure_reference;
+
+    /// Gid of the structure the sensor is mounted on, RS_NULL_INDEX for a free sensor.
+    RIndex _structure_gid = RS_NULL_INDEX;
 
     bool _is_kernel_data_inited = false;
 
@@ -231,9 +229,6 @@ class RS_KernelRaySensorManager {
     /// Sensor orientation, only valid if the sensor is a free sensor.
     RQuat3rf _orientation = RQuat3rf::unit();
 
-    /// Live use_count from external consumers.
-    RSize _use_count = 0;
-
     /**
      * @brief Concrete view of this ray sensor's record characterization.
      */
@@ -261,32 +256,6 @@ class RS_KernelRaySensorManager {
 
     /** @brief Toggle every ray sensor layout so trace launches skip a frozen sensor. */
     void _freezeKernelData(bool is_freeze);
-};
-
-/**
- * @brief References a ray sensor on construction and dereferences it on destruction.
- * @throws RS_InvalidCharacterizationException if the name holds no ray sensor.
- */
-class RS_KernelRaySensorReference {
-   public:
-    RS_KernelRaySensorReference() = default;
-    RS_KernelRaySensorReference(RS_KernelManager *kernel_manager, std::string name);
-    ~RS_KernelRaySensorReference();
-
-    RS_KernelRaySensorReference(RS_KernelRaySensorReference &&other) noexcept;
-    RS_KernelRaySensorReference &operator=(RS_KernelRaySensorReference &&other) noexcept;
-    RS_KernelRaySensorReference(const RS_KernelRaySensorReference &) = delete;
-    RS_KernelRaySensorReference &operator=(const RS_KernelRaySensorReference &) = delete;
-
-    [[nodiscard]] const std::string &name() const { return _name; }
-    [[nodiscard]] RIndex gid() const { return _gid; }
-
-   private:
-    void _release();
-
-    RS_KernelManager *_kernel_manager = nullptr;
-    std::string _name;
-    RIndex _gid = RS_NULL_INDEX;
 };
 
 }  // namespace rise

@@ -248,11 +248,11 @@ def test_mutators_fail_after_the_world_ends():
         "remove_controller": handle.remove_controller("c"),
     }
 
-    # Every mutator short-circuits into a finished failed task, so nothing is
-    # queued against a world that is no longer running.
+    # Every mutator is answered with a finished failed task, so nothing is queued against a
+    # world whose kernel commit thread has closed.
     for name, task in tasks.items():
         assert task.state() == rs.RSE_WORLD_TASK_FAIL, name
-        assert task.get().value.error == "world is not running", name
+        assert task.get().value.error == "world has terminated", name
 
     assert handle.is_entity_frozen("cube") is False
 

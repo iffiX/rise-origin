@@ -68,7 +68,7 @@ class RS_WorldSessionDatabase {
      * @brief Set ownership of a characterization.
      */
     void setOwner(
-        RSE_WorldSessionRSCType type,
+        RSE_WorldRSCType type,
         const std::string &rsc_name,
         const std::string &component_name
     );
@@ -76,13 +76,13 @@ class RS_WorldSessionDatabase {
     /**
      * @brief Remove the component's ownership of a characterization.
      */
-    void clearOwner(RSE_WorldSessionRSCType type, const std::string &rsc_name);
+    void clearOwner(RSE_WorldRSCType type, const std::string &rsc_name);
 
     /**
      * @brief Returns the component owning a characterization, empty when nobody is.
      */
     [[nodiscard]] std::string
-    findOwner(RSE_WorldSessionRSCType type, const std::string &rsc_name) const;
+    findOwner(RSE_WorldRSCType type, const std::string &rsc_name) const;
 
     /**
      * @brief Returns everything a component owns, empty when it owns nothing.
@@ -92,7 +92,7 @@ class RS_WorldSessionDatabase {
     /**
      * @brief Returns every owned name of one characterization kind.
      */
-    [[nodiscard]] std::vector<std::string> findNames(RSE_WorldSessionRSCType type) const;
+    [[nodiscard]] std::vector<std::string> findNames(RSE_WorldRSCType type) const;
 
     /**
      * @brief Returns the whole table as json.
@@ -110,7 +110,7 @@ class RS_WorldSessionDatabase {
     mutable std::mutex _mutex;
 
     /// Characterization to the component owning it.
-    std::map<std::pair<RSE_WorldSessionRSCType, std::string>, std::string> _owner;
+    std::map<std::pair<RSE_WorldRSCType, std::string>, std::string> _owner;
 
     /// Component to everything it owns, so a handle is seeded in one read.
     std::unordered_map<std::string, RS_WorldSessionOwnership> _ownership;
@@ -119,7 +119,7 @@ class RS_WorldSessionDatabase {
      * @brief Returns the set of one ownership of the given characterization kind.
      */
     static std::unordered_set<std::string> &
-    _getOwnershipSet(RS_WorldSessionOwnership &ownership, RSE_WorldSessionRSCType type);
+    _getOwnershipSet(RS_WorldSessionOwnership &ownership, RSE_WorldRSCType type);
 };
 
 }  // namespace rise

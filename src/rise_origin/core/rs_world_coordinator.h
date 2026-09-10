@@ -8,9 +8,10 @@
 #include <utility>
 #include <vector>
 
-#include "rise_origin/core/handle/rs_world_local_handle.h"
+#include "rise_origin/core/handle/rs_world_user_handle.h"
 #include "rise_origin/core/rs_world.h"
 #include "rise_origin/core/rs_world_callback.h"
+#include "rise_origin/core/supervisor/rs_world_supervisor.h"
 #include "rise_origin/rsc/rsc_world.h"
 #include "rise_origin/utils/concurrency/rs_thread_pool.h"
 #include "rise_origin/utils/memory/rs_memory.h"
@@ -30,8 +31,9 @@ class RS_WorldCoordinator {
     RSize record_buffer_size = 0;
     std::unique_ptr<std::thread> executor_thread{nullptr};
     std::atomic<bool> is_running{false};
-    RS_ThreadPool thread_pool;
     std::shared_ptr<RS_World> world;
+    std::shared_ptr<RS_WorldSupervisor> supervisor;
+    std::shared_ptr<RS_WorldSupervisorUser> local_user;
     std::shared_ptr<RS_MemoryProvider> host_provider;
     std::shared_ptr<RS_MemoryProvider> device_provider;
     std::shared_ptr<RS_WorldCallback> local_callback;
@@ -70,7 +72,7 @@ class RS_WorldCoordinator {
      *       than throwing, so a returned handle may already report the end.
      * @throws RS_ExecutionException when this coordinator already runs a world.
      */
-    std::pair<std::shared_ptr<RS_WorldLocalHandle>, std::shared_ptr<RS_WorldCallback>> start(
+    std::pair<std::shared_ptr<RS_WorldUserHandle>, std::shared_ptr<RS_WorldCallback>> start(
         rsc::RSC_World world_rsc
     );
 
@@ -90,15 +92,16 @@ class RS_WorldCoordinator {
     // Initialized in init()
     std::shared_ptr<logging::logger> _logger;
 
+    /// The recorder write in flight on the io manager, waited on before the next one starts.
+    RS_MultiFuture<void> _recorder_write;
+
     std::string _getLogFormatter(const std::string &world_name = "");
 
     bool _initWorld(const std::shared_ptr<RS_World> &world, const rsc::RSC_World &world_rsc);
     void _runWorld(const rsc::RSC_World &world_rsc, RS_WorldExecutor &exec, RFloat max_time);
 
-    void _syncWorldRecorders(const std::shared_ptr<RS_World> &world);
     void _writeWorldRecorders(const std::shared_ptr<RS_World> &world);
     void _flushWorldRecorders(const std::shared_ptr<RS_World> &world);
-    void _finishWorldRecorders(const std::shared_ptr<RS_World> &world);
 };
 
 }  // namespace rise

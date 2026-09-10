@@ -30,9 +30,9 @@ void RS_WorldRemoteServerSession::init() {
     for (Pack &pack : _recv_packs) pack.memory = RS_NdMemory<RByte>(0, _host_provider);
 }
 
-void RS_WorldRemoteServerSession::start(const std::string &user_name, RSE_WorldUserType user_type) {
-    _user_name = user_name;
-    _user_type = user_type;
+void RS_WorldRemoteServerSession::start(std::shared_ptr<RS_WorldSupervisorUser> user) {
+    _user = std::move(user);
+    _handle = std::make_shared<RS_WorldUserHandle>(_user);
     _is_connected = true;
 }
 
@@ -71,9 +71,17 @@ bool RS_WorldRemoteServerSession::isConnected() const { return _is_connected; }
 
 RBigIndex RS_WorldRemoteServerSession::getId() const { return _id; }
 
-const std::string &RS_WorldRemoteServerSession::getUserName() const { return _user_name; }
+std::string RS_WorldRemoteServerSession::getUserName() const {
+    return _user ? _user->getUserName() : std::string();
+}
 
-RSE_WorldUserType RS_WorldRemoteServerSession::getUserType() const { return _user_type; }
+RSE_WorldUserType RS_WorldRemoteServerSession::getUserType() const {
+    return _user ? _user->getUserType() : RSE_WORLD_USER_TYPE_REGULAR;
+}
+
+const std::shared_ptr<RS_WorldUserHandle> &RS_WorldRemoteServerSession::getHandle() const {
+    return _handle;
+}
 
 std::future<RSE_RemoteServerSessionSendControlState> RS_WorldRemoteServerSession::sendControl(
     RBigFloat time,
@@ -299,10 +307,10 @@ bool RS_WorldRemoteServerSession::_copyControl(
     RBigSize staging_size = 0;
     for (const RS_WorldController &controller : controllers) {
         for (const RS_WorldRecordVariant &record : controller.records) {
-            staging_size += _getGroupSize(record, RS_WORLD_RECORD_ALIGN_SIZE);
+            staging_size += getObjectGroupSize(record, RS_WORLD_RECORD_ALIGN_SIZE);
         }
         for (const RS_WorldSignalVariant &signal : controller.signals) {
-            staging_size += _getGroupSize(signal, RS_WORLD_SIGNAL_ALIGN_SIZE);
+            staging_size += getObjectGroupSize(signal, RS_WORLD_SIGNAL_ALIGN_SIZE);
         }
     }
 
@@ -319,14 +327,14 @@ bool RS_WorldRemoteServerSession::_copyControl(
 
             for (const RS_WorldRecordVariant &record : controller.records) {
                 RS_WorldRecordVariant target;
-                _copyGroup(record, target, staging.memory.toMemoryPtr() + offset);
-                offset += _getGroupSize(record, RS_WORLD_RECORD_ALIGN_SIZE);
+                copyObjectGroup(record, target, staging.memory.toMemoryPtr() + offset);
+                offset += getObjectGroupSize(record, RS_WORLD_RECORD_ALIGN_SIZE);
                 copy.records.push_back(std::move(target));
             }
             for (const RS_WorldSignalVariant &signal : controller.signals) {
                 RS_WorldSignalVariant target;
-                _copyGroup(signal, target, staging.memory.toMemoryPtr() + offset);
-                offset += _getGroupSize(signal, RS_WORLD_SIGNAL_ALIGN_SIZE);
+                copyObjectGroup(signal, target, staging.memory.toMemoryPtr() + offset);
+                offset += getObjectGroupSize(signal, RS_WORLD_SIGNAL_ALIGN_SIZE);
                 copy.signals.push_back(std::move(target));
             }
             staging.controllers.push_back(std::move(copy));
@@ -436,51 +444,6 @@ RIndex RS_WorldRemoteServerSession::_takeWritablePackIndex(Pack (&packs)[2]) {
     }
     if (index != RS_NULL_INDEX) packs[index].state = PackState::FILLING;
     return index;
-}
-
-template <typename Variant>
-RBigSize RS_WorldRemoteServerSession::_getGroupSize(const Variant &group, RBigSize align_size) {
-    RBigSize group_size = 0;
-    group.visit([&group_size](const auto &held) {
-        typename RS_WorldMetaDataOf<std::decay_t<decltype(held)>>::Type metadata;
-        metadata.fromData(held);
-        group_size = metadata.required_memory_size;
-    });
-    return (group_size + align_size - 1) / align_size * align_size;
-}
-
-template <typename Variant>
-void RS_WorldRemoteServerSession::_copyGroup(
-    const Variant &source,
-    Variant &target,
-    const RS_MemoryPtr &memory
-) {
-    source.visit([&target, &memory](const auto &held) {
-        using Data = std::decay_t<decltype(held)>;
-        typename RS_WorldMetaDataOf<Data>::Type metadata;
-        metadata.fromData(held);
-
-        Data copy;
-        metadata.toData(memory, copy);
-
-        auto source_root = getRoot(metadata, held);
-        auto copy_root = getRoot(metadata, copy);
-        if (!source_root.memory.empty() && !copy_root.memory.empty()) {
-            copy_root.memory.copyFrom(source_root.memory, source_root.memory.size());
-        }
-
-        auto source_objects = getObjects(metadata, held);
-        auto copy_objects = getObjects(metadata, copy);
-        for (RIndex i = 0; i < RIndex(source_objects.size()); i++) {
-            RBigSize object_size = source_objects[i].info->required_memory_size;
-            if (object_size == 0 || source_objects[i].memory.empty() ||
-                copy_objects[i].memory.empty()) {
-                continue;
-            }
-            copy_objects[i].memory.copyFrom(source_objects[i].memory, object_size);
-        }
-        target = copy;
-    });
 }
 
 }  // namespace rise

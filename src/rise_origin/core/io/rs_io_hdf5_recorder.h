@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Muhan Li (iffi/iffiX)
 
-#ifndef RS_WORLD_HDF5_RECORDER_H
-#define RS_WORLD_HDF5_RECORDER_H
+#ifndef RS_IO_HDF5_RECORDER_H
+#define RS_IO_HDF5_RECORDER_H
 
 #include <highfive/highfive.hpp>
 #include <vector>
 
 #include "rise_origin/utils/concurrency/rs_thread_pool.h"
-#include "rs_world_recorder.h"
+#include "rs_io_recorder.h"
 
 namespace rise {
 
-class RS_WorldHDF5Recorder : public RS_WorldRecorder {
+class RS_IOHDF5Recorder : public RS_IORecorder {
    public:
     /**
      * @brief Open the file, overwriting whatever is there, and start writing.
      * @throws RS_IOException if the file will not open.
      */
-    RS_WorldHDF5Recorder(const std::string& name, const std::string& file_path);
+    RS_IOHDF5Recorder(const std::string& name, const std::string& file_path);
 
     /**
      * @brief Recorder name.
@@ -31,36 +31,11 @@ class RS_WorldHDF5Recorder : public RS_WorldRecorder {
     void start() override;
 
     /**
-     * @brief Append one frame per record of the named structure voxel.
+     * @brief Append the frames of one entity or record, all of one record kind, oldest first. A
+     *        stereo camera is not written.
      */
-    void syncStructureVoxelRecords(
-        const std::string& name,
-        const std::vector<RS_WorldStructureVoxelRecord>& records
-    ) override;
-
-    /**
-     * @brief Append one frame per record of the named perspective camera.
-     */
-    void syncCameraPerspectiveRecords(
-        const std::string& name,
-        const std::vector<RS_WorldCameraPerspectiveRecord>& records
-    ) override;
-
-    /**
-     * @brief Append one frame per record of the named ray sensor.
-     */
-    void syncRaySensorRecords(
-        const std::string& name,
-        const std::vector<RS_WorldRaySensorRecord>& records
-    ) override;
-
-    /**
-     * @brief Append one frame per record of the named intersect region.
-     */
-    void syncIntersectRegionRecords(
-        const std::string& name,
-        const std::vector<RS_WorldIntersectRegionRecord>& records
-    ) override;
+    void writeRecords(const std::string& name, const std::vector<RS_WorldRecordVariant>& records)
+        override;
 
     /**
      * @brief Flush and close the file.
@@ -133,6 +108,38 @@ class RS_WorldHDF5Recorder : public RS_WorldRecorder {
     std::unordered_map<std::string, CameraRecordData> _camera_record_data;
     std::unordered_map<std::string, RaySensorRecordData> _ray_sensor_record_data;
     std::unordered_map<std::string, IntersectRegionRecordData> _intersect_region_record_data;
+
+    /**
+     * @brief Append one frame per record of the named structure voxel.
+     */
+    void _writeStructureVoxelRecords(
+        const std::string& name,
+        const std::vector<RS_WorldStructureVoxelRecord>& records
+    );
+
+    /**
+     * @brief Append one frame per record of the named perspective camera.
+     */
+    void _writeCameraPerspectiveRecords(
+        const std::string& name,
+        const std::vector<RS_WorldCameraPerspectiveRecord>& records
+    );
+
+    /**
+     * @brief Append one frame per record of the named ray sensor.
+     */
+    void _writeRaySensorRecords(
+        const std::string& name,
+        const std::vector<RS_WorldRaySensorRecord>& records
+    );
+
+    /**
+     * @brief Append one frame per record of the named intersect region.
+     */
+    void _writeIntersectRegionRecords(
+        const std::string& name,
+        const std::vector<RS_WorldIntersectRegionRecord>& records
+    );
 
     StructureRecordData& _createOrGetStructureRecordData(
         const std::string& structure_name,
@@ -253,4 +260,4 @@ class RS_WorldHDF5Recorder : public RS_WorldRecorder {
 
 }  // namespace rise
 
-#endif  // RS_WORLD_HDF5_RECORDER_H
+#endif  // RS_IO_HDF5_RECORDER_H

@@ -15,10 +15,6 @@ using namespace rise::logic;
 using namespace rise::device;
 
 namespace rise {
-
-/*****************************************************************
- * RS_KernelCameraStereoManager
- *****************************************************************/
 RS_KernelCameraStereoManager::RS_KernelCameraStereoManager(
     RS_KernelManager* kernel_manager,
     const SupportedRSC& camera_rsc
@@ -68,8 +64,7 @@ RS_KernelCameraStereoManager::RS_KernelCameraStereoManager(
             body_rsc.relative_orientation.inverse() * stereo.relative_orientation;
 
         // Reference the structure so it cannot be removed while this camera is alive.
-        _structure_reference =
-            RS_KernelStructureVoxelReference(_kernel_manager, stereo.structure_name);
+        _structure_gid = structure_manager.getEntityGid();
     } else {
         auto& stereo = _rsc.as<RSC_CameraStereoFree>();
         _camera_origin_position = stereo.origin_position;
@@ -209,6 +204,18 @@ void RS_KernelCameraStereoManager::decommit() {
     }
 }
 
+void RS_KernelCameraStereoManager::retire() {
+    _entity_registration.retire();
+    _record_registration.retire();
+    _signal_registration.retire();
+}
+
+void RS_KernelCameraStereoManager::unretire() {
+    _entity_registration.unretire();
+    _record_registration.unretire();
+    _signal_registration.unretire();
+}
+
 void RS_KernelCameraStereoManager::freeze() {
     if (_is_frozen || !_is_kernel_data_inited) return;
     _kernel_manager->enterKernelDataCriticalZone();
@@ -226,23 +233,6 @@ void RS_KernelCameraStereoManager::unfreeze() {
 }
 
 bool RS_KernelCameraStereoManager::isFrozen() const { return _is_frozen; }
-
-void RS_KernelCameraStereoManager::reference() { _use_count += 1; }
-
-void RS_KernelCameraStereoManager::dereference() {
-    if (_use_count == 0) {
-        RS_LOG(
-            _kernel_manager->getLogger(),
-            error,
-            "Camera '{}' use_count underflow on dereference.",
-            getEntityName()
-        );
-        return;
-    }
-    _use_count -= 1;
-}
-
-RSize RS_KernelCameraStereoManager::getUseCount() const { return _use_count; }
 
 void RS_KernelCameraStereoManager::syncRecorderRecords() {
     for (RIndex eye = 0; eye < 2; ++eye) {
@@ -376,7 +366,7 @@ std::string RS_KernelCameraStereoManager::getStructureName() const {
 
 RIndex RS_KernelCameraStereoManager::getStructureGid() const {
     if (!_rsc.is<RSC_CameraStereoRigidBodyLinked>()) return RS_NULL_INDEX;
-    return _structure_reference.gid();
+    return _structure_gid;
 }
 
 const RS_KernelCameraStereoManager::SupportedRSC& RS_KernelCameraStereoManager::getRSC() const {
@@ -408,7 +398,7 @@ RS_WorldCameraStereoRecord RS_KernelCameraStereoManager::_assembleStereoRecord(
     record.step = left.step;
     record.time = left.time;
     record.camera_gid = _entity_registration.gid();
-    record.structure_gid = _structure_reference.gid();
+    record.structure_gid = _structure_gid;
     record.rigid_body_sid = _rigid_body_sid;
     record.width = _width;
     record.height = _height;
@@ -608,7 +598,7 @@ void RS_KernelCameraStereoManager::_initKernelData() {
                 using KernelType = std::remove_pointer_t<decltype(k_ptr)>;
 
                 RIndex rigid_body_offset = ctx.host_data->structure_rigid_body_layout.segmentOffset(
-                    ctx.host_data->structure_rigid_body_layout.find(_structure_reference.gid())
+                    ctx.host_data->structure_rigid_body_layout.find(_structure_gid)
                 );
                 for (RIndex eye = 0; eye < 2; ++eye) {
                     RIndex camera_index =
@@ -853,59 +843,6 @@ void RS_KernelCameraStereoManager::_freezeKernelData(bool is_freeze) {
         // Layout active state changed, needs to update kernel.
         _kernel_manager->markKernelModified();
     });
-}
-
-/*****************************************************************
- * RS_KernelCameraStereoReference
- *****************************************************************/
-RS_KernelCameraStereoReference::RS_KernelCameraStereoReference(
-    RS_KernelManager* kernel_manager,
-    std::string name
-)
-    : _kernel_manager(kernel_manager), _name(std::move(name)) {
-    auto& managers = _kernel_manager->getKernelCameraStereoManagers();
-    auto it = managers.find(_name);
-    if (it == managers.end()) {
-        RS_THROW(RS_InvalidCharacterizationException(
-            "Camera {} is not registered in the kernel manager", _name
-        ));
-    }
-    it->second->reference();
-    _gid = it->second->getEntityGid();
-}
-
-RS_KernelCameraStereoReference::~RS_KernelCameraStereoReference() { _release(); }
-
-RS_KernelCameraStereoReference::RS_KernelCameraStereoReference(
-    RS_KernelCameraStereoReference&& other
-) noexcept
-    : _kernel_manager(other._kernel_manager), _name(std::move(other._name)), _gid(other._gid) {
-    other._kernel_manager = nullptr;
-    other._gid = RS_NULL_INDEX;
-}
-
-RS_KernelCameraStereoReference& RS_KernelCameraStereoReference::operator=(
-    RS_KernelCameraStereoReference&& other
-) noexcept {
-    if (this != &other) {
-        _release();
-        _kernel_manager = other._kernel_manager;
-        _name = std::move(other._name);
-        _gid = other._gid;
-        other._kernel_manager = nullptr;
-        other._gid = RS_NULL_INDEX;
-    }
-    return *this;
-}
-
-void RS_KernelCameraStereoReference::_release() {
-    if (_kernel_manager == nullptr) return;
-    auto& managers = _kernel_manager->getKernelCameraStereoManagers();
-    if (auto it = managers.find(_name); it != managers.end()) {
-        it->second->dereference();
-    }
-    _kernel_manager = nullptr;
-    _gid = RS_NULL_INDEX;
 }
 
 }  // namespace rise

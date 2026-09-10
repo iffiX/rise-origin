@@ -7,6 +7,7 @@
 #include <string>
 
 #include "hosek-wilkie/hosek-wilkie.hpp"
+#include "rise_origin/core/kernel/rs_kernel_entity_manager.h"
 #include "rise_origin/core/kernel/rs_kernel_texture_manager.h"
 #include "rise_origin/rsc/entity/rsc_cosmic_background.h"
 #include "rise_origin/utils/data/rs_variant.h"
@@ -20,7 +21,7 @@ class RS_KernelManager;
  *        and owns the cooked Hosek-Wilkie sky state. The Uniform background resolves its
  *        texture_reference through the texture manager (constant color or procedural grid).
  */
-class RS_KernelCosmicBackgroundManager {
+class RS_KernelCosmicBackgroundManager : public RS_KernelEntityManager {
    public:
     using SupportedRSC = RS_Variant<
         rsc::RSC_CosmicBackgroundUniform,
@@ -39,42 +40,37 @@ class RS_KernelCosmicBackgroundManager {
     /**
      * @brief Commit the cosmic background to the kernel context.
      */
-    void commit();
+    void commit() override;
 
     /**
      * @brief Decommit the cosmic background from the kernel context.
      */
-    void decommit();
+    void decommit() override;
+
+    /**
+     * @brief Retire the cosmic background's texture reference.
+     */
+    void retire() override;
+
+    /**
+     * @brief Unretire the cosmic background's texture reference.
+     */
+    void unretire() override;
 
     /**
      * @brief Mark the cosmic background frozen. Only records the state for dispatch uniformity.
      */
-    void freeze();
+    void freeze() override;
 
     /**
      * @brief Mark the cosmic background unfrozen. Only records the state for dispatch uniformity.
      */
-    void unfreeze();
+    void unfreeze() override;
 
     /**
      * @brief Whether the cosmic background is currently frozen.
      */
-    [[nodiscard]] bool isFrozen() const;
-
-    /**
-     * @brief Increment use_count (mark this cosmic background as not-removable).
-     */
-    void reference();
-
-    /**
-     * @brief Decrement use_count.
-     */
-    void dereference();
-
-    /**
-     * @brief Observe the live use_count.
-     */
-    [[nodiscard]] RSize getUseCount() const;
+    [[nodiscard]] bool isFrozen() const override;
 
     /**
      * @brief Read-only access to the active background characterization.
@@ -93,9 +89,6 @@ class RS_KernelCosmicBackgroundManager {
     /// Frozen state tracked for dispatch uniformity; a cosmic background has no kernel data to
     /// pause.
     bool _is_frozen = false;
-
-    /// Live use_count from external consumers.
-    RSize _use_count = 0;
 
     /**
      * @brief Dispatch the active variant to the matching update path.
@@ -126,30 +119,6 @@ class RS_KernelCosmicBackgroundManager {
         double cos_theta,
         double cos_gamma
     );
-};
-
-/**
- * @brief References the cosmic background on construction and dereferences it on destruction.
- * @throws RS_InvalidCharacterizationException if the world holds no cosmic background.
- */
-class RS_KernelCosmicBackgroundReference {
-   public:
-    RS_KernelCosmicBackgroundReference() = default;
-    RS_KernelCosmicBackgroundReference(RS_KernelManager *kernel_manager);
-    ~RS_KernelCosmicBackgroundReference();
-
-    RS_KernelCosmicBackgroundReference(RS_KernelCosmicBackgroundReference &&other) noexcept;
-    RS_KernelCosmicBackgroundReference &operator=(
-        RS_KernelCosmicBackgroundReference &&other
-    ) noexcept;
-    RS_KernelCosmicBackgroundReference(const RS_KernelCosmicBackgroundReference &) = delete;
-    RS_KernelCosmicBackgroundReference &operator=(const RS_KernelCosmicBackgroundReference &) =
-        delete;
-
-   private:
-    void _release();
-
-    RS_KernelManager *_kernel_manager = nullptr;
 };
 
 }  // namespace rise

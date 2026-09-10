@@ -39,9 +39,11 @@ RS_KernelGidRegistration::RS_KernelGidRegistration(RS_KernelGidRegistration&& ot
     : _kernel_manager(other._kernel_manager),
       _type(other._type),
       _name(std::move(other._name)),
-      _gid(other._gid) {
+      _gid(other._gid),
+      _is_retired(other._is_retired) {
     other._kernel_manager = nullptr;
     other._gid = RS_NULL_INDEX;
+    other._is_retired = false;
 }
 
 RS_KernelGidRegistration& RS_KernelGidRegistration::operator=(
@@ -53,14 +55,51 @@ RS_KernelGidRegistration& RS_KernelGidRegistration::operator=(
         _type = other._type;
         _name = std::move(other._name);
         _gid = other._gid;
+        _is_retired = other._is_retired;
         other._kernel_manager = nullptr;
         other._gid = RS_NULL_INDEX;
+        other._is_retired = false;
     }
     return *this;
 }
 
+void RS_KernelGidRegistration::retire() {
+    if (_kernel_manager == nullptr || _gid == RS_NULL_INDEX || _is_retired) return;
+    _deregister();
+    _is_retired = true;
+}
+
+void RS_KernelGidRegistration::unretire() {
+    if (_kernel_manager == nullptr || _gid == RS_NULL_INDEX || !_is_retired) return;
+    switch (_type) {
+        case RSE_KERNEL_GID_ENTITY:
+            _kernel_manager->restoreEntity(_name, _gid);
+            break;
+        case RSE_KERNEL_GID_ESSENCE:
+            _kernel_manager->restoreEssence(_name, _gid);
+            break;
+        case RSE_KERNEL_GID_RESOURCE:
+            _kernel_manager->restoreResource(_name, _gid);
+            break;
+        case RSE_KERNEL_GID_RECORD:
+            _kernel_manager->restoreRecord(_name, _gid);
+            break;
+        case RSE_KERNEL_GID_SIGNAL:
+            _kernel_manager->restoreSignal(_name, _gid);
+            break;
+    }
+    _is_retired = false;
+}
+
 void RS_KernelGidRegistration::_release() {
     if (_kernel_manager == nullptr || _gid == RS_NULL_INDEX) return;
+    if (!_is_retired) _deregister();
+    _kernel_manager = nullptr;
+    _gid = RS_NULL_INDEX;
+    _is_retired = false;
+}
+
+void RS_KernelGidRegistration::_deregister() {
     switch (_type) {
         case RSE_KERNEL_GID_ENTITY:
             _kernel_manager->deregisterEntity(_name);
@@ -78,8 +117,6 @@ void RS_KernelGidRegistration::_release() {
             _kernel_manager->deregisterSignal(_name);
             break;
     }
-    _kernel_manager = nullptr;
-    _gid = RS_NULL_INDEX;
 }
 
 }  // namespace rise

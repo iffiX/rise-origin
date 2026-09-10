@@ -148,6 +148,43 @@ def test_adding_a_taken_name_fails_its_task():
         engine.stop()
 
 
+def test_a_refused_add_does_not_poison_the_next_add():
+    # The far structure takes its material and, through it, the grid texture, then is
+    # refused for its range. Both were reserved and never committed, and the next flush
+    # must let them go without touching the device.
+    world = _make_world("refused_add")
+    world.resources = [rsc.resource.TextureGrid("grid")]
+    world.essences = list(world.essences) + [
+        rsc.essence.Material("m2"),
+        rsc.essence.MaterialPhysicalPropertyRigid(
+            "mp2", material_reference="m2", density=1000.0
+        ),
+        rsc.essence.MaterialOpticalPropertySimpleMicrofacet(
+            "mo2", material_reference="m2", albedo_texture_reference="grid"
+        ),
+    ]
+    engine = rs.RiseOrigin("cpu")
+    handle, _ = engine.hello(world)
+    handle.wait_for_running()
+    try:
+        far = rsc.entity.StructureVoxel(
+            "far",
+            origin_position=(1500.0, 0.0, 0.2),
+            material_references=["m2"],
+            bodies=[rsc.entity.StructureVoxelBody.box(1, 1, 1, voxel_size=0.01)],
+        )
+        refused = handle.add_entity(far)
+        refused.wait()
+        assert refused.state() == rs.RSE_WORLD_TASK_FAIL
+
+        task = handle.add_entity(_make_voxel("near", 0.05))
+        task.wait()
+        assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+        assert handle.is_running() is True
+    finally:
+        engine.stop()
+
+
 def test_removing_an_unknown_entity_fails_its_task():
     engine, handle = _make_handle("removing_unknown")
     try:
@@ -220,6 +257,43 @@ def test_a_transaction_can_be_opened_again():
             handle.end_modification_transaction()
             task.wait()
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+    finally:
+        engine.stop()
+
+
+def test_a_transaction_with_a_refused_add_lands_nothing():
+    engine, handle = _make_handle("transaction_refused")
+    try:
+        handle.begin_modification_transaction()
+        first = handle.add_entity(_make_voxel("first", 0.05))
+        second = handle.add_entity(_make_voxel("second", 0.07))
+        # The name is taken by the initial world, so the whole transaction rolls back.
+        third = handle.add_entity(_make_voxel("cube", 0.09))
+        handle.end_modification_transaction()
+
+        for task in (first, second, third):
+            task.wait()
+            assert task.state() == rs.RSE_WORLD_TASK_FAIL
+        names = list(handle.get_world_characterization_names().entities)
+        assert names == ["cube"]
+    finally:
+        engine.stop()
+
+
+def test_a_transaction_removes_and_adds_one_name():
+    engine, handle = _make_handle("transaction_replace")
+    try:
+        handle.begin_modification_transaction()
+        removed = handle.remove_entity("cube")
+        added = handle.add_entity(_make_voxel("cube", 0.05))
+        handle.end_modification_transaction()
+
+        for task in (removed, added):
+            task.wait()
+            assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+        names = list(handle.get_world_characterization_names().entities)
+        assert names == ["cube"]
+        assert handle.find_entity_gid("cube") == added.get().value.gid
     finally:
         engine.stop()
 

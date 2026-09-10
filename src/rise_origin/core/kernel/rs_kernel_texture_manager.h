@@ -40,14 +40,6 @@ RS_ENUM(
 class RS_KernelManager;
 
 /**
- * @brief One texture whose registration has not reached the kernel data yet.
- */
-struct RS_KernelTextureManagerPendingCommit {
-    /// Name the call named.
-    std::string name;
-};
-
-/**
  * @brief Pool manager for procedural textures, keyed by name.
  *
  * Lifecycle (uniform reference pattern):
@@ -57,11 +49,13 @@ struct RS_KernelTextureManagerPendingCommit {
  *   color_space / storage_format arguments are decode hints for image textures; constant and
  *   procedural textures carry an intrinsic format and ignore them.
  * - dereferenceTexture(name) decrements use_count and marks the texture dirty.
- * - commit() uploads the device grid slot for every dirty grid texture with a live reference
- *   and frees it for every dirty grid texture with no reference left.
+ * - commit() erases every retired texture, then uploads the device grid slot for every dirty
+ *   grid texture with a live reference and frees it for every dirty grid texture with no
+ *   reference left.
  * - findTextureHandle(name) reads the grid slot offset, valid after commit().
- * - removeTexture(name) erases the characterization; throws if any consumer still holds a
- * reference.
+ * - removeTexture(name) retires the characterization: the name and gid go back now, the entry
+ *   and its grid slot go at commit(). Throws if any consumer still holds a reference.
+ * - rollback() undoes every add and removal since the last commit().
  *
  * CONSTANT textures never allocate a device slot — callers use isConstant() +
  * getConstant() instead of holding a handle. GRID textures allocate a slot in
@@ -76,6 +70,18 @@ class RS_KernelTextureManager {
     void init(RS_KernelManager *kernel_manager);
 
     void free();
+
+    /**
+     * @brief Erase every retired texture, then align device grid storage with host state: upload
+     *        the slot for every dirty grid texture with a live reference and free it for every
+     *        one with no reference left.
+     */
+    void commit();
+
+    /**
+     * @brief Undo every add and removal since the last commit(), newest first.
+     */
+    void rollback();
 
     /**
      * @brief True iff a texture with this name is registered.
@@ -106,25 +112,15 @@ class RS_KernelTextureManager {
     void dereferenceTexture(const std::string &name);
 
     /**
-     * @brief Align device grid storage with host state: upload the slot for every dirty grid
-     *        texture with a live reference and free it for every one with no reference left.
-     */
-    void commit();
-
-    /**
-     * @brief Textures added or removed since the last commit(), in the order they were called.
-     */
-    const std::vector<RS_KernelTextureManagerPendingCommit> &getPendingCommits() const;
-
-    /**
      * @brief Grid slot handle for a referenced grid texture; RS_NULL_HANDLE otherwise. Valid
      *        after commit().
      */
     RHandle findTextureHandle(const std::string &name) const;
 
     /**
-     * @brief Erase the characterization entry. Throws if any consumer still holds a
-     *        reference.
+     * @brief Retire the characterization entry: its name and gid go back now, the entry and its
+     *        grid slot go at commit().
+     * @throws RS_InvalidOperationException if any consumer still holds a reference.
      */
     void removeTexture(const std::string &name);
 
@@ -189,13 +185,11 @@ class RS_KernelTextureManager {
     /// Whether any entry is dirty, so commit() can skip the scan when nothing changed.
     bool _is_dirty = false;
 
-    /// Textures added or removed since the last commit().
-    std::vector<RS_KernelTextureManagerPendingCommit> _pending_commits;
+    /// Names added since the last commit(), in the order they were added.
+    std::vector<std::string> _added_names;
 
-    /**
-     * @brief Returns whether the name waits for the next commit(), which hides it from a finder.
-     */
-    bool _isNameStaged(const std::string &name) const;
+    /// Entries retired since the last commit(), keyed by name.
+    std::unordered_map<std::string, NameEntry> _retired_entries;
 
     /**
      * @brief Initialize this manager's context data: the grid pool table and its layout.

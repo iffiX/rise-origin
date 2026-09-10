@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "rise_origin/core/kernel/rs_kernel_entity_manager.h"
 #include "rise_origin/core/kernel/rs_kernel_gid_registration.h"
 #include "rise_origin/core/kernel/rs_kernel_structure_voxel_manager.h"
 #include "rise_origin/core/rs_world_record.h"
@@ -26,7 +27,7 @@ class RS_KernelManager;
  *        ReSTIR / denoise aux + history buffers, and the recorder/controller
  *        plumbing for camera output frames and pose signals.
  */
-class RS_KernelCameraPerspectiveManager {
+class RS_KernelCameraPerspectiveManager : public RS_KernelEntityManager {
    public:
     using SupportedRSC =
         RS_Variant<rsc::RSC_CameraPerspectiveFree, rsc::RSC_CameraPerspectiveRigidBodyLinked>;
@@ -44,44 +45,39 @@ class RS_KernelCameraPerspectiveManager {
     /**
      * @brief Commit the camera to the kernel context.
      */
-    void commit();
+    void commit() override;
 
     /**
      * @brief Decommit the camera from the kernel context.
      */
-    void decommit();
+    void decommit() override;
+
+    /**
+     * @brief Retire the camera's names and structure reference.
+     */
+    void retire() override;
+
+    /**
+     * @brief Unretire the camera's names and structure reference.
+     */
+    void unretire() override;
 
     /**
      * @brief Stop rendering the camera while keeping its canvas at the last frame.
      * @details Deactivates the camera's layouts so every render launch skips it. Idempotent.
      */
-    void freeze();
+    void freeze() override;
 
     /**
      * @brief Resume rendering a frozen camera.
      * @details Reactivates the camera's layouts. Idempotent.
      */
-    void unfreeze();
+    void unfreeze() override;
 
     /**
      * @brief Whether the camera is currently frozen.
      */
-    [[nodiscard]] bool isFrozen() const;
-
-    /**
-     * @brief Increment use_count.
-     */
-    void reference();
-
-    /**
-     * @brief Decrement use_count.
-     */
-    void dereference();
-
-    /**
-     * @brief Observe the live use_count.
-     */
-    RSize getUseCount() const;
+    [[nodiscard]] bool isFrozen() const override;
 
     /**
      * @brief Stage the latest device-side camera frame into the recorder
@@ -205,7 +201,9 @@ class RS_KernelCameraPerspectiveManager {
     RS_KernelGidRegistration _entity_registration;
     RS_KernelGidRegistration _record_registration;
     RS_KernelGidRegistration _signal_registration;
-    RS_KernelStructureVoxelReference _structure_reference;
+
+    /// Gid of the structure the camera is mounted on, RS_NULL_INDEX for a free camera.
+    RIndex _structure_gid = RS_NULL_INDEX;
 
     bool _is_kernel_data_inited = false;
 
@@ -290,9 +288,6 @@ class RS_KernelCameraPerspectiveManager {
     /// Camera orientation, only valid if the camera is a free camera
     RQuat3rf _camera_orientation = RQuat3rf::unit();
 
-    /// Live use_count from external consumers. No consumer today, but the API stays uniform.
-    RSize _use_count = 0;
-
     /**
      * @brief Concrete view of this camera's record characterization.
      */
@@ -320,35 +315,6 @@ class RS_KernelCameraPerspectiveManager {
 
     /** @brief Toggle every camera layout so render launches skip a frozen camera. */
     void _freezeKernelData(bool is_freeze);
-};
-
-/**
- * @brief References a camera on construction and dereferences it on destruction.
- * @throws RS_InvalidCharacterizationException if the name holds no camera.
- */
-class RS_KernelCameraPerspectiveReference {
-   public:
-    RS_KernelCameraPerspectiveReference() = default;
-    RS_KernelCameraPerspectiveReference(RS_KernelManager *kernel_manager, std::string name);
-    ~RS_KernelCameraPerspectiveReference();
-
-    RS_KernelCameraPerspectiveReference(RS_KernelCameraPerspectiveReference &&other) noexcept;
-    RS_KernelCameraPerspectiveReference &operator=(
-        RS_KernelCameraPerspectiveReference &&other
-    ) noexcept;
-    RS_KernelCameraPerspectiveReference(const RS_KernelCameraPerspectiveReference &) = delete;
-    RS_KernelCameraPerspectiveReference &operator=(const RS_KernelCameraPerspectiveReference &) =
-        delete;
-
-    [[nodiscard]] const std::string &name() const { return _name; }
-    [[nodiscard]] RIndex gid() const { return _gid; }
-
-   private:
-    void _release();
-
-    RS_KernelManager *_kernel_manager = nullptr;
-    std::string _name;
-    RIndex _gid = RS_NULL_INDEX;
 };
 
 }  // namespace rise

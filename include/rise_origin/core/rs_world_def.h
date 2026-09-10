@@ -33,6 +33,21 @@ RS_ENUM(
 )
 
 /**
+ * @brief Kind of a named characterization.
+ */
+RS_ENUM(
+    RSE_WorldRSCType,
+    RIndex,
+    (RSE_WORLD_RSC_RESOURCE, 0),
+    (RSE_WORLD_RSC_ESSENCE, 1),
+    (RSE_WORLD_RSC_ENTITY, 2),
+    (RSE_WORLD_RSC_RECORD, 3),
+    (RSE_WORLD_RSC_SIGNAL, 4),
+    (RSE_WORLD_RSC_RECORDER, 5),
+    (RSE_WORLD_RSC_CONTROLLER, 6)
+)
+
+/**
  * @brief Kind of a world entity.
  */
 RS_ENUM(
@@ -43,10 +58,34 @@ RS_ENUM(
     (RSE_WORLD_ENTITY_TYPE_STRUCTURE_VOXEL, 2)
 )
 
-inline bool isWorldEnd(const RSE_WorldStatus& status) {
-    return status == RSE_WORLD_END_SUCCESS || status == RSE_WORLD_END_TERMINATED ||
-           status > RSE_WORLD_MAX_NORMAL_STATE;
-}
+/**
+ * @brief What an account may reach in the world.
+ */
+RS_ENUM(
+    RSE_WorldUserType,
+    RIndex,
+    (RSE_WORLD_USER_TYPE_REGULAR, 0),
+    (RSE_WORLD_USER_TYPE_ADMINISTRATOR, 1)
+)
+
+/**
+ * @brief One named characterization, its kind and its name.
+ */
+struct RS_WorldCharacterizationName {
+    /// Kind of the characterization.
+    RSE_WorldRSCType type = RSE_WORLD_RSC_ENTITY;
+
+    /// Name of the characterization.
+    std::string name;
+
+    bool operator==(const RS_WorldCharacterizationName& other) const {
+        return type == other.type && name == other.name;
+    }
+
+    bool operator<(const RS_WorldCharacterizationName& other) const {
+        return type != other.type ? type < other.type : name < other.name;
+    }
+};
 
 /**
  * @brief Names of everything standing in a world, one list per kind.
@@ -84,6 +123,11 @@ struct RS_WorldCharacterizationNames {
         s("controllers", controllers);
     }
 };
+
+inline bool isWorldEnd(const RSE_WorldStatus& status) {
+    return status == RSE_WORLD_END_SUCCESS || status == RSE_WORLD_END_TERMINATED ||
+           status > RSE_WORLD_MAX_NORMAL_STATE;
+}
 
 }  // namespace rise
 
