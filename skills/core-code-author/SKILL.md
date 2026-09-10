@@ -29,7 +29,7 @@ languages is written out in full on both sides.
 | --- | --- |
 | Any code at all | [coding_style/comment.md](coding_style/comment.md) |
 | C++ or CUDA | [coding_style/cxx/](coding_style/cxx/), all five files |
-| Python | [coding_style/python/](coding_style/python/), all five files |
+| Python | [coding_style/python/](coding_style/python/), all six files |
 
 ## Must read before writing any code
 
@@ -56,7 +56,8 @@ languages is written out in full on both sides.
 | --- | --- |
 | [coding_style/python/naming.md](coding_style/python/naming.md) | Verb prefixes, `is` and `has` bools, noun last, plural containers, the seven reserved rsc nouns, a name must agree with its type, files and modules. |
 | [coding_style/python/layout.md](coding_style/python/layout.md) | Organization first. The file top, class member order, static private helpers at the class end, black, no tiny helpers, no `Callable` parameters. |
-| [coding_style/python/class.md](coding_style/python/class.md) | `@staticmethod` over `@classmethod`, `from_xxx` on a bound type, rsc wrappers, frozen dataclasses, one error class per module, type annotations. |
+| [coding_style/python/class.md](coding_style/python/class.md) | `@staticmethod` over `@classmethod`, `from_xxx` on a bound type, rsc wrappers, frozen dataclasses, exceptions from the core's table, type annotations. |
+| [coding_style/python/type_and_exception.md](coding_style/python/type_and_exception.md) | Plain `int` in code and 64-bit dtypes in arrays, why the Python side shares the C++ exception table, and how to choose a kind. |
 | [coding_style/python/docstring.md](coding_style/python/docstring.md) | Google `Args`, one line on a private helper, the 5-line brief limit, no all-caps, no "ours". |
 | [coding_style/python/module_version.md](coding_style/python/module_version.md) | A create module never changes its version while pre-release. |
 

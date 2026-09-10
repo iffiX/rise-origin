@@ -30,8 +30,8 @@ class StructureVoxel:
 - An rsc wrapper subclasses the bound `RSC_*` type and documents its constructor parameters
   under the class docstring's `Args:`.
 - A plain value type is a frozen dataclass with an `Attributes:` docstring.
-- A module that can fail declares its own error class at the top, named after the module and
-  deriving from `RuntimeError`.
+- A module never declares an error class and never raises a builtin; every raise uses a kind
+  from the core's table, imported from `rise_origin`.
 - Annotate every public parameter and return type.
 
 ## `@staticmethod` over `@classmethod`
@@ -108,28 +108,31 @@ class Pose:
 A mutable default is a `field(default_factory=...)`, never a shared instance. Coercion of a
 tuple into a bound vector type happens in `__post_init__`, so a caller may pass either.
 
-## One error class per module
+## Exceptions come from the core's table
 
-A module that can fail declares its error class at the top, right after `__all__`, named
-after the thing that owns it and deriving from `RuntimeError`. A narrower case becomes a
-subclass of that one.
+A module never declares an error class of its own and never raises a builtin. Every raise
+uses a kind bound from the C++ table, imported from `rise_origin`, so a failure in the core
+and a failure in the wrapper are one tree. The kinds, the rule for a narrower subclass and
+how to choose a kind are in `type_and_exception.md`.
 
 ```python
 # BAD, a bare builtin raised from deep inside the module
 raise ValueError("no node named x")
 
-# GOOD
+# BAD, a kind that belongs to one module
 class DraftError(RuntimeError):
     """A Draft operation that cannot be applied."""
 
+# GOOD
+from rise_origin import RS_NotFoundException
 
-class DraftScopeError(DraftError):
-    """A node argument that lies outside this draft's subtree."""
+raise RS_NotFoundException(f"Draft holds no node named {name!r}")
 ```
 
-Real ones in this tree: `EditorError`, `EditorJournalError`, `EditorMaterialError`,
-`RealizationCacheError`, `FolderManagerError`, `SceneIndexError`, `ModuleError`,
-`SettingsError`.
+The per-module classes still in the tree, `EditorError`, `EditorJournalError`,
+`EditorMaterialError`, `RealizationCacheError`, `FolderManagerError`, `SceneIndexError`,
+`ModuleError`, `SettingsError`, `DraftError` and `DraftScopeError`, are the old rule and are
+being replaced one module at a time. Do not add to them.
 
 ## Type annotations
 
