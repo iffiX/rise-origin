@@ -18,10 +18,10 @@
 #include <utility>
 #include <vector>
 
-#include "../rs_world.h"
-#include "core/user/rs_world_user_database.h"
+#include "rise_origin/core/rs_world.h"
 #include "rise_origin/core/rs_world_controller.h"
 #include "rise_origin/core/rs_world_handle.h"
+#include "rise_origin/core/supervisor/rs_world_supervisor.h"
 #include "rise_origin/rsc/rs_rsc_archive.h"
 #include "rise_origin/rsc/rsc_simulation.h"
 #include "rise_origin/utils/concurrency/rs_thread_pool.h"
@@ -59,10 +59,10 @@ class RS_WorldRemoteServer {
     void init();
 
     /**
-     * @brief Binds the endpoint, takes the world, and starts every thread.
+     * @brief Binds the endpoint, takes the world and its supervisor, and starts every thread.
      * @throws RS_InvalidArgumentException when the bind address or the port cannot be taken.
      */
-    void start(std::shared_ptr<RS_World> world);
+    void start(std::shared_ptr<RS_World> world, std::shared_ptr<RS_WorldSupervisor> supervisor);
 
     /**
      * @brief Stops accepting, closes every connection, and ends every session.
@@ -245,7 +245,7 @@ class RS_WorldRemoteServer {
     };
 
     /**
-     * @brief One world task still running, and what its account will hold once it is done.
+     * @brief One world task still running, and the call it answers.
      */
     struct HandleWorldTask {
         /// Session that made the call.
@@ -256,15 +256,6 @@ class RS_WorldRemoteServer {
 
         /// The world task still running.
         RS_WorldTask task;
-
-        /// Kind of characterization the account will hold, read only when the name is not empty.
-        RSE_WorldUserRSCType rsc_type = RSE_WORLD_USER_RSC_RESOURCE;
-
-        /// Name the account will hold, empty when this call holds nothing.
-        std::string rsc_name;
-
-        /// Whether the name is taken or released.
-        bool is_added = false;
     };
 
     /// Logger, only made when a root logger exists.
@@ -278,6 +269,9 @@ class RS_WorldRemoteServer {
 
     /// The running world, read directly so a watcher can wait on what it holds.
     std::shared_ptr<RS_World> _world;
+
+    /// Admits each client as a user, whose handle its handle calls then run on.
+    std::shared_ptr<RS_WorldSupervisor> _supervisor;
 
     /// Whether the endpoint is serving.
     std::atomic<bool> _is_running{false};
@@ -293,9 +287,6 @@ class RS_WorldRemoteServer {
 
     /// Encodes and decodes the packs of a step, one task per session per step.
     std::unique_ptr<RS_ThreadPool> _control_pool;
-
-    /// The world handle every handle call runs on.
-    std::shared_ptr<RS_WorldHandle> _handle_raw;
 
     /// Runs the handle calls of every client, in the order they arrived.
     std::unique_ptr<RS_ThreadQueue> _handle_execution_queue;
@@ -428,44 +419,12 @@ class RS_WorldRemoteServer {
     );
 
     /**
-     * @brief Refuses a name another account holds, which the world would refuse anyway.
-     * @throws RS_InvalidAccessException when another account holds the name.
-     */
-    void _handleCheckUserOwnership(
-        const std::shared_ptr<RS_WorldRemoteServerSession> &session,
-        RSE_WorldUserRSCType type,
-        const std::string &name
-    );
-
-    /**
-     * @brief Refuses a name this account does not hold, unless it is an administrator.
-     * @throws RS_InvalidAccessException when the account does not hold the name.
-     */
-    void _handleCheckUserAccess(
-        const std::shared_ptr<RS_WorldRemoteServerSession> &session,
-        RSE_WorldUserRSCType type,
-        const std::string &name
-    );
-
-    /**
-     * @brief Refuses a call an account of another kind made.
-     * @throws RS_InvalidAccessException when the account is not of the given kind.
-     */
-    void _handleCheckUserType(
-        const std::shared_ptr<RS_WorldRemoteServerSession> &session,
-        RSE_WorldUserType user_type
-    );
-
-    /**
-     * @brief Waits for one world task, records the name its account holds, and answers the call.
+     * @brief Waits for one world task and answers the call with it.
      */
     void _handleQueueWorldTask(
         const std::shared_ptr<RS_WorldRemoteServerSession> &session,
         RBigIndex request_id,
-        RS_WorldTask task,
-        RSE_WorldUserRSCType rsc_type = RSE_WORLD_USER_RSC_RESOURCE,
-        const std::string &rsc_name = {},
-        bool is_added = false
+        RS_WorldTask task
     );
 
     /**
@@ -524,13 +483,6 @@ class RS_WorldRemoteServer {
      */
     [[nodiscard]] std::shared_ptr<RS_WorldRemoteServerSession> _sessionFind(
         RBigIndex session_id
-    ) const;
-
-    /**
-     * @brief Returns the names one account holds, in the shape a handle call answers with.
-     */
-    [[nodiscard]] RS_WorldCharacterizationNames _sessionGetOwnedCharacterizationNames(
-        const std::shared_ptr<RS_WorldRemoteServerSession> &session
     ) const;
 
     /*****************************************************************

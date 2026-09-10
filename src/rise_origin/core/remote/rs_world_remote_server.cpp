@@ -16,7 +16,6 @@
 #include <chrono>
 #include <utility>
 
-#include "../handle/rs_world_raw_handle.h"
 #include "rise_origin/rsc/rs_rsc_archive.h"
 #include "rise_origin/utils/serialization/rs_fast_serialization.h"
 #include "rise_origin/utils/string/rs_format.h"
@@ -75,9 +74,12 @@ void RS_WorldRemoteServer::init() {
     _session_cleanup_queue = std::make_unique<RS_ThreadQueue>();
 }
 
-void RS_WorldRemoteServer::start(std::shared_ptr<RS_World> world) {
+void RS_WorldRemoteServer::start(
+    std::shared_ptr<RS_World> world,
+    std::shared_ptr<RS_WorldSupervisor> supervisor
+) {
     _world = std::move(world);
-    _handle_raw = std::make_shared<RS_WorldRawHandle>(_world);
+    _supervisor = std::move(supervisor);
 
     boost::system::error_code error;
     boost::asio::ip::address address = boost::asio::ip::make_address(_config.bind_address, error);
@@ -121,7 +123,7 @@ void RS_WorldRemoteServer::stop() {
     // Both watchers wait on the world, so they are woken through the world they wait on.
     if (_world) {
         _world->status_cv.notify_all();
-        _world->message_cv.notify_all();
+        _world->message_log.notifyWaiters();
     }
 
     // Every socket is closed by the thread that owns it, and that thread ends its loop right after.
@@ -178,7 +180,7 @@ void RS_WorldRemoteServer::free() {
     _io_acceptor.reset();
     _io_loops.clear();
     _io_tls_context.reset();
-    _handle_raw.reset();
+    _supervisor.reset();
     _world.reset();
 }
 
@@ -204,15 +206,18 @@ void RS_WorldRemoteServer::exchange(RBigFloat time, std::vector<RS_WorldControll
     // included, so two clients never read or write the same controller and their control never
     // crosses.
     //
-    // Note: reading what each account holds once per client rather than once for the step is safe
-    // because the executor runs the whole control step with command execution paused, so no world
-    // task finishes here and nothing records an owner while this loop reads them.
+    // Note: reading what each user holds once per client rather than once for the step is safe
+    // because the executor runs the whole control step with command execution paused, so no
+    // transaction finishes here and nothing records an owner while this loop reads them.
     std::vector<std::vector<RS_WorldController>> owned_controllers(sessions.size());
     for (RSize i = 0; i < sessions.size(); i++) {
-        RS_WorldUserOwnership ownership =
-            _world->user_database->findOwnership(sessions[i]->getUserName());
+        RS_WorldCharacterizationNames owned_names =
+            sessions[i]->getHandle()->getOwnedCharacterizationNames();
+        std::unordered_set<std::string> owned_controller_names(
+            owned_names.controllers.begin(), owned_names.controllers.end()
+        );
         for (const RS_WorldController &controller : controllers) {
-            if (ownership.controllers.count(controller.name) > 0) {
+            if (owned_controller_names.count(controller.name) > 0) {
                 owned_controllers[i].push_back(controller);
             }
         }
@@ -873,357 +878,240 @@ void RS_WorldRemoteServer::_handleRunRequest(
         // Identity and info.
         if (method == "name") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = _handle_raw->name();
+            result.value = session->getHandle()->name();
             response.result = _getResultBytes(result);
         } else if (method == "getInfo") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = _handle_raw->getInfo(request.argument->as<std::string>());
+            result.value = session->getHandle()->getInfo(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
 
             // State.
         } else if (method == "pause") {
-            _handleCheckUserType(session, RSE_WORLD_USER_TYPE_ADMINISTRATOR);
-            _handle_raw->pause();
+            session->getHandle()->pause();
         } else if (method == "resume") {
-            _handleCheckUserType(session, RSE_WORLD_USER_TYPE_ADMINISTRATOR);
-            _handle_raw->resume();
+            session->getHandle()->resume();
         } else if (method == "terminate") {
-            _handleCheckUserType(session, RSE_WORLD_USER_TYPE_ADMINISTRATOR);
-            _handle_raw->terminate();
+            session->getHandle()->terminate();
 
             // Root.
         } else if (method == "getWorld") {
             RS_WorldRemoteHandleRSCResult result;
-            result.rsc = rsc::RS_RSCArchive::toBytesAny(_handle_raw->getWorld());
+            result.rsc = rsc::RS_RSCArchive::toBytesAny(session->getHandle()->getWorld());
             response.result = _getResultBytes(result);
         } else if (method == "getWorldCharacterizationNames") {
-            RS_WorldCharacterizationNames result = _handle_raw->getWorldCharacterizationNames();
+            RS_WorldCharacterizationNames result =
+                session->getHandle()->getWorldCharacterizationNames();
             response.result = _getResultBytes(result);
         } else if (method == "getModifiableCharacterizationNames") {
             RS_WorldCharacterizationNames result =
-                session->getUserType() == RSE_WORLD_USER_TYPE_ADMINISTRATOR
-                    ? _handle_raw->getWorldCharacterizationNames()
-                    : _sessionGetOwnedCharacterizationNames(session);
+                session->getHandle()->getModifiableCharacterizationNames();
             response.result = _getResultBytes(result);
         } else if (method == "getOwnedCharacterizationNames") {
-            RS_WorldCharacterizationNames result = _sessionGetOwnedCharacterizationNames(session);
+            RS_WorldCharacterizationNames result =
+                session->getHandle()->getOwnedCharacterizationNames();
             response.result = _getResultBytes(result);
         } else if (method == "setSimulation") {
-            _handleCheckUserType(session, RSE_WORLD_USER_TYPE_ADMINISTRATOR);
             _handleQueueWorldTask(
                 session,
                 request_id,
-                _handle_raw->setSimulation(request.argument->as<rsc::RSC_Simulation>())
+                session->getHandle()->setSimulation(request.argument->as<rsc::RSC_Simulation>())
             );
             return;
 
             // Resource.
         } else if (method == "addResource") {
             const auto &value = request.argument->as<rsc::RSC_ResourceVariant>();
-            std::string name = _getRSCName(value);
-            _handleCheckUserOwnership(session, RSE_WORLD_USER_RSC_RESOURCE, name);
-            _handleQueueWorldTask(
-                session,
-                request_id,
-                _handle_raw->addResource(value),
-                RSE_WORLD_USER_RSC_RESOURCE,
-                name,
-                true
-            );
+            _handleQueueWorldTask(session, request_id, session->getHandle()->addResource(value));
             return;
         } else if (method == "removeResource") {
             std::string name = request.argument->as<std::string>();
-            _handleCheckUserAccess(session, RSE_WORLD_USER_RSC_RESOURCE, name);
-            _handleQueueWorldTask(
-                session,
-                request_id,
-                _handle_raw->removeResource(name),
-                RSE_WORLD_USER_RSC_RESOURCE,
-                name,
-                false
-            );
+            _handleQueueWorldTask(session, request_id, session->getHandle()->removeResource(name));
             return;
         } else if (method == "findResource") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                _handle_raw->findResource(request.argument->as<std::string>())
+                session->getHandle()->findResource(request.argument->as<std::string>())
             );
             response.result = _getResultBytes(result);
         } else if (method == "findResourceGID") {
             RS_WorldRemoteHandleIndexResult result;
-            result.value = _handle_raw->findResourceGID(request.argument->as<std::string>());
+            result.value =
+                session->getHandle()->findResourceGID(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findResourceName") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = _handle_raw->findResourceName(request.argument->as<RIndex>());
+            result.value = session->getHandle()->findResourceName(request.argument->as<RIndex>());
             response.result = _getResultBytes(result);
 
             // Essence.
         } else if (method == "addEssence") {
             const auto &value = request.argument->as<rsc::RSC_EssenceVariant>();
-            std::string name = _getRSCName(value);
-            _handleCheckUserOwnership(session, RSE_WORLD_USER_RSC_ESSENCE, name);
-            _handleQueueWorldTask(
-                session,
-                request_id,
-                _handle_raw->addEssence(value),
-                RSE_WORLD_USER_RSC_ESSENCE,
-                name,
-                true
-            );
+            _handleQueueWorldTask(session, request_id, session->getHandle()->addEssence(value));
             return;
         } else if (method == "updateEssence") {
             const auto &argument =
                 request.argument->as<std::pair<std::string, rsc::RSC_EssenceVariant>>();
-            _handleCheckUserAccess(session, RSE_WORLD_USER_RSC_ESSENCE, argument.first);
             _handleQueueWorldTask(
-                session, request_id, _handle_raw->updateEssence(argument.first, argument.second)
+                session,
+                request_id,
+                session->getHandle()->updateEssence(argument.first, argument.second)
             );
             return;
         } else if (method == "removeEssence") {
             std::string name = request.argument->as<std::string>();
-            _handleCheckUserAccess(session, RSE_WORLD_USER_RSC_ESSENCE, name);
-            _handleQueueWorldTask(
-                session,
-                request_id,
-                _handle_raw->removeEssence(name),
-                RSE_WORLD_USER_RSC_ESSENCE,
-                name,
-                false
-            );
+            _handleQueueWorldTask(session, request_id, session->getHandle()->removeEssence(name));
             return;
         } else if (method == "findEssence") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                _handle_raw->findEssence(request.argument->as<std::string>())
+                session->getHandle()->findEssence(request.argument->as<std::string>())
             );
             response.result = _getResultBytes(result);
         } else if (method == "findEssenceGID") {
             RS_WorldRemoteHandleIndexResult result;
-            result.value = _handle_raw->findEssenceGID(request.argument->as<std::string>());
+            result.value =
+                session->getHandle()->findEssenceGID(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findEssenceName") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = _handle_raw->findEssenceName(request.argument->as<RIndex>());
+            result.value = session->getHandle()->findEssenceName(request.argument->as<RIndex>());
             response.result = _getResultBytes(result);
 
             // Entity.
         } else if (method == "addEntity") {
             const auto &value = request.argument->as<rsc::RSC_EntityVariant>();
-            std::string name = _getRSCName(value);
-            _handleCheckUserOwnership(session, RSE_WORLD_USER_RSC_ENTITY, name);
-            _handleQueueWorldTask(
-                session,
-                request_id,
-                _handle_raw->addEntity(value),
-                RSE_WORLD_USER_RSC_ENTITY,
-                name,
-                true
-            );
+            _handleQueueWorldTask(session, request_id, session->getHandle()->addEntity(value));
             return;
         } else if (method == "removeEntity") {
             std::string name = request.argument->as<std::string>();
-            _handleCheckUserAccess(session, RSE_WORLD_USER_RSC_ENTITY, name);
-            _handleQueueWorldTask(
-                session,
-                request_id,
-                _handle_raw->removeEntity(name),
-                RSE_WORLD_USER_RSC_ENTITY,
-                name,
-                false
-            );
+            _handleQueueWorldTask(session, request_id, session->getHandle()->removeEntity(name));
             return;
         } else if (method == "freezeEntity") {
             std::string name = request.argument->as<std::string>();
-            _handleCheckUserAccess(session, RSE_WORLD_USER_RSC_ENTITY, name);
-            _handleQueueWorldTask(session, request_id, _handle_raw->freezeEntity(name));
+            _handleQueueWorldTask(session, request_id, session->getHandle()->freezeEntity(name));
             return;
         } else if (method == "unfreezeEntity") {
             std::string name = request.argument->as<std::string>();
-            _handleCheckUserAccess(session, RSE_WORLD_USER_RSC_ENTITY, name);
-            _handleQueueWorldTask(session, request_id, _handle_raw->unfreezeEntity(name));
+            _handleQueueWorldTask(session, request_id, session->getHandle()->unfreezeEntity(name));
             return;
         } else if (method == "findEntity") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                _handle_raw->findEntity(request.argument->as<std::string>())
+                session->getHandle()->findEntity(request.argument->as<std::string>())
             );
             response.result = _getResultBytes(result);
         } else if (method == "isEntityFrozen") {
             RS_WorldRemoteHandleBoolResult result;
-            result.value = _handle_raw->isEntityFrozen(request.argument->as<std::string>());
+            result.value =
+                session->getHandle()->isEntityFrozen(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findEntityGID") {
             RS_WorldRemoteHandleIndexResult result;
-            result.value = _handle_raw->findEntityGID(request.argument->as<std::string>());
+            result.value = session->getHandle()->findEntityGID(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findEntityName") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = _handle_raw->findEntityName(request.argument->as<RIndex>());
+            result.value = session->getHandle()->findEntityName(request.argument->as<RIndex>());
             response.result = _getResultBytes(result);
 
             // Record.
         } else if (method == "addRecord") {
             const auto &value = request.argument->as<rsc::RSC_RecordVariant>();
-            std::string name = _getRSCName(value);
-            _handleCheckUserOwnership(session, RSE_WORLD_USER_RSC_RECORD, name);
-            _handleQueueWorldTask(
-                session,
-                request_id,
-                _handle_raw->addRecord(value),
-                RSE_WORLD_USER_RSC_RECORD,
-                name,
-                true
-            );
+            _handleQueueWorldTask(session, request_id, session->getHandle()->addRecord(value));
             return;
         } else if (method == "removeRecord") {
             std::string name = request.argument->as<std::string>();
-            _handleCheckUserAccess(session, RSE_WORLD_USER_RSC_RECORD, name);
-            _handleQueueWorldTask(
-                session,
-                request_id,
-                _handle_raw->removeRecord(name),
-                RSE_WORLD_USER_RSC_RECORD,
-                name,
-                false
-            );
+            _handleQueueWorldTask(session, request_id, session->getHandle()->removeRecord(name));
             return;
         } else if (method == "findRecord") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                _handle_raw->findRecord(request.argument->as<std::string>())
+                session->getHandle()->findRecord(request.argument->as<std::string>())
             );
             response.result = _getResultBytes(result);
         } else if (method == "findRecordGID") {
             RS_WorldRemoteHandleIndexResult result;
-            result.value = _handle_raw->findRecordGID(request.argument->as<std::string>());
+            result.value = session->getHandle()->findRecordGID(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findRecordName") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = _handle_raw->findRecordName(request.argument->as<RIndex>());
+            result.value = session->getHandle()->findRecordName(request.argument->as<RIndex>());
             response.result = _getResultBytes(result);
 
             // Signal.
         } else if (method == "addSignal") {
             const auto &value = request.argument->as<rsc::RSC_SignalVariant>();
-            std::string name = _getRSCName(value);
-            _handleCheckUserOwnership(session, RSE_WORLD_USER_RSC_SIGNAL, name);
-            _handleQueueWorldTask(
-                session,
-                request_id,
-                _handle_raw->addSignal(value),
-                RSE_WORLD_USER_RSC_SIGNAL,
-                name,
-                true
-            );
+            _handleQueueWorldTask(session, request_id, session->getHandle()->addSignal(value));
             return;
         } else if (method == "removeSignal") {
             std::string name = request.argument->as<std::string>();
-            _handleCheckUserAccess(session, RSE_WORLD_USER_RSC_SIGNAL, name);
-            _handleQueueWorldTask(
-                session,
-                request_id,
-                _handle_raw->removeSignal(name),
-                RSE_WORLD_USER_RSC_SIGNAL,
-                name,
-                false
-            );
+            _handleQueueWorldTask(session, request_id, session->getHandle()->removeSignal(name));
             return;
         } else if (method == "findSignal") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                _handle_raw->findSignal(request.argument->as<std::string>())
+                session->getHandle()->findSignal(request.argument->as<std::string>())
             );
             response.result = _getResultBytes(result);
         } else if (method == "findSignalGID") {
             RS_WorldRemoteHandleIndexResult result;
-            result.value = _handle_raw->findSignalGID(request.argument->as<std::string>());
+            result.value = session->getHandle()->findSignalGID(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findSignalName") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = _handle_raw->findSignalName(request.argument->as<RIndex>());
+            result.value = session->getHandle()->findSignalName(request.argument->as<RIndex>());
             response.result = _getResultBytes(result);
 
             // Recorder.
         } else if (method == "addRecorder") {
             const auto &value = request.argument->as<rsc::RSC_RecorderVariant>();
-            std::string name = _getRSCName(value);
-            _handleCheckUserOwnership(session, RSE_WORLD_USER_RSC_RECORDER, name);
-            _handleQueueWorldTask(
-                session,
-                request_id,
-                _handle_raw->addRecorder(value),
-                RSE_WORLD_USER_RSC_RECORDER,
-                name,
-                true
-            );
+            _handleQueueWorldTask(session, request_id, session->getHandle()->addRecorder(value));
             return;
         } else if (method == "removeRecorder") {
             std::string name = request.argument->as<std::string>();
-            _handleCheckUserAccess(session, RSE_WORLD_USER_RSC_RECORDER, name);
-            _handleQueueWorldTask(
-                session,
-                request_id,
-                _handle_raw->removeRecorder(name),
-                RSE_WORLD_USER_RSC_RECORDER,
-                name,
-                false
-            );
+            _handleQueueWorldTask(session, request_id, session->getHandle()->removeRecorder(name));
             return;
         } else if (method == "findRecorder") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                _handle_raw->findRecorder(request.argument->as<std::string>())
+                session->getHandle()->findRecorder(request.argument->as<std::string>())
             );
             response.result = _getResultBytes(result);
         } else if (method == "findRecorderGID") {
             RS_WorldRemoteHandleIndexResult result;
-            result.value = _handle_raw->findRecorderGID(request.argument->as<std::string>());
+            result.value =
+                session->getHandle()->findRecorderGID(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findRecorderName") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = _handle_raw->findRecorderName(request.argument->as<RIndex>());
+            result.value = session->getHandle()->findRecorderName(request.argument->as<RIndex>());
             response.result = _getResultBytes(result);
 
             // Controller.
         } else if (method == "addController") {
             const auto &value = request.argument->as<rsc::RSC_ControllerVariant>();
-            std::string name = _getRSCName(value);
-            _handleCheckUserOwnership(session, RSE_WORLD_USER_RSC_CONTROLLER, name);
-            _handleQueueWorldTask(
-                session,
-                request_id,
-                _handle_raw->addController(value),
-                RSE_WORLD_USER_RSC_CONTROLLER,
-                name,
-                true
-            );
+            _handleQueueWorldTask(session, request_id, session->getHandle()->addController(value));
             return;
         } else if (method == "removeController") {
             std::string name = request.argument->as<std::string>();
-            _handleCheckUserAccess(session, RSE_WORLD_USER_RSC_CONTROLLER, name);
             _handleQueueWorldTask(
-                session,
-                request_id,
-                _handle_raw->removeController(name),
-                RSE_WORLD_USER_RSC_CONTROLLER,
-                name,
-                false
+                session, request_id, session->getHandle()->removeController(name)
             );
             return;
         } else if (method == "findController") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                _handle_raw->findController(request.argument->as<std::string>())
+                session->getHandle()->findController(request.argument->as<std::string>())
             );
             response.result = _getResultBytes(result);
         } else if (method == "findControllerGID") {
             RS_WorldRemoteHandleIndexResult result;
-            result.value = _handle_raw->findControllerGID(request.argument->as<std::string>());
+            result.value =
+                session->getHandle()->findControllerGID(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findControllerName") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = _handle_raw->findControllerName(request.argument->as<RIndex>());
+            result.value = session->getHandle()->findControllerName(request.argument->as<RIndex>());
             response.result = _getResultBytes(result);
         } else {
             RS_THROW(RS_CommunicationException("Handle method [{}] is unknown", method));
@@ -1255,11 +1143,11 @@ void RS_WorldRemoteServer::_handleRunTransaction(
         // The world's api lock is taken here and given up at the end of this call, so it is held
         // for the dispatch and never for as long as a client takes to send its next word.
         try {
-            _handle_raw->beginModificationTransaction();
+            session->getHandle()->beginModificationTransaction();
             for (const auto &[held_request_id, request] : transaction_requests) {
                 _handleRunRequest(session, held_request_id, request);
             }
-            _handle_raw->endModificationTransaction();
+            session->getHandle()->endModificationTransaction();
         } catch (const std::exception &error) {
             RS_LOG(
                 _logger,
@@ -1275,44 +1163,10 @@ void RS_WorldRemoteServer::_handleRunTransaction(
     _handleQueueResponse(session->getId(), request_id, response);
 }
 
-void RS_WorldRemoteServer::_handleCheckUserOwnership(
-    const std::shared_ptr<RS_WorldRemoteServerSession> &session,
-    RSE_WorldUserRSCType type,
-    const std::string &name
-) {
-    std::string owner = _world->user_database->findOwner(type, name);
-    if (!owner.empty() && owner != session->getUserName()) {
-        RS_THROW(RS_InvalidAccessException("Name [{}] is held by another account", name));
-    }
-}
-
-void RS_WorldRemoteServer::_handleCheckUserAccess(
-    const std::shared_ptr<RS_WorldRemoteServerSession> &session,
-    RSE_WorldUserRSCType type,
-    const std::string &name
-) {
-    if (session->getUserType() == RSE_WORLD_USER_TYPE_ADMINISTRATOR) return;
-    if (_world->user_database->findOwner(type, name) == session->getUserName()) return;
-    RS_THROW(RS_InvalidAccessException("Name [{}] is not held by this account", name));
-}
-
-void RS_WorldRemoteServer::_handleCheckUserType(
-    const std::shared_ptr<RS_WorldRemoteServerSession> &session,
-    RSE_WorldUserType user_type
-) {
-    if (session->getUserType() == user_type) return;
-    RS_THROW(RS_InvalidAccessException(
-        "Account '{}' is not {}", session->getUserName(), enumToString(user_type)
-    ));
-}
-
 void RS_WorldRemoteServer::_handleQueueWorldTask(
     const std::shared_ptr<RS_WorldRemoteServerSession> &session,
     RBigIndex request_id,
-    RS_WorldTask task,
-    RSE_WorldUserRSCType rsc_type,
-    const std::string &rsc_name,
-    bool is_added
+    RS_WorldTask task
 ) {
     if (!_handle_world_task_queue) return;
 
@@ -1320,9 +1174,6 @@ void RS_WorldRemoteServer::_handleQueueWorldTask(
     world_task.session = session;
     world_task.request_id = request_id;
     world_task.task = std::move(task);
-    world_task.rsc_type = rsc_type;
-    world_task.rsc_name = rsc_name;
-    world_task.is_added = is_added;
 
     // Note: The task runs on the world's own thread, so waiting here is what keeps the queue that
     // serves handle calls free to take the next one.
@@ -1337,18 +1188,6 @@ void RS_WorldRemoteServer::_handleQueueWorldTask(
         } else if (data.is<RS_WorldTaskDataCreated>()) {
             response.created_gid = data.as<RS_WorldTaskDataCreated>().gid;
             response.created_name = data.as<RS_WorldTaskDataCreated>().name;
-        }
-
-        // An account holds a name from the moment its characterization was made until it is
-        // gone, so a task that did not happen leaves the record exactly as it was.
-        if (response.is_ok && !world_task.rsc_name.empty()) {
-            if (world_task.is_added) {
-                _world->user_database->setOwner(
-                    world_task.rsc_type, world_task.rsc_name, world_task.session->getUserName()
-                );
-            } else {
-                _world->user_database->clearOwner(world_task.rsc_type, world_task.rsc_name);
-            }
         }
         _handleQueueResponse(world_task.session->getId(), world_task.request_id, response);
     });
@@ -1462,44 +1301,35 @@ void RS_WorldRemoteServer::_sessionAdmit(
         return;
     }
 
-    RSE_WorldUserType user_type = RSE_WORLD_USER_TYPE_REGULAR;
+    std::shared_ptr<RS_WorldSupervisorUser> user;
     try {
-        user_type = _world->user_database->authenticate(hello.username, hello.password);
+        user = _supervisor->admitUser(hello.username, hello.password);
     } catch (const std::exception &error) {
         _sessionRefuse(connection, error.what());
         return;
     }
 
-    // An account holds one session at a time, and a client arriving while the last one is still
-    // being freed is refused rather than made to wait. It knows why, so it can come back.
     RBigIndex session_id = 0;
     {
         std::lock_guard lock(_session_mutex);
-        for (const SessionEntry &entry : _sessions) {
-            if (entry.session->getUserName() == hello.username) {
-                _sessionRefuse(
-                    connection, format("Account '{}' already has a session", hello.username)
-                );
-                return;
-            }
-        }
         session_id = _session_next_id++;
     }
 
     auto session =
         std::make_shared<RS_WorldRemoteServerSession>(session_id, _config, _host_provider, this);
     session->init();
-    session->start(hello.username, user_type);
+    session->start(user);
 
     // The client starts owning what it left behind, so coming back lands it on its own things
-    // rather than on a name it can no longer make.
-    RS_WorldUserOwnership ownership = _world->user_database->findOwnership(hello.username);
-    for (const std::string &name : ownership.entities) {
-        try {
-            _handle_raw->unfreezeEntity(name);
-        } catch (const std::exception &error) {
-            RS_LOG(_logger, warn, "Cannot unfreeze entity [{}]: {}.", name, error.what());
+    // rather than on a name it can no longer make. The unfreezes are one transaction.
+    RS_WorldCharacterizationNames owned_names =
+        session->getHandle()->getOwnedCharacterizationNames();
+    if (!owned_names.entities.empty()) {
+        session->getHandle()->beginModificationTransaction();
+        for (const std::string &name : owned_names.entities) {
+            session->getHandle()->unfreezeEntity(name);
         }
+        session->getHandle()->endModificationTransaction();
     }
 
     RS_WorldRemoteServerHello answer;
@@ -1513,8 +1343,8 @@ void RS_WorldRemoteServer::_sessionAdmit(
             .thread_num;
     answer.heartbeat_interval_seconds = _config.heartbeat_interval_seconds;
     answer.heartbeat_timeout_seconds = _config.heartbeat_timeout_seconds;
-    answer.status = RIndex(_handle_raw->getStatus());
-    for (const RS_WorldMessage &message : _handle_raw->getMessagesMatching()) {
+    answer.status = RIndex(session->getHandle()->getStatus());
+    for (const RS_WorldMessage &message : _world->message_log.getMessagesMatching()) {
         answer.message.push_back(_getMessageData(message));
     }
 
@@ -1590,20 +1420,23 @@ void RS_WorldRemoteServer::_sessionStop(RBigIndex session_id) {
 void RS_WorldRemoteServer::_sessionFree(
     const std::shared_ptr<RS_WorldRemoteServerSession> &session
 ) {
-    // What the account made stands untouched until it is back, so the world keeps it and stops
-    // stepping it.
-    RSize frozen_num = 0;
-    RS_WorldUserOwnership ownership = _world->user_database->findOwnership(session->getUserName());
-    for (const std::string &name : ownership.entities) {
-        try {
-            _handle_raw->freezeEntity(name);
-            frozen_num++;
-        } catch (const std::exception &error) {
-            RS_LOG(_logger, warn, "Cannot freeze entity [{}]: {}.", name, error.what());
+    // What the user made stands untouched until it is back, so the world keeps it and stops
+    // stepping it. The freezes are one transaction.
+    RS_WorldCharacterizationNames owned_names =
+        session->getHandle()->getOwnedCharacterizationNames();
+    if (!owned_names.entities.empty()) {
+        session->getHandle()->beginModificationTransaction();
+        for (const std::string &name : owned_names.entities) {
+            session->getHandle()->freezeEntity(name);
         }
-    }
-    if (frozen_num > 0) {
-        RS_LOG(_logger, info, "Froze {} entities of '{}'.", frozen_num, session->getUserName());
+        session->getHandle()->endModificationTransaction();
+        RS_LOG(
+            _logger,
+            info,
+            "Freezing {} entities of '{}'.",
+            owned_names.entities.size(),
+            session->getUserName()
+        );
     }
     session->free();
 
@@ -1626,22 +1459,6 @@ std::shared_ptr<RS_WorldRemoteServerSession> RS_WorldRemoteServer::_sessionFind(
         if (entry.session->getId() == session_id) return entry.session;
     }
     return {};
-}
-
-RS_WorldCharacterizationNames RS_WorldRemoteServer::_sessionGetOwnedCharacterizationNames(
-    const std::shared_ptr<RS_WorldRemoteServerSession> &session
-) const {
-    RS_WorldUserOwnership ownership = _world->user_database->findOwnership(session->getUserName());
-
-    RS_WorldCharacterizationNames names;
-    names.resources.assign(ownership.resources.begin(), ownership.resources.end());
-    names.essences.assign(ownership.essences.begin(), ownership.essences.end());
-    names.entities.assign(ownership.entities.begin(), ownership.entities.end());
-    names.records.assign(ownership.records.begin(), ownership.records.end());
-    names.signals.assign(ownership.signals.begin(), ownership.signals.end());
-    names.recorders.assign(ownership.recorders.begin(), ownership.recorders.end());
-    names.controllers.assign(ownership.controllers.begin(), ownership.controllers.end());
-    return names;
 }
 
 void RS_WorldRemoteServer::_worldWatcherStatusThreadFunc() {
@@ -1688,23 +1505,12 @@ void RS_WorldRemoteServer::_worldWatcherStatusThreadFunc() {
 }
 
 void RS_WorldRemoteServer::_worldWatcherMessageThreadFunc() {
-    // Note: The world's own waitForMessagesFrom cannot see this endpoint stopping, so the wait is
-    // written here over the world's condition with _is_running added to it, and the thread leaves
-    // on its own.
+    // Note: The log's wait returns on any wake, so stop() wakes it through the log and the thread
+    // leaves on its own.
     RBigIndex next_index = 0;
     while (_is_running) {
-        std::vector<RS_WorldMessage> messages;
-        {
-            std::unique_lock lock(_world->message_mutex);
-            _world->message_cv.wait(lock, [this, next_index] {
-                return !_is_running || _world->is_message_log_closed ||
-                       (!_world->messages.empty() && _world->messages.back().index >= next_index);
-            });
-            if (!_is_running || _world->is_message_log_closed) break;
-            for (const RS_WorldMessage &message : _world->messages) {
-                if (message.index >= next_index) messages.push_back(message);
-            }
-        }
+        std::vector<RS_WorldMessage> messages = _world->message_log.waitForMessagesFrom(next_index);
+        if (!_is_running || _world->message_log.isClosed()) break;
         if (messages.empty()) continue;
         next_index = messages.back().index + 1;
 
