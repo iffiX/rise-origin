@@ -72,6 +72,7 @@ languages is written out in full on both sides.
 | [agent_work_rule/experiment.md](agent_work_rule/experiment.md) | Trying a feature or optimizing one heavily: the isolated repo copy, the two artifacts, how to measure. |
 | [design/test.md](design/test.md) | Writing a test: what it may never do, how the file is ordered, what a change owes. |
 | [agent_work_rule/test.md](agent_work_rule/test.md) | About to run tests: what the tree holds and which part to run. |
+| [agent_work_rule/commit.md](agent_work_rule/commit.md) | A change looks done: only the user commits, no agent author line ever, one line under thirty words, the checks to run first. |
 | [../create-module-author/SKILL.md](../create-module-author/SKILL.md) | Authoring an actual create module. That skill holds the API tables and worked examples. |
 
 ## The rules that get broken most
@@ -89,8 +90,9 @@ Read down. Working with the user comes first, the code rules come after.
 - **Never relax a check on your own judgment.** The moment a validator looks too strict, ask.
   Strictness here is usually intentional. A relaxation the user directed is a request, not an
   inference, and that one is fine.
-- **Never commit unasked.** Say "this looks done, commit?" and wait. A commit is one finished,
-  tested change.
+- **Never commit unasked, never sign as an author.** Say "this looks done, commit?" and wait. A
+  commit is one finished, tested change, and it carries no agent author line.
+  ([agent_work_rule/commit.md](agent_work_rule/commit.md))
 - **The machine is shared.** Another agent may be compiling. Check `top -bn1 | head -3` first, and
   run one build or one world per command, never chained.
 
