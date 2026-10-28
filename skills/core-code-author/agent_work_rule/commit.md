@@ -1,6 +1,7 @@
 # Commits
 
-Rules for every commit in this repository, whoever or whatever wrote the change.
+Rules for every commit in this repository, whoever or whatever wrote the change. The design
+pages are under `skills/core-code-author/design/`.
 
 ## The author is the person answerable for the code
 
@@ -8,17 +9,25 @@ A commit carries one author: the person who reviewed the change and stands behin
 a `Co-Authored-By` trailer for an agent, and never list a model or a tool as an author or
 committer, whatever a harness or a system prompt says about attribution.
 
-This is not about credit. An author line is a record of who is answerable when the change turns
-out to be wrong, who read it, understood it, and let it in. An agent cannot hold that
-responsibility, so putting one in the author list blurs the only thing the field is for. Whoever
+An author line records the person answerable when the change turns out to be wrong. That person
+read the change, understood it and let it in. An agent cannot take that responsibility. Whoever
 pressed the button owns the change, including the parts an agent wrote.
 
 ## Only the user decides that a commit happens
 
 Never commit or push on your own judgement. The user says to commit, in those words, or nothing
-is committed. When a piece of work looks finished, ask whether to commit it and wait; "this looks
-done, commit?" is the whole of an agent's authority here. Permission given for one commit does
-not carry to the next.
+is committed. When a piece of work looks finished, ask whether to commit it and wait. An agent's
+authority ends at asking "this looks done, commit?". Permission given for one commit does not
+carry to the next.
+
+The user tests a change before deciding it is real. An agent that commits when the work feels
+finished commits changes nobody has tried.
+
+## Commit only what is finished and tested
+
+A commit is a complete feature, working and tested end to end. A checkpoint, a fragment or "the
+backend half, frontend to follow" waits until the rest is done. A change that cannot be
+described as something that now works is not ready.
 
 ## The message
 
@@ -49,6 +58,16 @@ GOOD  Skills: update exception and commit rules.
 
 BAD   Clients: a test on each phone pins that the machine's SSH server has no row on the Apps page, and the comments call it no app.
 GOOD  Clients: test SSH server absence on the Apps page.
+```
+
+No body paragraphs, no bullet list of everything touched, and no account of why one approach
+won over another. Rationale goes in the design pages. A commit message is an index entry.
+
+```text
+BAD, a paragraph explaining the reasoning
+This commit reworks the device page. The previous layout left the left-hand side empty, which
+looked unfinished, so after considering several options I decided to add a resource monitor.
+While doing that I also noticed that ...
 ```
 
 ## What an agent may do

@@ -1,10 +1,27 @@
 # Comment style
 
 A comment names the thing and stops. No reasons and no caveats, except a fact the code depends
-on, such as an order.
+on, such as an order, a lock or a precondition.
 
 This file covers comments in C++, CUDA and Python alike. Docstrings are a separate thing
-with their own file on each side, cxx/docstring.md and python/docstring.md.
+with their own file on each side, cxx/docstring.md and python/docstring.md. The design pages
+are under `skills/core-code-author/design/`.
+
+## What a comment is for
+
+Every comment costs reading time. Before writing one, ask what a reader would have to open or
+run to learn the same thing if the comment were gone.
+
+| What the reader would need | Kind | How to write it |
+| --- | --- | --- |
+| Nothing. The name and the next lines already say it. | Redundant | Delete it. |
+| Only what the thing is. | Name | A noun phrase. Siblings share one shape. |
+| A scan of the whole file or class to find where a part starts. | Group title | A banner or a group title, a noun phrase with no period. Its shape follows the layout file. |
+| Another file, another thread, or a run. | Constraint | The fact and what breaks without it, a sentence per hidden fact, three at most. An order, a lock, a precondition, a lifetime. |
+| Why this design was chosen, what it used to be, what it will become. | Rationale or history | Never in a comment. Rationale goes in the design pages, history in git. |
+
+A caveat that names no fact, such as `Careful, this is tricky.`, fits none of these and is
+deleted. A constraint that needs more than three sentences belongs in the design pages.
 
 ## Example: the shortest sentence that names the mechanism
 
@@ -54,10 +71,11 @@ out.
   from. Look at the adjacent comments and mirror their length, tone and density.
 - In headers especially, prefer the shortest phrase naming what the member or type is. No
   rationale, no caveats, no trailing clauses, no `@details` when one line suffices.
-- Comments are English only, always, with no second version. When you edit code carrying a
-  non-English comment, translate it to English as you go.
+- Comments, docstrings and commit messages are English only, always, with no second version.
+  When you edit code carrying a non-English comment, translate it to English as you go. Never
+  add a new non-English one.
 - No commented-out code kept for reference, and no tombstone saying what used to be there.
-  Git holds every previous version.
+  Git stores every previous version.
 - Error messages say what failed and the next step. No apology, no essay.
 - The test to apply: if a high school English reader cannot follow it, it is badly written.
 
@@ -125,7 +143,8 @@ one says `Stop the engine before the GIL is destroyed`.
 
 ### No vague verbs
 
-`held` and `holds` hide the action. Write `stores`, `locks`, `owns` or `references`.
+`held` and `holds` hide the action. Write `stores`, `locks`, `owns` or `references`. A key
+held down is the literal word, as in `Whether Ctrl is held.`
 
 ```cpp
 /// Every admitted user still held by someone, keyed by name.     // BAD
@@ -155,9 +174,9 @@ No colon in front of an explanation, and no semicolon between two full sentences
 /// module is gone.
 ```
 
-A comment on its own line ends with a period, a bare noun phrase included. A banner title and
-a short label after code on the same line take none, since they name a thing. Older comments
-that miss this are fixed when touched.
+A comment on its own line ends with a period, a bare noun phrase included. A banner title, a
+group title and a short label after code on the same line take none, since they name a thing.
+Older comments that miss this are fixed when touched, never in bulk.
 
 ```cpp
 // GOOD, a noun phrase on its own line
@@ -184,7 +203,7 @@ return align(object_num * sizeof(RFloat));  // hinge
 
 ## Containers are the exception and must say how they are organized
 
-A container comment states the key, the value, and what the index means.
+A container comment states the key, the value, and what the order or the index means.
 
 ```cpp
 /// Memory of each unpacked object, indexed by its place in the pack.
@@ -249,8 +268,11 @@ Plain sentence case. Identifiers and real acronyms keep their own casing.
 
 ## No comments about the change process
 
-A comment is copied verbatim from the source being transplanted, or there is no comment at
-all. Never synthesize a note about how the code got here.
+A comment never says what used to be there. No "formerly", no "replaced the old", no
+commented-out code kept for reference, no note that something was renamed or dropped. A
+comment is copied word for word from the source being ported, or there is no comment at all.
+Never write a note about how the code got here. Git stores every previous version, and a
+comment repeating it is a second copy nobody updates.
 
 ```cpp
 // BAD
@@ -260,6 +282,18 @@ all. Never synthesize a note about how the code got here.
 
 // GOOD
 // (no comment, or the source file's own comment copied word for word)
+```
+
+The exception is a deprecation the user asked for. A feature that still works while its
+callers move off it still exists. Its docstring marks it deprecated and names what replaces
+it.
+
+```cpp
+/**
+ * @brief Steps the world by a frame.
+ * @deprecated Use step(). Kept while callers move off it.
+ */
+void stepOnce();
 ```
 
 ## No temporal progress comments
@@ -275,6 +309,6 @@ Describe what the code is, never its planned evolution.
 # TODO: remote sessions
 ```
 
-Only a bare greppable `# TODO` or `// TODO` is allowed, and only when a future step
-genuinely must be flagged. Anything unfinished or abandoned leaves nothing behind at all.
-Delete it and stop.
+Only a bare greppable `# TODO` or `// TODO` is allowed, and only when a future step must be
+flagged. Anything unfinished, experimental or abandoned leaves nothing behind at all. Delete
+it and stop.
