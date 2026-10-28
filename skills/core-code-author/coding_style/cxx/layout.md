@@ -171,6 +171,10 @@ The sub banner also splits member groups inside one main-banner section, for exa
 `Config`, `OpenXR` and `Vulkan` groups inside a class's `Data` section. Never use a compact
 one-line form such as `/**** Config ****/`; always the three-line dashed sub banner.
 
+A main banner title is a noun phrase, such as `Command bodies`. A sub banner title names its
+step. Neither takes a period or a comma tail. A note such as `run by the commit thread` goes in
+the `@brief` of the members below.
+
 A main banner belongs in a header, including a header that holds its definitions such as the
 `logic/` files. A new `.cu` or `.cpp` carries no main banner: its order already mirrors the
 header, and the header's banners say where each section is. Inside a function a sub banner may

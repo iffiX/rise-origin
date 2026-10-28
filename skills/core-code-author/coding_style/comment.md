@@ -1,32 +1,31 @@
 # Comment style
 
-A comment names the thing and stops. It does not explain, qualify, or justify it.
+A comment names the thing and stops. No reasons and no caveats, except a fact the code depends
+on, such as an order.
 
 This file covers comments in C++, CUDA and Python alike. Docstrings are a separate thing
 with their own file on each side, cxx/docstring.md and python/docstring.md.
 
 ## Example: the shortest sentence that names the mechanism
 
-Both comments sit above `_rise_origin.stop()` in `~RSPY_RiseOrigin`, where the engine's
-free thread destroys RSC objects that need the GIL.
+Both comments sit above the call that stops the engine on the Python side. The engine's free
+thread destroys RSC objects, and that needs the GIL.
 
 ```cpp
-// BAD, narrates the code's shape and never names what is held
+// BAD, narrates the code's shape and never names the data
 // The engine is stopped here rather than left to the member, which is freed after this
 // body with the gil taken again. Its free thread destroys what the world was characterized
 // from, and that needs the gil, so joining it while holding one deadlocks.
 
-// GOOD, names the data, how it is held, which part comes from Python, and the ordering
-// Stop the engine explicitly to make sure held data being completely cleaned, such as RSC
-// objects which are stored by reference, and some RSC objects are inherited from python
-// side, cleaning up requires GIL access, so we must make sure they are completely cleaned
-// up before GIL is destroyed.
+// GOOD, names the data, how it is stored, which part comes from Python, and the order
+// Stop the engine before the GIL is destroyed. The engine stores RSC objects by
+// reference, and freeing the ones subclassed in Python needs the GIL.
 ```
 
-Short does not mean vague. A comment that is short by hiding what it is about is worse than
-a long one. `what the world was characterized from` is a riddle for `RSC objects`.
+A short comment still names the thing. A comment kept short by hiding its subject is worse
+than a long one. `what the world was characterized from` is a riddle for `RSC objects`.
 
-Second pair, above the `BufferOperation` a control task holds in
+Second pair, above the `BufferOperation` a control task captures in
 `RS_WorldRemoteServerSession::sendControl`:
 
 ```cpp
@@ -35,34 +34,143 @@ Second pair, above the `BufferOperation` a control task holds in
 // runs gives it up on its own.
 
 // GOOD
-// The task needs the buffers, so it holds an operation to prevent a free.
+// The task owns a buffer operation to keep its buffers from being freed.
 ```
 
-Two rules come out of that pair. `X is what does Y, so ...` is always `X does Y, so ...`.
-And say what a thing is for (`to prevent a free`), not how it plays out (`gives it up on
-its own`).
+Two rules come out of that pair. `X is what does Y` is always `X does Y`. And a comment says
+what a thing is for, such as `to keep its buffers from being freed`, and skips how it plays
+out.
 
 ## Rules
 
 - Write the sentence, then cut every word that does not change the meaning, and replace
   every vague noun with the thing itself.
-- One simple straight sentence. No parenthetical asides, no `e.g.` lists, no `()`
+- Simple straight sentences. No parenthetical asides, no `e.g.` lists, no `()`
   explanatory parentheses, no `so that ...` tail on a comment that already says the thing.
 - Never complexify a comment you touch. Keep it minimal or make it simpler, never longer.
   If the existing comment still suffices, keep it. If it needs a tweak, make the minimal
-  edit rather than patching extra clauses on.
+  edit and add no clauses.
 - Match the comment style of the surrounding code, or of the reference file being ported
   from. Look at the adjacent comments and mirror their length, tone and density.
 - In headers especially, prefer the shortest phrase naming what the member or type is. No
   rationale, no caveats, no trailing clauses, no `@details` when one line suffices.
-- No all-caps emphasis words. Plain sentence case. Identifiers and real acronyms keep their
-  own casing.
 - Comments are English only, always, with no second version. When you edit code carrying a
   non-English comment, translate it to English as you go.
 - No commented-out code kept for reference, and no tombstone saying what used to be there.
   Git holds every previous version.
 - Error messages say what failed and the next step. No apology, no essay.
 - The test to apply: if a high school English reader cannot follow it, it is badly written.
+
+## Sentence shapes
+
+Each shape below makes a comment slow to read. The fix keeps every fact.
+
+### The subject is a thing in the code, and the verb is what it does
+
+Write `stores`, `returns`, `locks`, `owns`, `waits for`. Banned: `knows`, `answers`, `says`,
+`sees`, `is told`, `carries`, `earns`, `takes its answer`, `hands over`, `gives it up`,
+`put X in Y's hands`, and `stamp` for a record. When the code already has a word for the
+thing, such as `ownership`, `task` or `queue`, write that word.
+
+```cpp
+/// Id of the report the verdict answers.                      // BAD
+/// Id of the report this verdict is for.                      // GOOD
+
+/// One stamp waiting for the command that earns it.           // BAD
+/// An ownership change waiting for its task.                  // GOOD
+
+/// Wakes the monitor when a stamp arrives or the handle ends. // BAD
+/// Notified when a change is queued or the monitor stops.     // GOOD
+```
+
+### No `, which` tail on a fact
+
+Move the detail in front of the noun, or give it a second sentence.
+
+```cpp
+/// Id the user knows the transaction by, which its result carries back.          // BAD
+/// User-side transaction id, returned in its result.                             // GOOD
+
+/// The verdict last delivered, which the stepping thread waits on by fault id.   // BAD
+/// Last delivered verdict. The stepping thread waits for it by fault id.         // GOOD
+```
+
+### At most one `, so` per comment
+
+Put the result in its own sentence.
+
+```cpp
+/// Held for one whole report, so two are never handled at once.   // BAD
+/// Locked for a whole report. Reports are handled one at a time.  // GOOD
+```
+
+### At most three comma pieces per sentence
+
+An `and` list counts as one piece. Split a longer sentence in two. The old version of the
+first GOOD example above has six pieces.
+
+```cpp
+// BAD
+// Stop the engine explicitly to make sure held data being completely cleaned, such as RSC
+// objects which are stored by reference, and some RSC objects are inherited from python
+// side, cleaning up requires GIL access, so we must make sure they are completely cleaned
+// up before GIL is destroyed.
+```
+
+### No `X, not Y` correction
+
+Banned: `, not`, `rather than`, `instead of`. Say what the thing is. The first BAD example
+opens with one, `The engine is stopped here rather than left to the member`, where the GOOD
+one says `Stop the engine before the GIL is destroyed`.
+
+### No vague verbs
+
+`held` and `holds` hide the action. Write `stores`, `locks`, `owns` or `references`.
+
+```cpp
+/// Every admitted user still held by someone, keyed by name.     // BAD
+/// Every admitted user that is still referenced, keyed by name.  // GOOD
+```
+
+### `one` is a count
+
+Write `a` everywhere else.
+
+```cpp
+/// One coordinator the supervisor knows, and the status its world last reported.  // BAD
+/// A coordinator and the last status its world reported.                          // GOOD
+/// One open encoder per camera global id.                                         // GOOD, a count
+```
+
+### A colon opens a list, and a period ends a sentence
+
+No colon in front of an explanation, and no semicolon between two full sentences.
+
+```cpp
+// BAD
+/// Call a method on a module and take its answer; throws RS_CommunicationException when it is gone.
+
+// GOOD
+/// Call a method on a module and return its result. Throws RS_CommunicationException if the
+/// module is gone.
+```
+
+A comment on its own line ends with a period, a bare noun phrase included. A banner title and
+a short label after code on the same line take none, since they name a thing. Older comments
+that miss this are fixed when touched.
+
+```cpp
+// GOOD, a noun phrase on its own line
+/// Compression threads.
+
+// GOOD, a label after code
+return align(object_num * sizeof(RFloat));  // hinge
+
+// GOOD, a banner title
+/*****************************************************************
+ * Command queue
+ *****************************************************************/
+```
 
 ## Plain members shrink to a noun phrase
 
@@ -101,7 +209,7 @@ self._nodes_by_uid = {}
 
 ## Sibling methods share one sentence shape
 
-Write them like a robot. Fluency and variety are noise, not style.
+Write them like a robot.
 
 ```cpp
 /// BAD, three shapes for three siblings
@@ -122,28 +230,14 @@ next to `RS_KernelTorqueManager`, copies the sibling's comment style exactly: sa
 same sentence shape, same density, same placement. Open the closest sibling and change only
 what is semantically different. A comment that deviates from its siblings reads as foreign.
 
-## No figurative or spoken-English phrasing
-
-If the code already has a word for the thing, the comment uses that word.
-
-```cpp
-/// One stamp waiting for the command that earns it.           // BAD
-/// One ownership change waiting for its task.                 // GOOD
-
-/// Wakes the monitor when a stamp arrives or the handle ends. // BAD
-/// Notified when a change is queued or the monitor stops.     // GOOD
-```
-
-Banned: `put X in Y's hands`, `earns it`, `stamp` for a record, `hands over`, `gives it up`,
-`says`, `sees`, `is told`. When the domain word is `own`, `ownership`, `task`, `queue`,
-write that word. A picture is harder to decode than the plain noun, always.
-
 ## Never use the `--` construct
 
 Never join clauses with `--` in a comment, for example `pan/zoom camera -- while leaving`.
-Use a period, a colon, or a comma.
+Use a period or a comma.
 
 ## No all-caps emphasis
+
+Plain sentence case. Identifiers and real acronyms keep their own casing.
 
 ```python
 # BAD

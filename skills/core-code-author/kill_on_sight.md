@@ -13,6 +13,9 @@ touched for another reason. Each line names the document that explains it.
 - **A vague noun standing in for the real one.** `what the world was
   characterized from` where `RSC objects` was meant. Short by hiding is worse
   than long. ([coding_style/comment.md](coding_style/comment.md))
+- **A comment that makes code act like a person, or hangs a tail on a fact.** `the verdict
+  answers`, `the user knows`, a `, which ...` tail, more than one `, so`, or more than three
+  comma pieces in a sentence. ([coding_style/comment.md](coding_style/comment.md))
 - **A comment about the change process.** No "formerly", no "replaced the old",
   no commented-out code kept for reference, no note that something was renamed.
   ([coding_style/comment.md](coding_style/comment.md))

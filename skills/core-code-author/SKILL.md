@@ -72,7 +72,7 @@ languages is written out in full on both sides.
 | [agent_work_rule/experiment.md](agent_work_rule/experiment.md) | Trying a feature or optimizing one heavily: the isolated repo copy, the two artifacts, how to measure. |
 | [design/test.md](design/test.md) | Writing a test: what it may never do, how the file is ordered, what a change owes. |
 | [agent_work_rule/test.md](agent_work_rule/test.md) | About to run tests: what the tree holds and which part to run. |
-| [agent_work_rule/commit.md](agent_work_rule/commit.md) | A change looks done: only the user commits, no agent author line ever, one line under thirty words, the checks to run first. |
+| [agent_work_rule/commit.md](agent_work_rule/commit.md) | A change looks done: only the user commits, no agent author line ever, one line `Section: text` of at most twenty words with no clause where a phrase will do, the checks to run first. |
 | [../create-module-author/SKILL.md](../create-module-author/SKILL.md) | Authoring an actual create module. That skill holds the API tables and worked examples. |
 
 ## The rules that get broken most
@@ -110,7 +110,8 @@ Read down. Working with the user comes first, the code rules come after.
 ### Writing the lines
 
 - **A comment names the thing and stops.** No explaining, no qualifying, no justifying, no aside in
-  parentheses. ([coding_style/comment.md](coding_style/comment.md))
+  parentheses, except a fact the code depends on, such as an order.
+  ([coding_style/comment.md](coding_style/comment.md))
 - **Bools start with `is` or `has`, working methods start with a verb, the noun goes last.**
   `voxel_num`, never `num_voxels`.
 - **Every byte value is `RBigSize`.** The failure is a silent truncation on store, not a compile
