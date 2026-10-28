@@ -16,7 +16,7 @@ run to learn the same thing if the comment were gone.
 | --- | --- | --- |
 | Nothing. The name and the next lines already say it. | Redundant | Delete it. |
 | Only what the thing is. | Name | A noun phrase. Siblings share one shape. |
-| A scan of the whole file or class to find where a part starts. | Group title | A banner or a group title, a noun phrase with no period. Its shape follows the layout file. |
+| A scan of the whole file or class to find where a part starts. | Group title | A banner or a group title, a noun phrase with no period. Its shape copies the banners already in the file. |
 | Another file, another thread, or a run. | Constraint | The fact and what breaks without it, a sentence per hidden fact, three at most. An order, a lock, a precondition, a lifetime. |
 | Why this design was chosen, what it used to be, what it will become. | Rationale or history | Never in a comment. Rationale goes in the design pages, history in git. |
 
