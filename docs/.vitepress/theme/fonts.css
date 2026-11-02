@@ -1,0 +1,10 @@
+/* Self-hosted faces. A browser fetches a Chinese file only when a page holds its characters. */
+@import "@fontsource/rajdhani/300.css";
+@import "@fontsource/rajdhani/500.css";
+@import "@fontsource/rajdhani/600.css";
+@import "@fontsource-variable/ibm-plex-sans/standard.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@import "@fontsource/noto-sans-sc/300.css";
+@import "@fontsource/noto-sans-sc/400.css";
+@import "@fontsource/noto-sans-sc/500.css";

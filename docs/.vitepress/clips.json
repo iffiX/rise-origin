@@ -1,0 +1,108 @@
+{
+  "wall": [
+    {
+      "id": "lab_door",
+      "source": "rise-origin/examples/ppt_resources/output/lab_tour_walkthrough.mp4",
+      "start": 18,
+      "seconds": 8
+    },
+    {
+      "id": "home_main",
+      "source": "rise-origin/tmp-docs/site_scenes/output/home_wipe/final.mp4",
+      "start": 0,
+      "seconds": 8
+    },
+    {
+      "id": "pool_crown",
+      "source": "rise-origin/tmp-docs/site_scenes/output/duck_crown/final.mp4",
+      "start": 0,
+      "seconds": 8,
+      "posterAt": 1.4
+    },
+    {
+      "id": "forest",
+      "source": "rise-origin/tmp-docs/site_scenes/output/forest_dusk/final.mp4",
+      "start": 1,
+      "seconds": 8
+    },
+    {
+      "id": "genesis_clouds",
+      "source": "rise-origin/examples/ppt_resources/output/world_genesis_flight.mp4",
+      "start": 4,
+      "seconds": 8
+    },
+    {
+      "id": "lab_franka",
+      "source": "rise-origin/examples/ppt_resources/output/lab_tour_walkthrough.mp4",
+      "start": 32,
+      "seconds": 8
+    },
+    {
+      "id": "ocean",
+      "source": "rise-origin-flip-test/tmp-bench/fig_pool_2026-10-29/panorama/panorama_1080p.mp4",
+      "start": 1,
+      "seconds": 8
+    },
+    {
+      "id": "genesis_drop",
+      "source": "rise-origin/examples/ppt_resources/output/world_genesis_flight.mp4",
+      "start": 32,
+      "seconds": 8
+    },
+    {
+      "id": "genesis_river",
+      "source": "rise-origin/examples/ppt_resources/output/world_genesis_flight.mp4",
+      "start": 14,
+      "seconds": 8
+    },
+    {
+      "id": "lab_hall",
+      "source": "rise-origin/examples/ppt_resources/output/lab_tour_walkthrough.mp4",
+      "start": 9,
+      "seconds": 8
+    }
+  ],
+  "chapters": [
+    {
+      "id": "home_main",
+      "source": "rise-origin/tmp-docs/site_scenes/output/home_wipe/final.mp4",
+      "start": 0,
+      "seconds": 10
+    },
+    {
+      "id": "lab_franka",
+      "source": "rise-origin/examples/ppt_resources/output/lab_tour_walkthrough.mp4",
+      "start": 26,
+      "seconds": 14,
+      "crf": 21
+    },
+    {
+      "id": "pool_crown",
+      "source": "rise-origin/tmp-docs/site_scenes/output/duck_crown/final.mp4",
+      "start": 0,
+      "seconds": 8,
+      "posterAt": 1.4
+    },
+    {
+      "id": "genesis_river",
+      "source": "rise-origin/examples/ppt_resources/output/world_genesis_flight.mp4",
+      "start": 4,
+      "seconds": 20,
+      "crf": 22
+    },
+    {
+      "id": "ocean",
+      "source": "rise-origin-flip-test/tmp-bench/fig_pool_2026-10-29/panorama/panorama_1080p.mp4",
+      "start": 0,
+      "seconds": 9.7
+    },
+    {
+      "id": "forest",
+      "source": "rise-origin/tmp-docs/site_scenes/output/forest_dusk/final.mp4",
+      "start": 0,
+      "seconds": 9,
+      "posterAt": 4,
+      "crf": 21
+    }
+  ]
+}

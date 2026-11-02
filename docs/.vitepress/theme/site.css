@@ -1,0 +1,566 @@
+/* The default theme of VitePress, restyled to the tokens. */
+:root,
+.dark {
+  --vp-c-bg: var(--color-base);
+  --vp-c-bg-alt: var(--color-base);
+  --vp-c-bg-elv: var(--color-base);
+  --vp-c-bg-soft: var(--color-code);
+  --vp-c-text-1: var(--color-fg);
+  --vp-c-text-2: var(--color-fg-2);
+  --vp-c-text-3: var(--color-fg-3);
+  --vp-c-divider: var(--color-rule);
+  --vp-c-border: var(--color-rule);
+  --vp-c-gutter: var(--color-rule);
+  --vp-c-brand-1: var(--color-fg);
+  --vp-c-brand-2: var(--color-fg);
+  --vp-c-brand-3: var(--color-fg);
+  --vp-c-brand-soft: var(--color-code);
+  --vp-c-default-soft: var(--color-code);
+  --vp-font-family-base: var(--font-body);
+  --vp-font-family-mono: var(--font-mono);
+  --vp-code-color: var(--color-fg);
+  --vp-code-bg: var(--color-code);
+  --vp-code-block-color: var(--color-fg-2);
+  --vp-code-block-bg: var(--color-code);
+  --vp-code-block-divider-color: var(--color-rule);
+  --vp-code-copy-code-bg: var(--color-base);
+  --vp-code-copy-code-hover-bg: var(--color-base);
+  --vp-code-copy-code-border-color: var(--color-rule);
+  --vp-code-copy-code-hover-border-color: var(--color-fg-3);
+  --vp-nav-bg-color: var(--color-base);
+  --vp-nav-screen-bg-color: var(--color-base);
+  --vp-nav-backdrop-filter: none;
+  --vp-sidebar-bg-color: var(--color-base);
+  --vp-local-nav-bg-color: var(--color-base);
+  --vp-layout-max-width: 100vw;
+}
+
+html,
+body {
+  background: var(--color-base);
+}
+
+body {
+  color: var(--color-fg-2);
+  font-family: var(--font-body);
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Square corners and no glow anywhere in the default theme. */
+.Layout *,
+.VPLocalSearchBox * {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+
+/* The top bar */
+.VPNavBar .divider,
+.VPNavBar .divider-line,
+.VPNavBarTranslations,
+.VPNavBarAppearance,
+.VPNavBarSocialLinks,
+.VPNavBar .content-body .extra {
+  display: none !important;
+}
+
+.VPNavBarTitle .title {
+  border: 0 !important;
+  color: var(--color-fg);
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+}
+
+/* The words sit at the right edge of the bar, as on the rest of the site. */
+@media (min-width: 960px) {
+  .VPNavBar.has-sidebar .content {
+    margin-right: 0 !important;
+    padding-right: 0 !important;
+  }
+
+  .VPNavBar .content {
+    flex-grow: 1;
+  }
+
+  .VPNavBar .content-body {
+    justify-content: flex-end;
+    padding-right: var(--space-2);
+  }
+}
+
+.VPNavBarSearchButton,
+.DocSearch-Button {
+  border: var(--line) !important;
+  background: transparent !important;
+  color: var(--color-fg-3);
+  font-family: var(--font-mono);
+}
+
+.VPLocalNav {
+  border-bottom: var(--line) !important;
+}
+
+/* The sidebar */
+.VPSidebar {
+  border-right: var(--line);
+}
+
+.VPSidebarItem.level-0 > .item > .link > .text,
+.VPSidebarItem.level-0 > .item > .text {
+  color: var(--color-fg-3);
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+}
+
+.VPSidebarItem .text {
+  color: var(--color-fg-2);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.VPSidebarItem .link:hover .text {
+  color: var(--color-fg) !important;
+}
+
+.VPSidebarItem.is-active > .item .text {
+  color: var(--color-fg) !important;
+}
+
+/* The accent marks the current page. */
+.VPSidebarItem.is-active > .item > .indicator {
+  top: var(--space-2);
+  bottom: var(--space-2);
+  left: -17px;
+  width: 1px;
+  background: var(--color-accent) !important;
+  opacity: 1;
+}
+
+.VPSidebarItem.level-1.is-active > .item > .indicator {
+  display: block;
+}
+
+/* The right-hand outline */
+.VPDocAsideOutline .content {
+  border-left: var(--line) !important;
+}
+
+.VPDocAsideOutline .outline-title {
+  color: var(--color-fg-3);
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+}
+
+.VPDocAsideOutline .outline-link {
+  color: var(--color-fg-3);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.VPDocAsideOutline .outline-link:hover,
+.VPDocAsideOutline .outline-link.active {
+  color: var(--color-fg) !important;
+}
+
+.VPDocAsideOutline .outline-marker {
+  width: 1px;
+  background: var(--color-accent) !important;
+}
+
+/* Pictures use the whole content width, text stays at most 720 px. */
+.VPDoc.has-aside .content-container,
+.VPDoc .content-container {
+  max-width: 960px !important;
+}
+
+.vp-doc {
+  color: var(--color-fg-2);
+}
+
+.vp-doc :is(p, ul, ol, table, blockquote, details, .custom-block) {
+  max-width: 720px;
+}
+
+.vp-doc p,
+.vp-doc li {
+  font-size: var(--text-md);
+  line-height: 1.65;
+}
+
+.vp-doc strong {
+  color: var(--color-fg);
+  font-weight: 500;
+}
+
+/* Headings: the source stays in sentence case, and CSS draws the capitals. */
+.vp-doc h1 {
+  margin-bottom: var(--space-6);
+  color: var(--color-fg);
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  font-weight: 300;
+  letter-spacing: 0.12em;
+  line-height: 1.05;
+  text-transform: uppercase;
+}
+
+.vp-doc h2 {
+  margin-top: var(--space-8);
+  padding-top: var(--space-5);
+  border-top: var(--line);
+  color: var(--color-fg);
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+.vp-doc h3 {
+  margin-top: var(--space-7);
+  color: var(--color-fg);
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+}
+
+.vp-doc h4 {
+  margin-top: var(--space-6);
+  color: var(--color-fg);
+  font-family: var(--font-body);
+  font-size: var(--text-md);
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.5;
+}
+
+.vp-doc :is(h1, h2, h3, h4) code {
+  background: none;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.vp-doc :is(h1, h2):lang(zh),
+.vp-doc h3:lang(zh) {
+  letter-spacing: var(--tracking-zh);
+}
+
+.vp-doc .header-anchor {
+  color: var(--color-fg-3);
+}
+
+/* Links are white with an underline: the accent marks state alone. */
+.vp-doc a:not(.header-anchor) {
+  color: var(--color-fg);
+  font-weight: 400;
+  text-decoration: underline;
+  text-decoration-color: var(--color-fg-3);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--motion-fast) var(--ease);
+}
+
+.vp-doc a:not(.header-anchor):hover {
+  color: var(--color-fg);
+  text-decoration-color: var(--color-fg);
+}
+
+/* Code */
+.vp-doc :not(pre) > code {
+  padding: 1px var(--space-1);
+  color: var(--color-fg);
+  font-size: 0.875em;
+}
+
+.vp-doc div[class*="language-"] {
+  border: var(--line);
+  background: var(--color-code);
+}
+
+.vp-doc div[class*="language-"] > span.lang {
+  color: var(--color-fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: 0.06em;
+}
+
+.vp-code,
+.vp-doc pre code {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+/* Tables: hairline rows with no fill. */
+.vp-doc table {
+  display: table;
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.vp-doc tr,
+.vp-doc tr:nth-child(2n) {
+  border-top: var(--line);
+  background: none;
+}
+
+.vp-doc th,
+.vp-doc td {
+  border: 0;
+  background: none;
+  padding: var(--space-3) var(--space-4) var(--space-3) 0;
+  vertical-align: top;
+}
+
+.vp-doc th {
+  color: var(--color-fg-3);
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.vp-doc td {
+  color: var(--color-fg-2);
+  font-size: var(--text-caption);
+}
+
+/* Alerts: one line on the left, no fill and no colour. */
+.vp-doc .custom-block {
+  margin: var(--space-5) 0;
+  padding: 0 0 0 var(--space-5);
+  border: 0;
+  border-left: var(--line);
+  background: none;
+  color: var(--color-fg-2);
+}
+
+.vp-doc .custom-block .custom-block-title {
+  color: var(--color-fg-3);
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+}
+
+.vp-doc blockquote {
+  border-left: var(--line);
+  color: var(--color-fg-2);
+}
+
+.vp-doc hr {
+  border-top: var(--line);
+}
+
+/* A numbered list is a rail: a circle per step and a line joining them. */
+.vp-doc > div > ol {
+  counter-reset: step;
+  padding-left: 0;
+  list-style: none;
+}
+
+.vp-doc > div > ol > li {
+  position: relative;
+  margin: 0;
+  padding: 0 0 var(--space-6) var(--space-7);
+  counter-increment: step;
+}
+
+.vp-doc > div > ol > li::before {
+  content: counter(step);
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--pause-size);
+  height: var(--pause-size);
+  border: var(--line);
+  border-radius: 50% !important;
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  line-height: var(--pause-size);
+  text-align: center;
+}
+
+.vp-doc > div > ol > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: var(--pause-size);
+  bottom: 0;
+  left: calc(var(--pause-size) / 2);
+  width: 1px;
+  background: var(--color-rule);
+}
+
+/* Pictures and videos in rows */
+.vp-doc {
+  counter-reset: figure;
+}
+
+.vp-doc .media-row {
+  display: flex;
+  gap: var(--space-3);
+  max-width: none;
+  margin: var(--space-5) 0;
+}
+
+.vp-doc .media-figure {
+  flex: var(--media-ratio, 1.78) 1 0;
+  min-width: 0;
+  margin: 0;
+  counter-increment: figure;
+}
+
+.vp-doc .media-figure :is(img, video) {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--color-code);
+  cursor: zoom-in;
+}
+
+.vp-doc .media-figure figcaption {
+  margin-top: var(--space-2);
+  color: var(--color-fg-3);
+  font-size: var(--text-label);
+  font-family: var(--font-mono);
+  letter-spacing: 0.06em;
+}
+
+.vp-doc .media-figure figcaption::before {
+  content: counter(figure) " · ";
+}
+
+.vp-doc td img {
+  width: 220px;
+  max-width: 220px;
+  cursor: zoom-in;
+}
+
+@media (max-width: 640px) {
+  .vp-doc .media-row {
+    flex-wrap: wrap;
+  }
+
+  .vp-doc .media-figure {
+    flex-basis: 100%;
+  }
+}
+
+/* The foot of a page */
+.VPDocFooter .edit-link-button {
+  color: var(--color-fg-3);
+  font-size: var(--text-label);
+  font-weight: 400;
+}
+
+.VPDocFooter .prev-next {
+  border-top: var(--line);
+}
+
+.VPDocFooter .pager-link {
+  border: 0 !important;
+  padding: var(--space-3) 0 !important;
+}
+
+.VPDocFooter .pager-link .desc {
+  color: var(--color-fg-3);
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+}
+
+.VPDocFooter .pager-link .title {
+  color: var(--color-fg-2);
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  transition: color var(--motion-fast) var(--ease);
+}
+
+.VPDocFooter .pager-link:hover .title {
+  color: var(--color-fg);
+}
+
+.VPDocFooter .pager-link.prev .desc::before {
+  content: "← ";
+}
+
+.VPDocFooter .pager-link.next .desc::after {
+  content: " →";
+}
+
+/* Chinese pages */
+:is(.VPNavBarTitle .title, .VPDocFooter .pager-link :is(.desc, .title)):lang(
+  zh
+),
+:is(.VPSidebarItem.level-0 .text, .VPDocAsideOutline .outline-title):lang(zh),
+.vp-doc .custom-block .custom-block-title:lang(zh) {
+  letter-spacing: var(--tracking-zh-wide);
+}
+
+/* The search dialog */
+.VPLocalSearchBox .backdrop {
+  background: var(--color-scrim) !important;
+}
+
+.VPLocalSearchBox .shell {
+  border: var(--line);
+  background: var(--color-base) !important;
+}
+
+.VPLocalSearchBox .search-bar {
+  border: var(--line) !important;
+}
+
+.VPLocalSearchBox .result {
+  border: var(--line) !important;
+  background: none !important;
+}
+
+.VPLocalSearchBox .result.selected {
+  border-color: var(--color-fg-3) !important;
+}
+
+.VPLocalSearchBox mark {
+  background: none;
+  color: var(--color-fg);
+  text-decoration: underline;
+}
+
+/* The page's reduced-motion floor */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}

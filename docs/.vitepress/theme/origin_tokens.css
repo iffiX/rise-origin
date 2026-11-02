@@ -1,0 +1,24 @@
+/* The tokens only /origin uses. */
+:root {
+  --color-code: color-mix(in srgb, var(--color-fg) 5%, var(--color-base));
+  --color-scrim: color-mix(in srgb, var(--color-base) 92%, transparent);
+
+  /* The wall of worlds. */
+  --wall-gap: var(--space-1);
+  --wall-loop: 240s;
+  --wall-rest: grayscale(1) brightness(0.42) contrast(1.05);
+  --wall-lit: grayscale(0) brightness(1) contrast(1);
+
+  /* Greyscale code. */
+  --shiki-foreground: var(--color-fg-2);
+  --shiki-background: transparent;
+  --shiki-token-keyword: var(--color-fg);
+  --shiki-token-function: var(--color-fg);
+  --shiki-token-constant: var(--color-fg);
+  --shiki-token-string: var(--color-fg-2);
+  --shiki-token-string-expression: var(--color-fg-2);
+  --shiki-token-parameter: var(--color-fg-2);
+  --shiki-token-punctuation: var(--color-fg-3);
+  --shiki-token-comment: var(--color-fg-3);
+  --shiki-token-link: var(--color-fg);
+}

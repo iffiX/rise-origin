@@ -1,0 +1,60 @@
+/* The tokens shared by every part of risesim.com and by beyond-infinity.top. A value here changes
+   on every site or on none. */
+:root {
+  --color-base: #0a0b0c;
+  --color-fg: #f2f2ef;
+  --color-fg-2: rgba(242, 242, 239, 0.72);
+  --color-fg-3: rgba(242, 242, 239, 0.48);
+  --color-rule: rgba(242, 242, 239, 0.22);
+  --color-accent: #e03e00;
+
+  --font-display:
+    "Rajdhani", "Glow Sans SC", "Noto Sans SC", system-ui, sans-serif;
+  --font-body:
+    "IBM Plex Sans Variable", "IBM Plex Sans", "Noto Sans SC", system-ui,
+    sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --font-system: system-ui, sans-serif;
+
+  --tracking-zh-wide: 0.16em;
+  --tracking-zh: 0.06em;
+
+  --text-2xs: 0.625rem;
+  --text-xs: 0.6875rem;
+  --text-sm: 0.8125rem;
+  --text-md: 1rem;
+  --text-caption: 0.9375rem;
+  --text-link: 0.8125rem;
+  --text-label: 0.75rem;
+  --text-figure: 1.0625rem;
+  --text-brief: 1.125rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5rem;
+  --text-2xl: clamp(1.75rem, 3vw, 2.75rem);
+  --text-3xl: clamp(2.5rem, 5.6vw, 6rem);
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+  --space-9: 96px;
+  --space-10: 128px;
+  --edge: clamp(20px, 4vw, 64px);
+
+  --line: 1px solid var(--color-rule);
+  --nav-height: 44px;
+  --bracket-arm: 14px;
+  --hit-size: 44px;
+  --dot-size: 6px;
+  --dot-size-current: 10px;
+  --pause-size: 28px;
+
+  --motion-fast: 120ms;
+  --motion-base: 240ms;
+  --motion-slow: 480ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}

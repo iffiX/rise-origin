@@ -1,0 +1,6 @@
+node_modules/
+public/media/
+public/fonts/glow_sans_sc_*.woff2
+.vitepress/dist/
+.vitepress/cache/
+.vitepress/.temp/
