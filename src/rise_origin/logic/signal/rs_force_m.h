@@ -26,7 +26,7 @@ class RS_RigidForceMem {
     RFloat unit_portion = 1.0;
 
     /// Structure global ID that this force belongs to
-    RIndex structure_gid = RS_NULL_INDEX;
+    RIndex structure_wid = RS_NULL_INDEX;
 
     /// Rigid body structure scope ID (filter)
     RIndex rigid_body_sid = RS_NULL_INDEX;
@@ -39,12 +39,12 @@ class RS_RigidForceMem {
     RS_RigidForceMem(
         RHandle force_signal,
         RFloat unit_portion,
-        RIndex structure_gid,
+        RIndex structure_wid,
         RIndex rigid_body_sid
     )
         : force_signal(force_signal),
           unit_portion(unit_portion),
-          structure_gid(structure_gid),
+          structure_wid(structure_wid),
           rigid_body_sid(rigid_body_sid),
           last_force_signal_apply_time(0.0) {}
 };
@@ -64,7 +64,7 @@ class RS_SoftForceMem {
     RFloat unit_portion = 0.0;
 
     /// Structure global ID that this force belongs to
-    RIndex structure_gid = RS_NULL_INDEX;
+    RIndex structure_wid = RS_NULL_INDEX;
 
     /// Voxel range (bound) to apply the force to (filter)
     RBound3ri voxel_range;
@@ -83,14 +83,14 @@ class RS_SoftForceMem {
     RS_SoftForceMem(
         RHandle force_signal,
         RFloat unit_portion,
-        RIndex structure_gid,
+        RIndex structure_wid,
         const RBound3ri &voxel_range,
         RIndex body_sid,
         RIndex segment_bid
     )
         : force_signal(force_signal),
           unit_portion(unit_portion),
-          structure_gid(structure_gid),
+          structure_wid(structure_wid),
           voxel_range(voxel_range),
           body_sid(body_sid),
           segment_bid(segment_bid),

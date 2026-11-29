@@ -25,14 +25,15 @@ class RS_KernelDataManager {
     virtual void decommit() = 0;
 
     /**
-     * @brief Give back every name and every reference this holds, keeping the context untouched.
+     * @brief Give back every reference this holds while it waits in a transaction's staging,
+     *        keeping the context and the wid untouched.
      */
-    virtual void retire() = 0;
+    virtual void retire() {}
 
     /**
      * @brief Take back what retire gave up.
      */
-    virtual void unretire() = 0;
+    virtual void unretire() {}
 };
 
 }  // namespace rise

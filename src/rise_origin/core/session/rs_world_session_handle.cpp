@@ -36,8 +36,7 @@ RS_WorldCharacterizationNames RS_WorldSessionHandle::getOwnedCharacterizationNam
     return _session->_findOwnership(_component_name);
 }
 
-RS_WorldTask RS_WorldSessionHandle::removeWithDependents(const RS_WorldCharacterizationName &name
-) {
+RS_WorldTask RS_WorldSessionHandle::removeWithDependents(const RS_WorldCharacterizationName &name) {
     // Every name the removal reaches has to be in scope of the component.
     std::vector<RS_WorldCharacterizationName> names = {name};
     for (RSize i = 0; i < names.size(); i++) {
@@ -65,9 +64,7 @@ RS_WorldTask RS_WorldSessionHandle::removeWithDependents(const RS_WorldCharacter
 RS_WorldTask RS_WorldSessionHandle::addResource(const rsc::RSC_ResourceVariant &resource) {
     std::string name = _nameOf(resource);
     RS_WorldTask task = RS_WorldForwardHandle::addResource(resource);
-    return _session->_queueTakeOwnership(
-        RSE_WORLD_RSC_RESOURCE, name, _component_name, task
-    );
+    return _session->_queueTakeOwnership(RSE_WORLD_RSC_RESOURCE, name, _component_name, task);
 }
 
 RS_WorldTask RS_WorldSessionHandle::removeResource(const std::string &name) {
@@ -84,9 +81,7 @@ RS_WorldTask RS_WorldSessionHandle::removeResource(const std::string &name) {
 RS_WorldTask RS_WorldSessionHandle::addEssence(const rsc::RSC_EssenceVariant &essence) {
     std::string name = _nameOf(essence);
     RS_WorldTask task = RS_WorldForwardHandle::addEssence(essence);
-    return _session->_queueTakeOwnership(
-        RSE_WORLD_RSC_ESSENCE, name, _component_name, task
-    );
+    return _session->_queueTakeOwnership(RSE_WORLD_RSC_ESSENCE, name, _component_name, task);
 }
 
 RS_WorldTask RS_WorldSessionHandle::updateEssence(
@@ -178,9 +173,7 @@ RS_WorldTask RS_WorldSessionHandle::removeSignal(const std::string &name) {
 RS_WorldTask RS_WorldSessionHandle::addRecorder(const rsc::RSC_RecorderVariant &recorder) {
     std::string name = _nameOf(recorder);
     RS_WorldTask task = RS_WorldForwardHandle::addRecorder(recorder);
-    return _session->_queueTakeOwnership(
-        RSE_WORLD_RSC_RECORDER, name, _component_name, task
-    );
+    return _session->_queueTakeOwnership(RSE_WORLD_RSC_RECORDER, name, _component_name, task);
 }
 
 RS_WorldTask RS_WorldSessionHandle::removeRecorder(const std::string &name) {
@@ -197,9 +190,7 @@ RS_WorldTask RS_WorldSessionHandle::removeRecorder(const std::string &name) {
 RS_WorldTask RS_WorldSessionHandle::addController(const rsc::RSC_ControllerVariant &controller) {
     std::string name = _nameOf(controller);
     RS_WorldTask task = RS_WorldForwardHandle::addController(controller);
-    return _session->_queueTakeOwnership(
-        RSE_WORLD_RSC_CONTROLLER, name, _component_name, task
-    );
+    return _session->_queueTakeOwnership(RSE_WORLD_RSC_CONTROLLER, name, _component_name, task);
 }
 
 RS_WorldTask RS_WorldSessionHandle::removeController(const std::string &name) {
@@ -213,8 +204,7 @@ RS_WorldTask RS_WorldSessionHandle::removeController(const std::string &name) {
 /*****************************************************************
  * Scope
  *****************************************************************/
-std::string
-RS_WorldSessionHandle::_getScopeError(RSE_WorldRSCType type, const std::string &name) {
+std::string RS_WorldSessionHandle::_getScopeError(RSE_WorldRSCType type, const std::string &name) {
     if (_scope == RSE_WORLD_SESSION_SCOPE_FULL) return {};
     if (_session->_findOwner(type, name) == _component_name) return {};
     return format(

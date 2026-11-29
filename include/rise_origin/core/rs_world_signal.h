@@ -192,7 +192,7 @@ class RS_WorldStructureSignalBase : public RS_WorldRootSignal {
 class RS_WorldStructureVoxelSignal : public RS_WorldStructureSignalBase {
    public:
     /// Structure global id.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Expansion signals, one entry per signal index.
     Expansion expansion_signals;
@@ -378,7 +378,7 @@ class RS_WorldCameraSignalBase : public RS_WorldRootSignal {
 class RS_WorldCameraPerspectiveSignal : public RS_WorldCameraSignalBase {
    public:
     /// Camera global id.
-    RIndex camera_gid = RS_NULL_INDEX;
+    RGid camera_gid = RS_NULL_GID;
 
     /// Camera position signals.
     Position position_signals;
@@ -466,7 +466,7 @@ class RS_WorldCameraPerspectiveSignal : public RS_WorldCameraSignalBase {
 class RS_WorldCameraStereoSignal : public RS_WorldCameraSignalBase {
    public:
     /// Camera global id.
-    RIndex camera_gid = RS_NULL_INDEX;
+    RGid camera_gid = RS_NULL_GID;
 
     /// Left eye position signals.
     Position left_position_signals;
@@ -580,7 +580,7 @@ class RS_WorldRaySensorSignalBase : public RS_WorldRootSignal {
 class RS_WorldRaySensorSignal : public RS_WorldRaySensorSignalBase {
    public:
     /// Ray sensor global id.
-    RIndex sensor_gid = RS_NULL_INDEX;
+    RGid sensor_gid = RS_NULL_GID;
 
     /// Sensor position signals.
     Position position_signals;
@@ -645,7 +645,7 @@ class RS_WorldForceSignalBase : public RS_WorldRootSignal {
 class RS_WorldForceSignal : public RS_WorldForceSignalBase {
    public:
     /// Structure global id.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Force signals, one 3D vector per signal index.
     Force force_signals;
@@ -740,7 +740,7 @@ class RS_WorldTorqueSignalBase : public RS_WorldRootSignal {
 class RS_WorldTorqueSignal : public RS_WorldTorqueSignalBase {
    public:
     /// Structure global id.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Torque signals, one 3D vector per signal index.
     Torque torque_signals;
@@ -871,7 +871,7 @@ class RS_WorldTransformSignalBase : public RS_WorldRootSignal {
 class RS_WorldTransformSignal : public RS_WorldTransformSignalBase {
    public:
     /// Structure global id.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Translation signals, one 3D vector per signal index.
     Translation translation_signals;

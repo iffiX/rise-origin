@@ -11,9 +11,10 @@ namespace rise {
 
 RS_KernelFloorManager::RS_KernelFloorManager(
     RS_KernelManager* kernel_manager,
-    const SupportedRSC& floor_rsc
+    const SupportedRSC& floor_rsc,
+    RGid gid
 )
-    : _kernel_manager(kernel_manager), _rsc(floor_rsc) {
+    : _kernel_manager(kernel_manager), _gid(gid), _rsc(floor_rsc) {
     _scoped_device_provider =
         std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
     auto* provider = _scoped_device_provider.get();
@@ -23,10 +24,10 @@ RS_KernelFloorManager::RS_KernelFloorManager(
     std::string material_reference =
         floor_rsc.visit([](auto& c) -> std::string { return c.material_reference; });
     _material_reference = RS_KernelMaterialReference(_kernel_manager, material_reference);
-    RIndex material_gid = material_manager.findMaterial(material_reference);
+    RIndex material_wid = material_manager.findMaterial(material_reference);
 
     _floor_ctx = RS_FloorMem{};
-    _floor_ctx.material_gid = material_gid;
+    _floor_ctx.material_wid = material_wid;
 
     if (floor_rsc.is<rsc::RSC_FloorFlat>()) {
         auto& flat = floor_rsc.as<rsc::RSC_FloorFlat>();
@@ -132,7 +133,11 @@ void RS_KernelFloorManager::unfreeze() { _is_frozen = false; }
 
 bool RS_KernelFloorManager::isFrozen() const { return _is_frozen; }
 
-const RS_KernelFloorManager::SupportedRSC& RS_KernelFloorManager::getRSC() const { return _rsc; }
+RGid RS_KernelFloorManager::getGid() const { return _gid; }
+
+std::string RS_KernelFloorManager::getEntityName() const {
+    return _rsc.visit([](auto& c) -> std::string { return c.name; });
+}
 
 void RS_KernelFloorManager::_initKernelData(RHandle vision_material) {
     auto* provider = _kernel_manager->getDeviceProvider();

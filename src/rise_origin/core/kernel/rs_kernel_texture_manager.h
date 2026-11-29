@@ -9,7 +9,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include "rise_origin/core/kernel/rs_kernel_gid_registration.h"
+#include "rise_origin/core/kernel/rs_kernel_id_registration.h"
 #include "rise_origin/rsc/resource/rsc_texture.h"
 #include "rise_origin/utils/math/rs_color.h"
 #include "rise_origin/utils/rs_def.h"
@@ -92,7 +92,7 @@ class RS_KernelTextureManager {
      * @brief Register a texture characterization under its name. No device upload — the
      *        first referenceTexture() triggers allocation.
      */
-    void addTexture(const SupportedRSC &texture_rsc);
+    void addTexture(const SupportedRSC &texture_rsc, RGid gid);
 
     /**
      * @brief Bind the color space, do any host side preload, increment use_count, and mark the
@@ -175,7 +175,7 @@ class RS_KernelTextureManager {
         /// Color space bound on first reference.
         RSE_TextureColorSpace color_space = RSE_TEXTURE_COLOR_SPACE_LINEAR;
         /// Held resource gid registration for this texture.
-        RS_KernelGidRegistration resource_registration;
+        RS_KernelIdRegistration resource_registration;
     };
 
     RS_KernelManager *_kernel_manager = nullptr;

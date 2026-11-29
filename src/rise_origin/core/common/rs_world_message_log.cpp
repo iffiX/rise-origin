@@ -35,6 +35,18 @@ void RS_WorldMessageLog::postMessage(RSE_WorldMessageLevel level, std::string te
     _message_cv.notify_all();
 }
 
+void RS_WorldMessageLog::postMessage(RS_WorldMessage message) {
+    {
+        std::lock_guard lock(_message_mutex);
+        if (_next_message_index == RS_NULL_BIG_INDEX)
+            RS_THROW(RS_OutOfBoundsException("World message log index space exhausted"));
+        message.index = _next_message_index++;
+        _messages.push_back(std::move(message));
+        while (_messages.size() > _message_capacity) _messages.pop_front();
+    }
+    _message_cv.notify_all();
+}
+
 void RS_WorldMessageLog::notifyWaiters() { _message_cv.notify_all(); }
 
 RBigIndex RS_WorldMessageLog::getNewestMessageIndex() {

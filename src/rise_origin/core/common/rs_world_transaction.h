@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "rise_origin/core/rs_world_def.h"
+#include "rise_origin/core/rs_world_handle.h"
 #include "rise_origin/utils/data/rs_any.h"
 #include "rise_origin/utils/rs_def.h"
 
@@ -52,6 +53,16 @@ RS_ENUM(
 )
 
 /**
+ * @brief Which participant of a worker a transaction part goes to.
+ */
+RS_ENUM(
+    RSE_WorldTransactionParticipantType,
+    RIndex,
+    (RSE_WORLD_TRANSACTION_PARTICIPANT_KERNEL_MANAGER, 0),
+    (RSE_WORLD_TRANSACTION_PARTICIPANT_IO_MANAGER, 1)
+)
+
+/**
  * @brief One thing a participant does, with what it needs to do it.
  */
 struct RS_WorldCommand {
@@ -60,6 +71,9 @@ struct RS_WorldCommand {
 
     /// The characterization, the name, the (name, characterization) pair, or the simulation.
     RS_Any argument;
+
+    /// Gid of the characterization an add or an update names, assigned by the supervisor.
+    RGid gid = RS_NULL_GID;
 };
 
 /**
@@ -85,9 +99,6 @@ struct RS_WorldCommandReport {
 
     /// The characterization the command named.
     RS_WorldCharacterizationName rsc_name;
-
-    /// Gid of the characterization the command created.
-    RIndex gid = RS_NULL_INDEX;
 };
 
 /**
@@ -102,6 +113,17 @@ struct RS_WorldTransactionReport {
 
     /// One answer per command, in the order they ran.
     std::vector<RS_WorldCommandReport> reports;
+};
+
+/**
+ * @brief What a finished transaction answers its sender with.
+ */
+struct RS_WorldTransactionResult {
+    /// Id the sender knows the transaction by.
+    RBigIndex id = RS_NULL_BIG_INDEX;
+
+    /// One result per command, in the order they were given.
+    std::vector<RS_WorldTaskData> results;
 };
 
 /**
@@ -139,11 +161,62 @@ class RS_WorldTransactionParticipant {
     virtual void rollbackTransaction(RBigIndex id) = 0;
 
     /**
-     * @brief Refuse every transaction still waiting and let every reader of
-     *        takeTransactionReport leave.
+     * @brief Take back the transactions whatever state they are in, and return once none of them
+     *        is held: a queued one is refused, a preparing one stops at its next command and rolls
+     *        back, a prepared one is rolled back.
+     * @return The ids actually taken back.
      */
-    virtual void closeTransactions() = 0;
+    virtual std::vector<RBigIndex> cancelTransactions(const std::vector<RBigIndex> &ids) = 0;
+
+    /**
+     * @brief Remove the named characterizations at once, outside any transaction.
+     * @return Every name removed, asked for or built on one asked for.
+     */
+    virtual std::vector<RS_WorldCharacterizationName> purge(
+        const std::vector<RS_WorldCharacterizationName> &names
+    ) = 0;
 };
+
+/**
+ * @brief The participant that runs a command kind: the io manager for a recorder or controller
+ *        command, the kernel manager for every other.
+ */
+inline RSE_WorldTransactionParticipantType getWorldCommandParticipantType(
+    RSE_WorldCommandType type
+) {
+    switch (type) {
+        case RSE_WORLD_COMMAND_ADD_RECORDER:
+        case RSE_WORLD_COMMAND_REMOVE_RECORDER:
+        case RSE_WORLD_COMMAND_ADD_CONTROLLER:
+        case RSE_WORLD_COMMAND_REMOVE_CONTROLLER:
+            return RSE_WORLD_TRANSACTION_PARTICIPANT_IO_MANAGER;
+        default:
+            return RSE_WORLD_TRANSACTION_PARTICIPANT_KERNEL_MANAGER;
+    }
+}
+
+/**
+ * @brief The command that removes a characterization of the kind.
+ */
+inline RSE_WorldCommandType getWorldRemoveCommandType(RSE_WorldRSCType type) {
+    switch (type) {
+        case RSE_WORLD_RSC_RESOURCE:
+            return RSE_WORLD_COMMAND_REMOVE_RESOURCE;
+        case RSE_WORLD_RSC_ESSENCE:
+            return RSE_WORLD_COMMAND_REMOVE_ESSENCE;
+        case RSE_WORLD_RSC_ENTITY:
+            return RSE_WORLD_COMMAND_REMOVE_ENTITY;
+        case RSE_WORLD_RSC_RECORD:
+            return RSE_WORLD_COMMAND_REMOVE_RECORD;
+        case RSE_WORLD_RSC_SIGNAL:
+            return RSE_WORLD_COMMAND_REMOVE_SIGNAL;
+        case RSE_WORLD_RSC_RECORDER:
+            return RSE_WORLD_COMMAND_REMOVE_RECORDER;
+        case RSE_WORLD_RSC_CONTROLLER:
+            return RSE_WORLD_COMMAND_REMOVE_CONTROLLER;
+    }
+    return RSE_WORLD_COMMAND_REMOVE_ENTITY;
+}
 
 }  // namespace rise
 

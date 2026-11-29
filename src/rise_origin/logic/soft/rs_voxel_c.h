@@ -718,13 +718,13 @@ class RS_VoxelCompute {
                     FloatC normal_force_norm = VM_G(penetration_stiffness) * floor_penetration;
 
                     // Voxel-floor friction from the material pair tables.
-                    RIndex mat_gid_a = VM_G(material_gid);
-                    RIndex floor_gid = ctx.floor.material_gid;
+                    RIndex mat_wid_a = VM_G(material_wid);
+                    RIndex floor_wid = ctx.floor.material_wid;
                     FloatC u_static = FloatC(
-                        ctx.material_friction_static_table[{(RSize)mat_gid_a, (RSize)floor_gid}]
+                        ctx.material_friction_static_table[{(RSize)mat_wid_a, (RSize)floor_wid}]
                     );
                     FloatC u_dynamic = FloatC(
-                        ctx.material_friction_dynamic_table[{(RSize)mat_gid_a, (RSize)floor_gid}]
+                        ctx.material_friction_dynamic_table[{(RSize)mat_wid_a, (RSize)floor_wid}]
                     );
 
                     // in the normal direction: k*x-C*v - spring and damping
@@ -1044,7 +1044,7 @@ class RS_VoxelCompute {
             Vec3C position = V_G(position);
             FloatC radius = V_G(radius);
 
-            RIndex self_structure_gid = V_G(structure_gid);
+            RIndex self_structure_wid = V_G(structure_wid);
             RS_VoxelContactFilterKeyUnion self_filter_key{V_G(contact_filter_key)};
 
             // A non-soft voxel is held by its segment rather than by a link, so its
@@ -1087,7 +1087,7 @@ class RS_VoxelCompute {
                     voxel,
                     position,
                     radius,
-                    self_structure_gid,
+                    self_structure_wid,
                     self_filter_key,
                     is_self_non_soft,
                     is_structure_constrained,
@@ -1108,7 +1108,7 @@ class RS_VoxelCompute {
                     voxel,
                     position,
                     radius,
-                    self_structure_gid,
+                    self_structure_wid,
                     self_filter_key,
                     is_self_non_soft,
                     is_structure_constrained,
@@ -1185,7 +1185,7 @@ class RS_VoxelCompute {
             RHandle voxel,
             const Vec3C &position,
             FloatC radius,
-            RIndex self_structure_gid,
+            RIndex self_structure_wid,
             const RS_VoxelContactFilterKeyUnion &self_filter_key,
             bool is_self_non_soft,
             bool is_structure_constrained,
@@ -1217,7 +1217,7 @@ class RS_VoxelCompute {
 
                     // Same-structure check gates both filters; different-structure
                     // candidates skip the filters entirely and fall to overlap.
-                    if (self_structure_gid == obj->structure_gid) {
+                    if (self_structure_wid == obj->structure_wid) {
                         RS_VoxelContactFilterKeyUnion other_filter_key{obj->contact_filter_key};
 
                         // Same body + Chebyshev-1 in voxel grid → face, edge or corner
@@ -1636,10 +1636,10 @@ class RS_VoxelCompute {
 
                     // Only dynamic friction, since static requires solving and in a force
                     // based scheme that is both unnecessary and inefficient.
-                    RIndex mat_gid_a = VM_G(voxel_material, material_gid);
-                    RIndex mat_gid_b = VM_G(other_voxel_material, material_gid);
+                    RIndex mat_wid_a = VM_G(voxel_material, material_wid);
+                    RIndex mat_wid_b = VM_G(other_voxel_material, material_wid);
                     FloatC u = FloatC(
-                        ctx.material_friction_dynamic_table[{(RSize)mat_gid_a, (RSize)mat_gid_b}]
+                        ctx.material_friction_dynamic_table[{(RSize)mat_wid_a, (RSize)mat_wid_b}]
                     );
                     // Bounding the depth to protect from degenerate voxel penetrating too deep
                     // case.
@@ -2191,7 +2191,7 @@ class RS_VoxelCompute {
         oid_out.contact_filter_key = V_G(contact_filter_key);
         oid_out.position = RVec3f(Vec3C(V_G(position)));
         oid_out.radius = float(V_G(radius));
-        oid_out.structure_gid = V_G(structure_gid);
+        oid_out.structure_wid = V_G(structure_wid);
     }
 
     /** @brief Compose the ray-BVH leaf identifier of metadata and the geometric shape. */
@@ -2209,7 +2209,7 @@ class RS_VoxelCompute {
         RState metadata = oid_out.object_metadata;
         oid_out.object_handle = voxel;
         oid_out.vision_material = V_G(vision_material);
-        oid_out.structure_gid = V_G(structure_gid);
+        oid_out.structure_wid = V_G(structure_wid);
         oid_out.position = RVec3f(position);
 
         RS_VoxelRayBVHLeafMetadataUnion m_union{metadata};

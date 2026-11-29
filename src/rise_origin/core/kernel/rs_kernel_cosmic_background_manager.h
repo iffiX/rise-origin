@@ -34,7 +34,8 @@ class RS_KernelCosmicBackgroundManager : public RS_KernelEntityManager {
      */
     RS_KernelCosmicBackgroundManager(
         RS_KernelManager *kernel_manager,
-        const SupportedRSC &cosmic_rsc
+        const SupportedRSC &cosmic_rsc,
+        RGid gid
     );
 
     /**
@@ -73,12 +74,18 @@ class RS_KernelCosmicBackgroundManager : public RS_KernelEntityManager {
     [[nodiscard]] bool isFrozen() const override;
 
     /**
-     * @brief Read-only access to the active background characterization.
+     * @brief Gid of the cosmic background entity.
      */
-    [[nodiscard]] const SupportedRSC &getRSC() const;
+    [[nodiscard]] RGid getGid() const;
+
+    /**
+     * @brief Name of the cosmic background entity.
+     */
+    [[nodiscard]] std::string getEntityName() const;
 
    private:
     RS_KernelManager *_kernel_manager = nullptr;
+    RGid _gid = RS_NULL_GID;
 
     RS_KernelTextureReference _texture_reference;
 

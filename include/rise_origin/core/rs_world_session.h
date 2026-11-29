@@ -123,11 +123,8 @@ class RS_WorldSession {
     /**
      * @brief Queue clearing ownership of a name once its task succeeds.
      */
-    RS_WorldTask _queueDropOwnership(
-        RSE_WorldRSCType type,
-        const std::string &name,
-        const RS_WorldTask &task
-    );
+    RS_WorldTask
+    _queueDropOwnership(RSE_WorldRSCType type, const std::string &name, const RS_WorldTask &task);
 
     /**
      * @brief Returns the component owning a name, empty when nobody is.

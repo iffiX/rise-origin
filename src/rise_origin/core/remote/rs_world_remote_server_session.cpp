@@ -6,8 +6,11 @@
 #include <chrono>
 #include <cstring>
 
+#include "rise_origin/utils/rs_exception.h"
 #include "rise_origin/utils/string/rs_format.h"
 #include "rs_world_remote_server.h"
+
+using namespace rise::rsc;
 
 namespace rise {
 
@@ -30,13 +33,28 @@ void RS_WorldRemoteServerSession::init() {
     for (Pack &pack : _recv_packs) pack.memory = RS_NdMemory<RByte>(0, _host_provider);
 }
 
-void RS_WorldRemoteServerSession::start(std::shared_ptr<RS_WorldSupervisorUser> user) {
-    _user = std::move(user);
-    _handle = std::make_shared<RS_WorldUserHandle>(_user);
+void RS_WorldRemoteServerSession::start(
+    const std::string &user_name,
+    const std::string &password,
+    RS_WorldModuleWeakReference<RS_WorldSupervisor> supervisor
+) {
+    _supervisor = std::move(supervisor);
+    _user_name = user_name;
+    RS_WorldUserAdmission admission = RS_MODULE_SYNC(
+        _supervisor, admitUser, user_name, password, RSE_WORLD_SERVER_REMOTE, _server->getServerId()
+    );
+    if (!admission.is_admitted) {
+        _supervisor.reset();
+        RS_THROW(RS_InvalidAccessException(admission.reason));
+    }
+    _user_type = admission.user_type;
+    deliverMessages(admission.messages);
+    deliverWorldStatus(admission.world_status, admission.status_info);
     _is_connected = true;
 }
 
 void RS_WorldRemoteServerSession::stop() {
+    _message_log.close();
     _is_connected = false;
 
     // The step sleeps under this lock, so it is taken before the wake to make sure the step is
@@ -61,26 +79,327 @@ void RS_WorldRemoteServerSession::free() {
         }
     }
 
-    std::lock_guard lock(_transaction_mutex);
-    _is_transaction_open = false;
-    _transaction_requests.clear();
-    _transaction_rsc_names.clear();
+    {
+        std::lock_guard lock(_transaction_mutex);
+        _is_transaction_open = false;
+        _transaction_requests.clear();
+        _transaction_rsc_names.clear();
+    }
+
+    {
+        std::lock_guard lock(_pending_promise_mutex);
+        _pending_promises.clear();
+    }
+    if (!_user_name.empty()) {
+        try {
+            RS_MODULE_SYNC(_supervisor, releaseUser, _user_name);
+        } catch (const RS_CommunicationException &) {
+        }
+    }
+    _supervisor.reset();
 }
 
 bool RS_WorldRemoteServerSession::isConnected() const { return _is_connected; }
 
 RBigIndex RS_WorldRemoteServerSession::getId() const { return _id; }
 
-std::string RS_WorldRemoteServerSession::getUserName() const {
-    return _user ? _user->getUserName() : std::string();
+const std::string &RS_WorldRemoteServerSession::getUserName() const { return _user_name; }
+
+RSE_WorldUserType RS_WorldRemoteServerSession::getUserType() const { return _user_type; }
+
+std::string RS_WorldRemoteServerSession::name() {
+    return RS_MODULE_SYNC(_supervisor, getWorldName, _user_name);
 }
 
-RSE_WorldUserType RS_WorldRemoteServerSession::getUserType() const {
-    return _user ? _user->getUserType() : RSE_WORLD_USER_TYPE_REGULAR;
+std::string RS_WorldRemoteServerSession::getInfo(const std::string &info_name) {
+    return RS_MODULE_SYNC(_supervisor, getWorldInfo, _user_name, info_name);
 }
 
-const std::shared_ptr<RS_WorldUserHandle> &RS_WorldRemoteServerSession::getHandle() const {
-    return _handle;
+RSE_WorldStatus RS_WorldRemoteServerSession::getStatus() {
+    std::lock_guard lock(_world_status_mutex);
+    return _world_status;
+}
+
+void RS_WorldRemoteServerSession::pause() {
+    RS_MODULE_SYNC(_supervisor, controlWorld, _user_name, RSE_WORLD_SUPERVISOR_CONTROL_PAUSE);
+}
+
+void RS_WorldRemoteServerSession::resume() {
+    RS_MODULE_SYNC(_supervisor, controlWorld, _user_name, RSE_WORLD_SUPERVISOR_CONTROL_RESUME);
+}
+
+void RS_WorldRemoteServerSession::terminate() {
+    RS_MODULE_SYNC(_supervisor, controlWorld, _user_name, RSE_WORLD_SUPERVISOR_CONTROL_TERMINATE);
+}
+
+RSC_World RS_WorldRemoteServerSession::getWorld() {
+    return RS_MODULE_SYNC(_supervisor, getWorldRSC, _user_name);
+}
+
+RS_WorldCharacterizationNames RS_WorldRemoteServerSession::getWorldCharacterizationNames() {
+    return RS_MODULE_SYNC(_supervisor, getWorldCharacterizationNames, _user_name);
+}
+
+RS_WorldCharacterizationNames RS_WorldRemoteServerSession::getModifiableCharacterizationNames() {
+    return RS_MODULE_SYNC(_supervisor, getModifiableCharacterizationNames, _user_name);
+}
+
+RS_WorldCharacterizationNames RS_WorldRemoteServerSession::getOwnedCharacterizationNames() {
+    return RS_MODULE_SYNC(_supervisor, getOwnedCharacterizationNames, _user_name);
+}
+
+std::vector<RS_WorldCharacterizationName> RS_WorldRemoteServerSession::findDirectDependencies(
+    const RS_WorldCharacterizationName &name
+) {
+    return RS_MODULE_SYNC(_supervisor, findDirectDependencies, _user_name, name);
+}
+
+std::vector<RS_WorldCharacterizationName> RS_WorldRemoteServerSession::findDirectDependents(
+    const RS_WorldCharacterizationName &name
+) {
+    return RS_MODULE_SYNC(_supervisor, findDirectDependents, _user_name, name);
+}
+
+bool RS_WorldRemoteServerSession::isEntityFrozen(const std::string &name) {
+    return RS_MODULE_SYNC(_supervisor, isEntityFrozen, _user_name, name);
+}
+
+RSC_ResourceVariant RS_WorldRemoteServerSession::findResource(const std::string &name) {
+    RS_Any found = _findCharacterization(RSE_WORLD_RSC_RESOURCE, name);
+    return found ? found.as<RSC_ResourceVariant>() : RSC_ResourceVariant();
+}
+
+RSC_EssenceVariant RS_WorldRemoteServerSession::findEssence(const std::string &name) {
+    RS_Any found = _findCharacterization(RSE_WORLD_RSC_ESSENCE, name);
+    return found ? found.as<RSC_EssenceVariant>() : RSC_EssenceVariant();
+}
+
+RSC_EntityVariant RS_WorldRemoteServerSession::findEntity(const std::string &name) {
+    RS_Any found = _findCharacterization(RSE_WORLD_RSC_ENTITY, name);
+    return found ? found.as<RSC_EntityVariant>() : RSC_EntityVariant();
+}
+
+RSC_RecordVariant RS_WorldRemoteServerSession::findRecord(const std::string &name) {
+    RS_Any found = _findCharacterization(RSE_WORLD_RSC_RECORD, name);
+    return found ? found.as<RSC_RecordVariant>() : RSC_RecordVariant();
+}
+
+RSC_SignalVariant RS_WorldRemoteServerSession::findSignal(const std::string &name) {
+    RS_Any found = _findCharacterization(RSE_WORLD_RSC_SIGNAL, name);
+    return found ? found.as<RSC_SignalVariant>() : RSC_SignalVariant();
+}
+
+RSC_RecorderVariant RS_WorldRemoteServerSession::findRecorder(const std::string &name) {
+    RS_Any found = _findCharacterization(RSE_WORLD_RSC_RECORDER, name);
+    return found ? found.as<RSC_RecorderVariant>() : RSC_RecorderVariant();
+}
+
+RSC_ControllerVariant RS_WorldRemoteServerSession::findController(const std::string &name) {
+    RS_Any found = _findCharacterization(RSE_WORLD_RSC_CONTROLLER, name);
+    return found ? found.as<RSC_ControllerVariant>() : RSC_ControllerVariant();
+}
+
+RGid RS_WorldRemoteServerSession::findResourceGID(const std::string &name) {
+    return _findCharacterizationGID(RSE_WORLD_RSC_RESOURCE, name);
+}
+
+RGid RS_WorldRemoteServerSession::findEssenceGID(const std::string &name) {
+    return _findCharacterizationGID(RSE_WORLD_RSC_ESSENCE, name);
+}
+
+RGid RS_WorldRemoteServerSession::findEntityGID(const std::string &name) {
+    return _findCharacterizationGID(RSE_WORLD_RSC_ENTITY, name);
+}
+
+RGid RS_WorldRemoteServerSession::findRecordGID(const std::string &name) {
+    return _findCharacterizationGID(RSE_WORLD_RSC_RECORD, name);
+}
+
+RGid RS_WorldRemoteServerSession::findSignalGID(const std::string &name) {
+    return _findCharacterizationGID(RSE_WORLD_RSC_SIGNAL, name);
+}
+
+RGid RS_WorldRemoteServerSession::findRecorderGID(const std::string &name) {
+    return _findCharacterizationGID(RSE_WORLD_RSC_RECORDER, name);
+}
+
+RGid RS_WorldRemoteServerSession::findControllerGID(const std::string &name) {
+    return _findCharacterizationGID(RSE_WORLD_RSC_CONTROLLER, name);
+}
+
+std::string RS_WorldRemoteServerSession::findResourceName(RGid gid) {
+    return _findCharacterizationName(RSE_WORLD_RSC_RESOURCE, gid);
+}
+
+std::string RS_WorldRemoteServerSession::findEssenceName(RGid gid) {
+    return _findCharacterizationName(RSE_WORLD_RSC_ESSENCE, gid);
+}
+
+std::string RS_WorldRemoteServerSession::findEntityName(RGid gid) {
+    return _findCharacterizationName(RSE_WORLD_RSC_ENTITY, gid);
+}
+
+std::string RS_WorldRemoteServerSession::findRecordName(RGid gid) {
+    return _findCharacterizationName(RSE_WORLD_RSC_RECORD, gid);
+}
+
+std::string RS_WorldRemoteServerSession::findSignalName(RGid gid) {
+    return _findCharacterizationName(RSE_WORLD_RSC_SIGNAL, gid);
+}
+
+std::string RS_WorldRemoteServerSession::findRecorderName(RGid gid) {
+    return _findCharacterizationName(RSE_WORLD_RSC_RECORDER, gid);
+}
+
+std::string RS_WorldRemoteServerSession::findControllerName(RGid gid) {
+    return _findCharacterizationName(RSE_WORLD_RSC_CONTROLLER, gid);
+}
+
+void RS_WorldRemoteServerSession::beginModificationTransaction() {
+    // Released by endModificationTransaction(), so the transaction stays one thread's.
+    _open_transaction_mutex.lock();
+    if (!_open_transaction) {
+        _open_transaction = std::make_unique<RS_WorldTransaction>(_createTransaction());
+    }
+}
+
+void RS_WorldRemoteServerSession::endModificationTransaction() {
+    if (_open_transaction) {
+        RS_WorldTransaction transaction = std::move(*_open_transaction);
+        _open_transaction.reset();
+        _submitTransaction(std::move(transaction));
+    }
+    // Matches the lock taken in beginModificationTransaction().
+    _open_transaction_mutex.unlock();
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::removeWithDependents(
+    const RS_WorldCharacterizationName &name
+) {
+    std::vector<RS_WorldCharacterizationName> order =
+        RS_MODULE_SYNC(_supervisor, findRemovalOrder, _user_name, name);
+    std::lock_guard lock(_open_transaction_mutex);
+    const bool is_own_transaction = !_open_transaction;
+    if (is_own_transaction) beginModificationTransaction();
+    RS_WorldTask task;
+    for (const RS_WorldCharacterizationName &removed : order) {
+        task = _queueCommand(getWorldRemoveCommandType(removed.type), RS_Any(removed.name));
+    }
+    if (is_own_transaction) endModificationTransaction();
+    return task;
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::setSimulation(const RSC_Simulation &simulation) {
+    return _queueCommand(RSE_WORLD_COMMAND_SET_SIMULATION, RS_Any(simulation));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::addResource(const RSC_ResourceVariant &resource) {
+    return _queueCommand(RSE_WORLD_COMMAND_ADD_RESOURCE, RS_Any(resource));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::removeResource(const std::string &name) {
+    return _queueCommand(RSE_WORLD_COMMAND_REMOVE_RESOURCE, RS_Any(name));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::addEssence(const RSC_EssenceVariant &essence) {
+    return _queueCommand(RSE_WORLD_COMMAND_ADD_ESSENCE, RS_Any(essence));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::updateEssence(
+    const std::string &name,
+    const RSC_EssenceVariant &essence
+) {
+    return _queueCommand(RSE_WORLD_COMMAND_UPDATE_ESSENCE, RS_Any(std::make_pair(name, essence)));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::removeEssence(const std::string &name) {
+    return _queueCommand(RSE_WORLD_COMMAND_REMOVE_ESSENCE, RS_Any(name));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::addEntity(const RSC_EntityVariant &entity) {
+    return _queueCommand(RSE_WORLD_COMMAND_ADD_ENTITY, RS_Any(entity));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::removeEntity(const std::string &name) {
+    return _queueCommand(RSE_WORLD_COMMAND_REMOVE_ENTITY, RS_Any(name));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::freezeEntity(const std::string &name) {
+    return _queueCommand(RSE_WORLD_COMMAND_FREEZE_ENTITY, RS_Any(name));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::unfreezeEntity(const std::string &name) {
+    return _queueCommand(RSE_WORLD_COMMAND_UNFREEZE_ENTITY, RS_Any(name));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::addRecord(const RSC_RecordVariant &record) {
+    return _queueCommand(RSE_WORLD_COMMAND_ADD_RECORD, RS_Any(record));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::removeRecord(const std::string &name) {
+    return _queueCommand(RSE_WORLD_COMMAND_REMOVE_RECORD, RS_Any(name));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::addSignal(const RSC_SignalVariant &signal) {
+    return _queueCommand(RSE_WORLD_COMMAND_ADD_SIGNAL, RS_Any(signal));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::removeSignal(const std::string &name) {
+    return _queueCommand(RSE_WORLD_COMMAND_REMOVE_SIGNAL, RS_Any(name));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::addRecorder(const RSC_RecorderVariant &recorder) {
+    return _queueCommand(RSE_WORLD_COMMAND_ADD_RECORDER, RS_Any(recorder));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::removeRecorder(const std::string &name) {
+    return _queueCommand(RSE_WORLD_COMMAND_REMOVE_RECORDER, RS_Any(name));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::addController(const RSC_ControllerVariant &controller) {
+    return _queueCommand(RSE_WORLD_COMMAND_ADD_CONTROLLER, RS_Any(controller));
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::removeController(const std::string &name) {
+    return _queueCommand(RSE_WORLD_COMMAND_REMOVE_CONTROLLER, RS_Any(name));
+}
+
+std::vector<RS_WorldMessage> RS_WorldRemoteServerSession::getMessagesMatching(
+    RSize max_count,
+    RBigIndex oldest_index,
+    RBigIndex newest_index,
+    RSE_WorldMessageLevel level
+) {
+    return _message_log.getMessagesMatching(max_count, oldest_index, newest_index, level);
+}
+
+void RS_WorldRemoteServerSession::deliverTransactionResult(
+    const RS_WorldTransactionResult &result
+) {
+    std::vector<std::promise<RS_WorldTaskData>> promises = _takePendingPromises(result.id);
+    for (RIndex i = 0; i < RIndex(promises.size()); ++i) {
+        promises[i].set_value(
+            i < RIndex(result.results.size())
+                ? result.results[i]
+                : RS_WorldTaskData(RS_WorldTaskDataFailed{"no result"})
+        );
+    }
+}
+
+void RS_WorldRemoteServerSession::deliverMessages(const std::vector<RS_WorldMessage> &messages) {
+    for (const RS_WorldMessage &message : messages) _message_log.postMessage(message);
+}
+
+void RS_WorldRemoteServerSession::deliverWorldStatus(
+    RSE_WorldStatus status,
+    const std::string &status_info
+) {
+    {
+        std::lock_guard lock(_world_status_mutex);
+        _world_status = status;
+        _world_status_info = status_info;
+    }
+    if (isWorldEnd(status)) _message_log.close();
 }
 
 std::future<RSE_RemoteServerSessionSendControlState> RS_WorldRemoteServerSession::sendControl(
@@ -444,6 +763,80 @@ RIndex RS_WorldRemoteServerSession::_takeWritablePackIndex(Pack (&packs)[2]) {
     }
     if (index != RS_NULL_INDEX) packs[index].state = PackState::FILLING;
     return index;
+}
+
+RS_WorldTransaction RS_WorldRemoteServerSession::_createTransaction() {
+    RS_WorldTransaction transaction;
+    std::lock_guard lock(_pending_promise_mutex);
+    transaction.id = _next_transaction_id++;
+    _pending_promises[transaction.id];
+    return transaction;
+}
+
+RS_WorldTask RS_WorldRemoteServerSession::_addCommand(
+    RS_WorldTransaction &transaction,
+    RS_WorldCommand command
+) {
+    transaction.commands.push_back(std::move(command));
+    std::lock_guard lock(_pending_promise_mutex);
+    std::vector<std::promise<RS_WorldTaskData>> &promises = _pending_promises[transaction.id];
+    promises.emplace_back();
+    return RS_WorldTask(promises.back().get_future().share());
+}
+
+void RS_WorldRemoteServerSession::_submitTransaction(RS_WorldTransaction transaction) {
+    const RBigIndex transaction_id = transaction.id;
+    try {
+        RS_MODULE_SYNC(_supervisor, submitTransaction, _user_name, std::move(transaction));
+    } catch (const RS_CommunicationException &) {
+        for (auto &promise : _takePendingPromises(transaction_id)) {
+            promise.set_value(RS_WorldTaskDataFailed{"world has terminated"});
+        }
+    }
+}
+
+RS_WorldTask
+RS_WorldRemoteServerSession::_queueCommand(RSE_WorldCommandType type, RS_Any argument) {
+    std::lock_guard lock(_open_transaction_mutex);
+    RS_WorldCommand command;
+    command.type = type;
+    command.argument = std::move(argument);
+    if (_open_transaction) return _addCommand(*_open_transaction, std::move(command));
+
+    RS_WorldTransaction transaction = _createTransaction();
+    RS_WorldTask task = _addCommand(transaction, std::move(command));
+    _submitTransaction(std::move(transaction));
+    return task;
+}
+
+std::vector<std::promise<RS_WorldTaskData>> RS_WorldRemoteServerSession::_takePendingPromises(
+    RBigIndex transaction_id
+) {
+    std::lock_guard lock(_pending_promise_mutex);
+    auto it = _pending_promises.find(transaction_id);
+    if (it == _pending_promises.end()) return {};
+    std::vector<std::promise<RS_WorldTaskData>> promises = std::move(it->second);
+    _pending_promises.erase(it);
+    return promises;
+}
+
+RS_Any RS_WorldRemoteServerSession::_findCharacterization(
+    RSE_WorldRSCType rsc_type,
+    const std::string &name
+) {
+    return RS_MODULE_SYNC(_supervisor, findCharacterization, _user_name, {rsc_type, name});
+}
+
+RGid RS_WorldRemoteServerSession::_findCharacterizationGID(
+    RSE_WorldRSCType rsc_type,
+    const std::string &name
+) {
+    return RS_MODULE_SYNC(_supervisor, findCharacterizationGID, _user_name, {rsc_type, name});
+}
+
+std::string
+RS_WorldRemoteServerSession::_findCharacterizationName(RSE_WorldRSCType rsc_type, RGid gid) {
+    return RS_MODULE_SYNC(_supervisor, findCharacterizationName, _user_name, rsc_type, gid);
 }
 
 }  // namespace rise

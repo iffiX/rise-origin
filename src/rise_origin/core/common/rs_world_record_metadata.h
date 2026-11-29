@@ -66,7 +66,7 @@ struct RS_WorldStructureRecordMetaDataBase : RS_WorldObjectGroupMetaDataBase,
  */
 struct RS_WorldStructureVoxelRecordMetaData : RS_WorldStructureRecordMetaDataBase {
     /// Structure global id.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Structure of the voxel sub-record.
     Voxel voxels;
@@ -183,10 +183,10 @@ struct RS_WorldCameraRecordMetaDataBase : RS_WorldObjectGroupMetaDataBase,
  */
 struct RS_WorldCameraPerspectiveRecordMetaData : RS_WorldCameraRecordMetaDataBase {
     /// Camera global id.
-    RIndex camera_gid = RS_NULL_INDEX;
+    RGid camera_gid = RS_NULL_GID;
 
     /// Linked structure global id.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Linked rigid body id in the structure.
     RIndex rigid_body_sid = RS_NULL_INDEX;
@@ -279,10 +279,10 @@ struct RS_WorldCameraPerspectiveRecordMetaData : RS_WorldCameraRecordMetaDataBas
  */
 struct RS_WorldCameraStereoRecordMetaData : RS_WorldCameraRecordMetaDataBase {
     /// Camera global id.
-    RIndex camera_gid = RS_NULL_INDEX;
+    RGid camera_gid = RS_NULL_GID;
 
     /// Linked structure global id.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Linked rigid body id in the structure.
     RIndex rigid_body_sid = RS_NULL_INDEX;
@@ -478,10 +478,10 @@ struct RS_WorldRaySensorRecordMetaDataBase : RS_WorldObjectGroupMetaDataBase,
  */
 struct RS_WorldRaySensorRecordMetaData : RS_WorldRaySensorRecordMetaDataBase {
     /// Sensor global id.
-    RIndex sensor_gid = RS_NULL_INDEX;
+    RGid sensor_gid = RS_NULL_GID;
 
     /// Linked structure global id.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Linked rigid body id in the structure.
     RIndex rigid_body_sid = RS_NULL_INDEX;
@@ -594,7 +594,7 @@ struct RS_WorldIntersectRegionRecordMetaDataBase : RS_WorldObjectGroupMetaDataBa
  */
 struct RS_WorldIntersectRegionRecordMetaData : RS_WorldIntersectRegionRecordMetaDataBase {
     /// Record global id.
-    RIndex record_gid = RS_NULL_INDEX;
+    RGid record_gid = RS_NULL_GID;
 
     /// Structure of the membership sub-record.
     Membership memberships;

@@ -2728,12 +2728,12 @@ void RS_WorldSessionComponentVR::onCallback(RBigFloat time, RS_ThreadPool& pool)
     auto intents = _xr->getHandIntents();
     const RS_VRImpl::HandIntent* hand_intents[2] = {&intents.first, &intents.second};
     for (RIndex hand = 0; hand < 2; ++hand) {
-        _highlight_gid[hand] = RS_NULL_INDEX;
+        _highlight_gid[hand] = RS_NULL_GID;
         if (_vr_state.load() != VRState::ENGAGED) continue;
         if (_manip_state[hand] != ManipulationState::IDLE) {
             _highlight_gid[hand] = _target_gid[hand];
         } else if (hand_intents[hand]->is_aim_valid) {
-            RIndex gid = RS_NULL_INDEX;
+            RGid gid = RS_NULL_GID;
             RIndex body_sid = RS_NULL_INDEX;
             RIndex segment_bid = RS_NULL_INDEX;
             RFloat distance = 0;
@@ -2794,7 +2794,7 @@ void RS_WorldSessionComponentVR::onDetach() {
 
 void RS_WorldSessionComponentVR::_syncVRCharacterization() {
     bool is_running = _xr->isRunning();
-    bool is_resident = _access->handle()->findEntityGID(_camera_name) != RS_NULL_INDEX;
+    bool is_resident = _access->handle()->findEntityGID(_camera_name) != RS_NULL_GID;
     switch (_vr_state.load()) {
         case VRState::IDLE:
             if (is_running && is_resident) {
@@ -2885,13 +2885,13 @@ void RS_WorldSessionComponentVR::_syncManipulationCharacterization(RIndex hand) 
     switch (_manip_state[hand]) {
         case ManipulationState::IDLE: {
             if (!is_trigger || !intent.is_aim_valid) break;
-            RIndex gid = RS_NULL_INDEX;
+            RGid gid = RS_NULL_GID;
             RIndex body_sid = RS_NULL_INDEX;
             RIndex segment_bid = RS_NULL_INDEX;
             RFloat distance = 0;
             if (!_readRayHit(hand, gid, distance, body_sid, segment_bid)) break;
             std::string name = handle->findEntityName(gid);
-            if (name.empty() || handle->findEntityGID(name) == RS_NULL_INDEX) break;
+            if (name.empty() || handle->findEntityGID(name) == RS_NULL_GID) break;
             _target_gid[hand] = gid;
             _target_body_sid[hand] = body_sid;
             _target_segment_bid[hand] = segment_bid;
@@ -2940,7 +2940,7 @@ void RS_WorldSessionComponentVR::_syncManipulationCharacterization(RIndex hand) 
             break;
         }
         case ManipulationState::ENGAGED: {
-            if (is_trigger && handle->findEntityGID(_target_structure[hand]) != RS_NULL_INDEX) {
+            if (is_trigger && handle->findEntityGID(_target_structure[hand]) != RS_NULL_GID) {
                 // Freeze while grabbing so the transform snaps the body without gravity sag; a push
                 // keeps physics live. Freezing a foreign structure needs the full scope, so without
                 // it the grab still drags the body and only the anti-sag freeze is skipped.
@@ -2976,7 +2976,7 @@ void RS_WorldSessionComponentVR::_syncManipulationCharacterization(RIndex hand) 
                 );
                 _pending_tasks[hand].push_back(handle->removeController(controller_name));
                 handle->endModificationTransaction();
-                _target_gid[hand] = RS_NULL_INDEX;
+                _target_gid[hand] = RS_NULL_GID;
                 _target_structure[hand].clear();
             }
             bool is_all_finished = true;
@@ -3013,13 +3013,12 @@ void RS_WorldSessionComponentVR::_convertAndWriteFrame(
                                                        : record.right_rgb.pixel;
                     const float* src_depth = eye == 0 ? record.left_depth.pixel
                                                       : record.right_depth.pixel;
-                    const RIndex* src_gid =
+                    const RGid* src_gid =
                         (eye == 0 ? record.left_entity_info : record.right_entity_info).entity_gid;
                     // Blend a fixed amber tint over the pixels of either hand's highlighted
                     // structure, resolved once in onCallback.
-                    bool is_tint_active =
-                        src_gid != nullptr &&
-                        (_highlight_gid[0] != RS_NULL_INDEX || _highlight_gid[1] != RS_NULL_INDEX);
+                    bool is_tint_active = src_gid != nullptr && (_highlight_gid[0] != RS_NULL_GID ||
+                                                                 _highlight_gid[1] != RS_NULL_GID);
                     for (RIndex pixel = pixel_start; pixel < pixel_end; ++pixel) {
                         RColor4b color{src_rgb[pixel].r, src_rgb[pixel].g, src_rgb[pixel].b, 255};
                         if (is_tint_active && (src_gid[pixel] == _highlight_gid[0] ||
@@ -3184,7 +3183,7 @@ void RS_WorldSessionComponentVR::_updateRay() {
     auto intents = _xr->getHandIntents();
     const RS_VRImpl::HandIntent* hands[2] = {&intents.first, &intents.second};
     for (RIndex hand = 0; hand < 2; ++hand) {
-        RIndex gid = RS_NULL_INDEX;
+        RGid gid = RS_NULL_GID;
         RIndex body_sid = RS_NULL_INDEX;
         RIndex segment_bid = RS_NULL_INDEX;
         RFloat distance = static_cast<RFloat>(_far_depth);
@@ -3239,7 +3238,7 @@ void RS_WorldSessionComponentVR::_publishUserView() {
         &RS_WORLD_SESSION_USER_AIM_LEFT_HAND, &RS_WORLD_SESSION_USER_AIM_RIGHT_HAND
     };
     for (RIndex hand = 0; hand < 2; ++hand) {
-        RIndex gid = RS_NULL_INDEX;
+        RGid gid = RS_NULL_GID;
         RIndex body_sid = RS_NULL_INDEX;
         RIndex segment_bid = RS_NULL_INDEX;
         RFloat distance = static_cast<RFloat>(_far_depth);
@@ -3260,12 +3259,12 @@ void RS_WorldSessionComponentVR::_publishUserView() {
 
 bool RS_WorldSessionComponentVR::_readRayHit(
     RIndex hand,
-    RIndex& gid,
+    RGid& gid,
     RFloat& distance,
     RIndex& body_sid,
     RIndex& segment_bid
 ) {
-    gid = RS_NULL_INDEX;
+    gid = RS_NULL_GID;
     distance = static_cast<RFloat>(_far_depth);
     body_sid = RS_NULL_INDEX;
     segment_bid = RS_NULL_INDEX;

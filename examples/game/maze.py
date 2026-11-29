@@ -26,6 +26,7 @@ from PySide6.QtCore import Qt
 
 from rise_origin import (
     RS_NULL_INDEX,
+    RS_NULL_GID,
     RS_WorldForceSignal,
     RS_WorldIntersectRegionRecord,
     RS_WorldTaskDataCreated,
@@ -92,7 +93,7 @@ _state = {
     "seed": SEED,
     "level": 1,
     "flash": 0,
-    "ball_gid": RS_NULL_INDEX,
+    "ball_gid": RS_NULL_GID,
 }
 
 
@@ -323,7 +324,7 @@ def _populate(handle, seed):
     # The goal region lists that gid among its members exactly while the ball is inside.
     created = ball_task.get().value
     _state["ball_gid"] = (
-        created.gid if isinstance(created, RS_WorldTaskDataCreated) else RS_NULL_INDEX
+        created.gid if isinstance(created, RS_WorldTaskDataCreated) else RS_NULL_GID
     )
 
 

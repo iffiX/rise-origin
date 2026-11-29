@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-#include "rise_origin/core/kernel/rs_kernel_gid_registration.h"
+#include "rise_origin/core/kernel/rs_kernel_id_registration.h"
 #include "rise_origin/core/kernel/rs_kernel_texture_manager.h"
 #include "rise_origin/logic/vision/rs_vision_material_m.h"
 #include "rise_origin/rsc/essence/rsc_material.h"
@@ -170,11 +170,11 @@ class RS_KernelMaterialManager {
     /**
      * @brief Add a material.
      */
-    void addMaterial(const rsc::RSC_Material &material);
+    void addMaterial(const rsc::RSC_Material &material, RGid gid);
 
     /**
-     * @brief Find a material's essence gid by name.
-     * @return The essence gid of the material, RS_NULL_INDEX if not found.
+     * @brief Find a material's essence wid by name.
+     * @return The essence wid of the material, RS_NULL_INDEX if not found.
      */
     RIndex findMaterial(const std::string &name) const;
 
@@ -193,7 +193,7 @@ class RS_KernelMaterialManager {
     ) const;
 
     /**
-     * @brief Retire a material: its name, its properties' names and their gids go back now, the
+     * @brief Retire a material: its name, its properties' names and their wids go back now, the
      *        material goes at commit().
      * @throws RS_NotFoundException if no material has this name.
      * @throws RS_InvalidOperationException if any consumer still holds a reference.
@@ -220,12 +220,12 @@ class RS_KernelMaterialManager {
     /**
      * @brief Add a material property.
      */
-    void addMaterialProperty(const UnaryPropertyVariant &property);
+    void addMaterialProperty(const UnaryPropertyVariant &property, RGid gid);
 
     /**
      * @brief Add a material property.
      */
-    void addMaterialProperty(const PairPropertyVariant &property);
+    void addMaterialProperty(const PairPropertyVariant &property, RGid gid);
 
     /**
      * @brief Check if a material property exists.
@@ -244,7 +244,7 @@ class RS_KernelMaterialManager {
     ) const;
 
     /**
-     * @brief Retire a material property: its name and gid go back now, the property goes at
+     * @brief Retire a material property: its name and wid go back now, the property goes at
      *        commit().
      * @throws RS_NotFoundException if no property has this name.
      * @throws RS_InvalidOperationException if its material still holds a reference.
@@ -360,23 +360,23 @@ class RS_KernelMaterialManager {
 
     /// A retired material's name entries, held until commit() erases it or rollback() restores it.
     struct RetiredMaterial {
-        RS_KernelGidRegistration registration;
+        RS_KernelIdRegistration registration;
         /// Unary property locations of the material, keyed by property name.
         std::unordered_map<std::string, std::pair<RIndex, std::type_index>> unary_property_locs;
         /// Pair property locations involving the material, keyed by property name.
         std::unordered_map<std::string, std::pair<PairKey, std::type_index>> pair_property_locs;
         /// Registrations of those properties, keyed by property name.
-        std::unordered_map<std::string, RS_KernelGidRegistration> property_registrations;
+        std::unordered_map<std::string, RS_KernelIdRegistration> property_registrations;
     };
 
     /// A retired unary property, held until commit() drops it or rollback() restores it.
     struct RetiredUnaryProperty {
-        RIndex material_gid = RS_NULL_INDEX;
+        RIndex material_wid = RS_NULL_INDEX;
         std::type_index type = std::type_index(typeid(void));
         /// Slot in its type's vector, so an optical property restores in place.
         RSize index = 0;
         UnaryPropertyVariant property;
-        RS_KernelGidRegistration registration;
+        RS_KernelIdRegistration registration;
     };
 
     /// A retired pair property, held until commit() drops it or rollback() restores it.
@@ -384,7 +384,7 @@ class RS_KernelMaterialManager {
         PairKey key;
         std::type_index type = std::type_index(typeid(void));
         PairPropertyVariant property;
-        RS_KernelGidRegistration registration;
+        RS_KernelIdRegistration registration;
     };
 
     RS_KernelManager *_kernel_manager = nullptr;
@@ -394,11 +394,11 @@ class RS_KernelMaterialManager {
 
     RIndex _next_gid = 0;
     std::unordered_map<RIndex, rsc::RSC_Material> _materials;
-    /// Held essence gid registration per material, keyed by name.
-    std::unordered_map<std::string, RS_KernelGidRegistration> _material_registrations;
-    /// Held essence gid registration per material property, keyed by name.
-    std::unordered_map<std::string, RS_KernelGidRegistration> _material_property_registrations;
-    /// Per-material live use_count keyed by gid (0 when no live consumer holds it).
+    /// Held essence wid registration per material, keyed by name.
+    std::unordered_map<std::string, RS_KernelIdRegistration> _material_registrations;
+    /// Held essence wid registration per material property, keyed by name.
+    std::unordered_map<std::string, RS_KernelIdRegistration> _material_property_registrations;
+    /// Per-material live use_count keyed by wid (0 when no live consumer holds it).
     std::unordered_map<RIndex, RSize> _material_use_count;
 
     std::unordered_map<std::string, std::pair<RIndex, std::type_index>> _unary_property_name_to_loc;
@@ -415,16 +415,19 @@ class RS_KernelMaterialManager {
     /// otherwise miss the change.
     std::unordered_map<RIndex, bool> _material_is_emissive_at_init;
 
-    /// Material gids whose vision slot the next commit() must reconcile.
+    /// Material wids whose vision slot the next commit() must reconcile.
     std::unordered_set<RIndex> _dirty_vision_materials;
     /// Whether the next commit() must reassemble the friction/restitution tables.
     bool _is_tables_dirty = false;
+
+    /// Wids reused since the last commit, for the row and column reset in commit().
+    std::vector<RIndex> _reset_material_wids;
     /// Target table dimension for the next reassemble.
     RSize _pending_table_dim = 0;
 
     /// Names added since the last commit(), materials and properties, in the order they were added.
     std::vector<std::string> _added_names;
-    /// Materials retired since the last commit(), keyed by gid.
+    /// Materials retired since the last commit(), keyed by wid.
     std::unordered_map<RIndex, RetiredMaterial> _retired_materials;
     /// Unary properties retired since the last commit(), in the order they were retired.
     std::vector<RetiredUnaryProperty> _retired_unary_properties;
@@ -444,15 +447,15 @@ class RS_KernelMaterialManager {
     bool _retractAddedName(const std::string &name);
 
     /**
-     * @brief Erase the material's gid keyed data: its characterization, use count, properties
+     * @brief Erase the material's wid keyed data: its characterization, use count, properties
      *        and emissive mark.
      */
-    void _eraseMaterial(RIndex material_gid);
+    void _eraseMaterial(RIndex material_wid);
 
     /**
      * @brief Move the material's property locations and registrations out of the name maps.
      */
-    void _takeMaterialProperties(RIndex material_gid, RetiredMaterial &retired);
+    void _takeMaterialProperties(RIndex material_wid, RetiredMaterial &retired);
 
     /**
      * @brief Move a unary property out of the property maps, with its location and registration.
@@ -467,7 +470,7 @@ class RS_KernelMaterialManager {
     /**
      * @brief Resolve the material's optical channels host side into its vision slot.
      */
-    void _resolveVisionSlot(RIndex material_gid);
+    void _resolveVisionSlot(RIndex material_wid);
 
     /**
      * @brief Resolve one optical-channel texture reference host side, taking a texture reference
@@ -484,12 +487,13 @@ class RS_KernelMaterialManager {
         RSE_TextureStorageFormat storage_format
     );
 
-    void _initKernelVisionSlotData(RIndex material_gid);
-    void _freeKernelVisionSlotData(RIndex material_gid);
+    void _initKernelVisionSlotData(RIndex material_wid);
+    void _freeKernelVisionSlotData(RIndex material_wid);
 
     void _initKernelTablesData();
     void _freeKernelTablesData();
     void _resizeKernelTablesData(RSize material_count);
+    void _resetKernelTableRowData(RIndex material_wid);
     void _updateKernelCoulombFrictionData(
         RIndex gid_a,
         RIndex gid_b,

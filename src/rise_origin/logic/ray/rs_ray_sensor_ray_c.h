@@ -57,8 +57,8 @@ class RS_RaySensorRayCompute {
         FloatC emission = FloatC(0);
         RHandle voxel = RS_NULL_HANDLE;
         RHandle vision_material = RS_NULL_HANDLE;
-        RIndex structure_gid = RS_NULL_INDEX;
-        RIndex material_gid = RS_NULL_INDEX;
+        RIndex structure_wid = RS_NULL_INDEX;
+        RIndex material_wid = RS_NULL_INDEX;
         bool is_floor_hit = false;
     };
 
@@ -82,9 +82,9 @@ class RS_RaySensorRayCompute {
             bool is_hit = _findHit(k, world_ray, max_range, rec);
 
             _writeHit(record, ray, is_hit, world_ray, max_range, rec);
-            _writeEntityInfo(record, ray, is_hit, rec);
+            _writeEntityInfo(k, record, ray, is_hit, rec);
             _writeEntityDetail(k, record, ray, is_hit, rec);
-            _writeMaterial(record, ray, is_hit, rec);
+            _writeMaterial(k, record, ray, is_hit, rec);
             _writeNormal(record, ray, is_hit, rec);
             _writeVelocity(k, record, ray, ray_sensor, is_hit, world_dir, rec);
         }
@@ -105,21 +105,24 @@ class RS_RaySensorRayCompute {
             record.hit.hit_position[ray] = RVec3rf(RFloat(p.x), RFloat(p.y), RFloat(p.z));
         }
 
+        template <typename Kernel>
         HOST_DEVICE_INLINE_QUALIFIER static void _writeEntityInfo(
+            const Kernel* k,
             RS_RaySensorRecordMem& record,
             RHandle ray,
             bool is_hit,
             const HitRecord& rec
         ) {
             if (record.entity_info.object_num == 0) return;
+            const auto& gid_of_wid = k->ctx.entity_gid_of_wid;
             if (!is_hit) {
-                record.entity_info.entity_gid[ray] = RS_WORLD_RSC_COSMIC_BACKGROUND_GID;
+                record.entity_info.entity_gid[ray] = gid_of_wid[RS_WORLD_RSC_COSMIC_BACKGROUND_WID];
                 record.entity_info.entity_type[ray] = RSE_WORLD_ENTITY_TYPE_COSMIC_BACKGROUND;
             } else if (rec.is_floor_hit) {
-                record.entity_info.entity_gid[ray] = RS_WORLD_RSC_FLOOR_GID;
+                record.entity_info.entity_gid[ray] = gid_of_wid[RS_WORLD_RSC_FLOOR_WID];
                 record.entity_info.entity_type[ray] = RSE_WORLD_ENTITY_TYPE_FLOOR;
             } else {
-                record.entity_info.entity_gid[ray] = rec.structure_gid;
+                record.entity_info.entity_gid[ray] = gid_of_wid[rec.structure_wid];
                 record.entity_info.entity_type[ray] = RSE_WORLD_ENTITY_TYPE_STRUCTURE_VOXEL;
             }
         }
@@ -142,7 +145,9 @@ class RS_RaySensorRayCompute {
             record.entity_detail.voxel_sid[ray] = is_voxel ? V_G(voxel, sid) : RS_NULL_INDEX;
         }
 
+        template <typename Kernel>
         HOST_DEVICE_INLINE_QUALIFIER static void _writeMaterial(
+            const Kernel* k,
             RS_RaySensorRecordMem& record,
             RHandle ray,
             bool is_hit,
@@ -150,7 +155,8 @@ class RS_RaySensorRayCompute {
         ) {
             if (record.material.object_num == 0) return;
             bool is_voxel = is_hit && !rec.is_floor_hit;
-            record.material.material_id[ray] = is_voxel ? rec.material_gid : RS_NULL_INDEX;
+            record.material.material_id[ray] =
+                is_voxel ? k->ctx.essence_gid_of_wid[rec.material_wid] : RS_NULL_GID;
             record.material.emission[ray] = is_voxel ? RFloat(rec.emission) : RFloat(0);
         }
 
@@ -554,7 +560,7 @@ class RS_RaySensorRayCompute {
                 rec_in_out.normal = is_front ? normal : -normal;
                 rec_in_out.voxel = obj_ptr->object_handle;
                 rec_in_out.vision_material = obj_ptr->vision_material;
-                rec_in_out.structure_gid = obj_ptr->structure_gid;
+                rec_in_out.structure_wid = obj_ptr->structure_wid;
                 continue;
             }
 
@@ -788,9 +794,9 @@ class RS_RaySensorRayCompute {
     HOST_DEVICE_INLINE_QUALIFIER static void _readVoxelHit(Kernel* k, HitRecord& rec_in_out) {
         auto& ctx = k->ctx;
         RHandle vision_material = rec_in_out.vision_material;
-        rec_in_out.material_gid =
+        rec_in_out.material_wid =
             RS_VisionMaterialKeyUnion{VSM_G(vision_material, vision_material_key)}
-                .vision_material_key.material_gid;
+                .vision_material_key.material_wid;
         rec_in_out.emission = FloatC(VSM_G(vision_material, emission_radiance));
     }
 

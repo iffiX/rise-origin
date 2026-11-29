@@ -427,7 +427,7 @@ class RS_Vector {
 
     /// @brief Returns the base size in bytes.
     HOST_DEVICE_INLINE_QUALIFIER RBigSize baseBytes() const { return sizeof(*this); }
-    
+
     /// @brief Returns the extra size in bytes.
     HOST_DEVICE_INLINE_QUALIFIER RBigSize extraBytes() const { return sizeof(T) * elem_num; }
 

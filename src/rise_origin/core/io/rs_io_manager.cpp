@@ -3,6 +3,7 @@
 
 #include "rs_io_manager.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <unordered_map>
@@ -15,19 +16,34 @@ namespace fs = std::filesystem;
 
 namespace rise {
 
-void RS_IOManager::init(std::function<void(RSE_WorldMessageLevel, const std::string &)> message_sink
+void RS_IOManager::init(
+    std::function<void(RSE_WorldMessageLevel, const std::string &)> message_sink
 ) {
     if (logging::get("root")) _logger = logging::get("root")->clone("io manager");
     _thread_pool = std::make_shared<RS_ThreadPool>(RS_MIN(std::thread::hardware_concurrency(), 8));
     _message_sink = std::move(message_sink);
+}
+
+void RS_IOManager::start() {
+    if (_io_commit_thread) return;
     _io_commit_thread = std::make_unique<std::thread>(&RS_IOManager::_ioCommitThreadFunc, this);
 }
 
+void RS_IOManager::stop() {
+    if (_is_closed.exchange(true)) return;
+    // The commit thread waits on the queue or on a decision, so it is woken to see the flag, close
+    // the queues and report every transaction still waiting.
+    _transaction_queue_cv.notify_one();
+    _transaction_decision_cv.notify_one();
+}
+
 void RS_IOManager::free() {
-    if (!_io_commit_thread) return;
-    closeTransactions();
-    _io_commit_thread->join();
-    _io_commit_thread = nullptr;
+    if (!_thread_pool) return;
+    stop();
+    if (_io_commit_thread) {
+        _io_commit_thread->join();
+        _io_commit_thread = nullptr;
+    }
     _waitForRunningWrites();
     std::vector<std::shared_ptr<RS_IORecorder>> instances;
     for (auto &[name, recorder] : _recorders) instances.push_back(std::move(recorder.instance));
@@ -35,6 +51,43 @@ void RS_IOManager::free() {
     _recorders.clear();
     _controllers.clear();
     _thread_pool = nullptr;
+}
+
+std::vector<RS_WorldCommandReport> RS_IOManager::load(
+    const std::vector<RS_WorldCommand> &commands
+) {
+    CommandExecutionScope execution_scope(this);
+
+    StagingTransaction staging;
+    std::vector<RS_WorldCommandReport> reports(commands.size());
+    bool is_failed = false;
+    for (RIndex i = 0; i < RIndex(commands.size()); ++i) {
+        if (is_failed) {
+            reports[i].reason = "aborted because of previous unsuccessful command";
+            continue;
+        }
+        try {
+            reports[i] = _runCommand(commands[i], staging);
+        } catch (const std::exception &e) {
+            RS_LOG(
+                _logger,
+                error,
+                "While loading command {}: {}.",
+                enumToString(commands[i].type),
+                e.what()
+            );
+            if (_message_sink) _message_sink(RSE_WORLD_MESSAGE_ERROR, e.what());
+            reports[i].reason = e.what();
+            is_failed = true;
+        }
+    }
+
+    if (is_failed) {
+        _rollbackTransaction(staging);
+    } else {
+        _flushTransaction(staging);
+    }
+    return reports;
 }
 
 void RS_IOManager::pauseCommandExecution() {
@@ -95,12 +148,87 @@ void RS_IOManager::rollbackTransaction(RBigIndex id) {
     _transaction_decision_cv.notify_one();
 }
 
-void RS_IOManager::closeTransactions() {
-    _is_closed.store(true);
-    // The commit thread waits on the queue or on a decision, so it is woken to see the flag, close
-    // the queues and report every transaction still waiting.
-    _transaction_queue_cv.notify_one();
-    _transaction_decision_cv.notify_one();
+std::vector<RBigIndex> RS_IOManager::cancelTransactions(const std::vector<RBigIndex> &ids) {
+    std::vector<RBigIndex> cancelled;
+
+    // Queued: taken off the queue and refused, the commit thread never sees them.
+    std::vector<RS_WorldTransaction> queued;
+    {
+        std::lock_guard lock(_transaction_queue_mutex);
+        std::queue<RS_WorldTransaction> kept;
+        while (!_transaction_queue.empty()) {
+            RS_WorldTransaction &transaction = _transaction_queue.front();
+            if (std::find(ids.begin(), ids.end(), transaction.id) != ids.end()) {
+                queued.push_back(std::move(transaction));
+            } else {
+                kept.push(std::move(transaction));
+            }
+            _transaction_queue.pop();
+        }
+        _transaction_queue.swap(kept);
+    }
+    for (RS_WorldTransaction &transaction : queued) {
+        RS_WorldTransactionReport report;
+        report.id = transaction.id;
+        report.reports.resize(transaction.commands.size());
+        for (auto &command_report : report.reports) {
+            command_report.reason = "cancelled by the supervisor";
+        }
+        _pushTransactionReport(std::move(report));
+        cancelled.push_back(transaction.id);
+    }
+
+    // Running: a preparing one stops at its next command, a prepared one takes the rollback
+    // written into the decision slot. Either way the commit thread leaves it, and that is what is
+    // waited for.
+    {
+        std::unique_lock lock(_transaction_cancel_mutex);
+        if (std::find(ids.begin(), ids.end(), _running_transaction_id) == ids.end()) {
+            return cancelled;
+        }
+        RBigIndex running_id = _running_transaction_id;
+        _cancelled_transaction_ids.insert(running_id);
+        lock.unlock();
+        rollbackTransaction(running_id);
+        lock.lock();
+        _transaction_cancel_cv.wait(lock, [this, running_id]() {
+            return _running_transaction_id != running_id;
+        });
+        cancelled.push_back(running_id);
+    }
+    return cancelled;
+}
+
+std::vector<RS_WorldCharacterizationName> RS_IOManager::purge(
+    const std::vector<RS_WorldCharacterizationName> &names
+) {
+    RS_IOManagerCommandExecutionGuard guard(this);
+    _waitForRunningWrites();
+    std::vector<RS_WorldCharacterizationName> removed;
+    for (const RS_WorldCharacterizationName &name : names) {
+        if (name.type == RSE_WORLD_RSC_RECORDER) {
+            auto it = _recorders.find(name.name);
+            if (it == _recorders.end()) {
+                RS_LOG(_logger, error, "Cannot purge recorder '{}': not found.", name.name);
+                continue;
+            }
+            it->second.instance->finish();
+            _recorders.erase(it);
+        } else if (name.type == RSE_WORLD_RSC_CONTROLLER) {
+            if (_controllers.erase(name.name) == 0) {
+                RS_LOG(_logger, error, "Cannot purge controller '{}': not found.", name.name);
+                continue;
+            }
+        } else {
+            RS_LOG(
+                _logger, error, "Cannot purge '{}': the io manager holds no such kind.", name.name
+            );
+            continue;
+        }
+        removed.push_back(name);
+        RS_LOG(_logger, warn, "Purged {}.", name.name);
+    }
+    return removed;
 }
 
 RS_MultiFuture<void> RS_IOManager::writeRecords(RS_WorldRecordBatch batch) {
@@ -145,80 +273,6 @@ RS_MultiFuture<void> RS_IOManager::writeRecords(RS_WorldRecordBatch batch) {
         }));
     }
     return futures;
-}
-
-rsc::RSC_RecorderVariant RS_IOManager::findRecorder(const std::string &name) {
-    RS_IOManagerCommandExecutionGuard guard(this);
-    auto it = _recorders.find(name);
-    if (it == _recorders.end()) RS_THROW(RS_NotFoundException("Recorder '{}' not found", name));
-    return it->second.rsc;
-}
-
-RIndex RS_IOManager::findRecorderGID(const std::string &name) {
-    RS_IOManagerCommandExecutionGuard guard(this);
-    auto it = _recorders.find(name);
-    return it == _recorders.end() ? RS_NULL_INDEX : it->second.gid;
-}
-
-std::string RS_IOManager::findRecorderName(RIndex gid) {
-    RS_IOManagerCommandExecutionGuard guard(this);
-    for (const auto &[name, recorder] : _recorders) {
-        if (recorder.gid == gid) return name;
-    }
-    return {};
-}
-
-std::vector<rsc::RSC_RecorderVariant> RS_IOManager::getRecorderRSCs() {
-    RS_IOManagerCommandExecutionGuard guard(this);
-    std::vector<rsc::RSC_RecorderVariant> rscs;
-    rscs.reserve(_recorders.size());
-    for (const auto &[name, recorder] : _recorders) rscs.push_back(recorder.rsc);
-    return rscs;
-}
-
-std::vector<std::string> RS_IOManager::getRecorderNames() {
-    RS_IOManagerCommandExecutionGuard guard(this);
-    std::vector<std::string> names;
-    names.reserve(_recorders.size());
-    for (const auto &[name, recorder] : _recorders) names.push_back(name);
-    return names;
-}
-
-rsc::RSC_ControllerVariant RS_IOManager::findController(const std::string &name) {
-    RS_IOManagerCommandExecutionGuard guard(this);
-    auto it = _controllers.find(name);
-    if (it == _controllers.end()) RS_THROW(RS_NotFoundException("Controller '{}' not found", name));
-    return it->second.rsc;
-}
-
-RIndex RS_IOManager::findControllerGID(const std::string &name) {
-    RS_IOManagerCommandExecutionGuard guard(this);
-    auto it = _controllers.find(name);
-    return it == _controllers.end() ? RS_NULL_INDEX : it->second.gid;
-}
-
-std::string RS_IOManager::findControllerName(RIndex gid) {
-    RS_IOManagerCommandExecutionGuard guard(this);
-    for (const auto &[name, controller] : _controllers) {
-        if (controller.gid == gid) return name;
-    }
-    return {};
-}
-
-std::vector<rsc::RSC_ControllerVariant> RS_IOManager::getControllerRSCs() {
-    RS_IOManagerCommandExecutionGuard guard(this);
-    std::vector<rsc::RSC_ControllerVariant> rscs;
-    rscs.reserve(_controllers.size());
-    for (const auto &[name, controller] : _controllers) rscs.push_back(controller.rsc);
-    return rscs;
-}
-
-std::vector<std::string> RS_IOManager::getControllerNames() {
-    RS_IOManagerCommandExecutionGuard guard(this);
-    std::vector<std::string> names;
-    names.reserve(_controllers.size());
-    for (const auto &[name, controller] : _controllers) names.push_back(name);
-    return names;
 }
 
 std::unordered_map<std::string, RS_DeviceLocation> RS_IOManager::getControllerDevices(
@@ -269,7 +323,17 @@ void RS_IOManager::_ioCommitThreadFunc() {
         _transaction_queue.pop();
         lock.unlock();
 
+        {
+            std::lock_guard cancel_lock(_transaction_cancel_mutex);
+            _running_transaction_id = transaction.id;
+        }
         _runTransaction(transaction);
+        {
+            std::lock_guard cancel_lock(_transaction_cancel_mutex);
+            _running_transaction_id = RS_NULL_BIG_INDEX;
+            _cancelled_transaction_ids.erase(transaction.id);
+        }
+        _transaction_cancel_cv.notify_all();
     }
 }
 
@@ -292,10 +356,19 @@ void RS_IOManager::_runTransaction(const RS_WorldTransaction &transaction) {
     report.id = transaction.id;
     report.reports.resize(transaction.commands.size());
     bool is_failed = false;
+    bool is_cancelled = false;
 
     for (RSize i = 0; i < transaction.commands.size(); ++i) {
+        // A transaction taken back by the supervisor stops at its next command and rolls back.
+        if (!is_failed) {
+            std::lock_guard cancel_lock(_transaction_cancel_mutex);
+            is_cancelled = _cancelled_transaction_ids.count(transaction.id) > 0;
+            is_failed = is_cancelled;
+        }
         if (is_failed) {
-            report.reports[i].reason = "aborted because of previous unsuccessful command";
+            report.reports[i].reason = is_cancelled
+                                           ? "cancelled by the supervisor"
+                                           : "aborted because of previous unsuccessful command";
             continue;
         }
         try {
@@ -375,7 +448,7 @@ void RS_IOManager::_closeTransactionQueue() {
         RS_WorldTransactionReport report;
         report.id = queued.front().id;
         report.reports.resize(queued.front().commands.size());
-        for (auto &one : report.reports) one.reason = "world has terminated";
+        for (auto &command_report : report.reports) command_report.reason = "world has terminated";
         _pushTransactionReport(std::move(report));
         queued.pop();
     }
@@ -406,11 +479,15 @@ RS_WorldCommandReport
 RS_IOManager::_runCommand(const RS_WorldCommand &command, StagingTransaction &staging) {
     switch (command.type) {
         case RSE_WORLD_COMMAND_ADD_RECORDER:
-            return _addRecorder(command.argument.as<rsc::RSC_RecorderVariant>(), staging);
+            return _addRecorder(
+                command.argument.as<rsc::RSC_RecorderVariant>(), command.gid, staging
+            );
         case RSE_WORLD_COMMAND_REMOVE_RECORDER:
             return _removeRecorder(command.argument.as<std::string>(), staging);
         case RSE_WORLD_COMMAND_ADD_CONTROLLER:
-            return _addController(command.argument.as<rsc::RSC_ControllerVariant>(), staging);
+            return _addController(
+                command.argument.as<rsc::RSC_ControllerVariant>(), command.gid, staging
+            );
         case RSE_WORLD_COMMAND_REMOVE_CONTROLLER:
             return _removeController(command.argument.as<std::string>(), staging);
         default:
@@ -419,8 +496,11 @@ RS_IOManager::_runCommand(const RS_WorldCommand &command, StagingTransaction &st
     RS_THROW(RS_InvalidArgumentException("Unknown command type {}", RIndex(command.type)));
 }
 
-RS_WorldCommandReport
-RS_IOManager::_addRecorder(const rsc::RSC_RecorderVariant &recorder, StagingTransaction &staging) {
+RS_WorldCommandReport RS_IOManager::_addRecorder(
+    const rsc::RSC_RecorderVariant &recorder,
+    RGid gid,
+    StagingTransaction &staging
+) {
     RS_WorldCommandReport report;
     recorder.visit([&](auto &cfg) {
         using T = std::decay_t<decltype(cfg)>;
@@ -449,8 +529,7 @@ RS_IOManager::_addRecorder(const rsc::RSC_RecorderVariant &recorder, StagingTran
         }
 
         entry.instance->start();
-        entry.gid = _recorder_counter++;
-        report.gid = entry.gid;
+        entry.gid = gid;
         report.rsc_name = {RSE_WORLD_RSC_RECORDER, cfg.name};
         _recorders.emplace(cfg.name, std::move(entry));
 
@@ -483,6 +562,7 @@ RS_IOManager::_removeRecorder(const std::string &name, StagingTransaction &stagi
 
 RS_WorldCommandReport RS_IOManager::_addController(
     const rsc::RSC_ControllerVariant &controller,
+    RGid gid,
     StagingTransaction &staging
 ) {
     RS_WorldCommandReport report;
@@ -493,8 +573,7 @@ RS_WorldCommandReport RS_IOManager::_addController(
 
         Controller entry;
         entry.rsc = controller;
-        entry.gid = _controller_counter++;
-        report.gid = entry.gid;
+        entry.gid = gid;
         report.rsc_name = {RSE_WORLD_RSC_CONTROLLER, cfg.name};
         _controllers.emplace(cfg.name, std::move(entry));
 

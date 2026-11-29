@@ -184,8 +184,8 @@ struct RS_VoxelContactBVHObjectIdentifier {
     RVec3f position = RVec3f::zero();
     /// Sphere radius (OBB half-diagonal) for the overlap test.
     float radius = 0.0f;
-    /// Owning structure gid; gates the same-body / connected-body filters.
-    RIndex structure_gid = RS_NULL_INDEX;
+    /// Owning structure wid; gates the same-body / connected-body filters.
+    RIndex structure_wid = RS_NULL_INDEX;
 
     bool operator==(const RS_VoxelContactBVHObjectIdentifier& other) const {
         return object_handle == other.object_handle;
@@ -227,8 +227,8 @@ struct RS_VoxelRayBVHObjectIdentifier {
     RHandle object_handle = RS_NULL_HANDLE;
     /// Vision material of this voxel, used to shade the closest hit.
     RHandle vision_material = RS_NULL_HANDLE;
-    /// Owning structure gid.
-    RIndex structure_gid = RS_NULL_INDEX;
+    /// Owning structure wid.
+    RIndex structure_wid = RS_NULL_INDEX;
     /// World-space center of the shape.
     RVec3f position = RVec3f::zero();
     /// Box or hexahedron, chosen by the is_box metadata bit.
@@ -267,8 +267,8 @@ class RS_VoxelMem {
     /**
      * Pre-set attributes
      */
-    /// Structure gid of this voxel.
-    RIndex structure_gid = RS_NULL_INDEX;
+    /// Structure wid of this voxel.
+    RIndex structure_wid = RS_NULL_INDEX;
 
     /// ID of this voxel in the structure.
     RIndex sid = RS_NULL_INDEX;
@@ -454,7 +454,7 @@ class RS_VoxelMem {
 #define REFLECT_VOXEL_MEM(voxel_mem_type) \
     REFL_AUTO(                            \
         type(voxel_mem_type),             \
-        field(structure_gid),             \
+        field(structure_wid),             \
         field(sid),                       \
         field(body_sid),                  \
         field(segment_bid),               \

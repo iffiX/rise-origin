@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "rise_origin/core/kernel/rs_kernel_entity_manager.h"
-#include "rise_origin/core/kernel/rs_kernel_gid_registration.h"
+#include "rise_origin/core/kernel/rs_kernel_id_registration.h"
 #include "rise_origin/core/kernel/rs_kernel_material_manager.h"
 #include "rise_origin/core/rs_world_record.h"
 #include "rise_origin/core/rs_world_signal.h"
@@ -125,7 +125,8 @@ class RS_KernelStructureVoxelManager : public RS_KernelEntityManager {
      */
     RS_KernelStructureVoxelManager(
         RS_KernelManager *kernel_manager,
-        const SupportedRSC &structure_rsc
+        const SupportedRSC &structure_rsc,
+        RGid gid
     );
 
     /**
@@ -219,15 +220,15 @@ class RS_KernelStructureVoxelManager : public RS_KernelEntityManager {
     RS_WorldStructureVoxelRecord getControllerRecord(RS_DeviceLocation target);
 
     /**
-     * @brief Read-only access to the active structure characterization.
+     * @brief Orientation of a body relative to the structure, as the characterization gives it.
      */
-    const SupportedRSC &getRSC() const;
+    RQuat3rf getBodyRelativeOrientation(RIndex body_sid) const;
 
     /**
      * @brief Set of material gids this structure currently holds a reference
      *        on (one entry per distinct dependent material).
      */
-    const std::unordered_set<RIndex> &getDependentMaterialGID() const;
+    const std::unordered_set<RIndex> &getDependentMaterialWids() const;
 
     /**
      * @brief Structure entity name from the active characterization.
@@ -263,19 +264,14 @@ class RS_KernelStructureVoxelManager : public RS_KernelEntityManager {
     std::string getSignalControllerName() const;
 
     /**
-     * @brief Global ID of the structure entity.
+     * @brief Worker-local id of the structure entity.
      */
-    RIndex getEntityGid() const;
+    RIndex getWid() const;
 
     /**
-     * @brief Global ID of the recorder record entry.
+     * @brief Gid of the structure entity.
      */
-    RIndex getRecordGid() const;
-
-    /**
-     * @brief Global ID of the controller signal entry.
-     */
-    RIndex getSignalGid() const;
+    RGid getGid() const;
 
     /**
      * @brief Number of simulated voxels (soft + rigid surface) in this structure.
@@ -401,7 +397,7 @@ class RS_KernelStructureVoxelManager : public RS_KernelEntityManager {
      */
     struct MaterialResolvedData {
         // Global scope ID of the material
-        RIndex material_gid = RS_NULL_INDEX;
+        RIndex material_wid = RS_NULL_INDEX;
 
         // Material name (the structure's material reference)
         std::string name;
@@ -990,16 +986,12 @@ class RS_KernelStructureVoxelManager : public RS_KernelEntityManager {
     std::unique_ptr<RS_MemoryScopedProvider> _scoped_host_provider;
     std::unique_ptr<RS_MemoryScopedProvider> _scoped_device_provider;
 
-    RS_KernelGidRegistration _entity_registration;
-    RS_KernelGidRegistration _record_registration;
-    RS_KernelGidRegistration _signal_registration;
+    RS_KernelIdRegistration _entity_registration;
     std::vector<RS_KernelMaterialReference> _material_references;
 
     /// Cached gids and immediate lookup sets.
-    RIndex _structure_gid = RS_NULL_INDEX;
-    RIndex _record_gid = RS_NULL_INDEX;
-    RIndex _signal_gid = RS_NULL_INDEX;
-    std::unordered_set<RIndex> _dependent_material_gid_set;
+    RIndex _structure_wid = RS_NULL_INDEX;
+    std::unordered_set<RIndex> _dependent_material_wid_set;
 
     bool _is_kernel_data_inited = false;
 

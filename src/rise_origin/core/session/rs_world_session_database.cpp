@@ -46,10 +46,7 @@ void RS_WorldSessionDatabase::setOwner(
     _getOwnershipSet(_ownership[component_name], type).insert(rsc_name);
 }
 
-void RS_WorldSessionDatabase::clearOwner(
-    RSE_WorldRSCType type,
-    const std::string &rsc_name
-) {
+void RS_WorldSessionDatabase::clearOwner(RSE_WorldRSCType type, const std::string &rsc_name) {
     std::lock_guard lock(_mutex);
     auto held = _owner.find(std::make_pair(type, rsc_name));
     if (held == _owner.end()) return;
@@ -60,10 +57,8 @@ void RS_WorldSessionDatabase::clearOwner(
     _owner.erase(held);
 }
 
-std::string RS_WorldSessionDatabase::findOwner(
-    RSE_WorldRSCType type,
-    const std::string &rsc_name
-) const {
+std::string
+RS_WorldSessionDatabase::findOwner(RSE_WorldRSCType type, const std::string &rsc_name) const {
     std::lock_guard lock(_mutex);
     auto held = _owner.find(std::make_pair(type, rsc_name));
     return held == _owner.end() ? std::string() : held->second;

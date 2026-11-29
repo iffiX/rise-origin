@@ -4,9 +4,9 @@
 #ifndef RS_LINK_M_H
 #define RS_LINK_M_H
 
-#include "rise_origin/utils/rs_def.h"
 #include "rise_origin/utils/math/rs_quat.h"
 #include "rise_origin/utils/math/rs_vec.h"
+#include "rise_origin/utils/rs_def.h"
 
 namespace rise {
 
@@ -56,8 +56,8 @@ class RS_LinkMem {
     /**
      * Pre-set attributes
      */
-    /// Structure gid of this link
-    RIndex structure_gid = RS_NULL_INDEX;
+    /// Structure wid of this link
+    RIndex structure_wid = RS_NULL_INDEX;
 
     /// Structure scope ID of this link
     RIndex sid = RS_NULL_INDEX;
@@ -107,7 +107,7 @@ class RS_LinkMem {
 #define REFLECT_LINK_MEM(link_mem_type) \
     REFL_AUTO(                          \
         type(link_mem_type),            \
-        field(structure_gid),           \
+        field(structure_wid),           \
         field(sid),                     \
         field(voxel_neg_sid),           \
         field(voxel_pos_sid),           \

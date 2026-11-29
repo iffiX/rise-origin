@@ -20,9 +20,9 @@ class RS_LinkMaterialMem : public RS_VoxelMaterialMem<FloatMemAccuracy> {
     /**
      * Pre-set attributes
      */
-    using BaseType::material_gid;
+    using BaseType::material_wid;
     using BaseType::sid;
-    using BaseType::structure_gid;
+    using BaseType::structure_wid;
 
     /**
      * Post-set attributes
@@ -72,9 +72,9 @@ class RS_LinkMaterialMem : public RS_VoxelMaterialMem<FloatMemAccuracy> {
         field(zeta_global),                               \
         field(E_hat),                                     \
         field(fail_strain),                               \
-        field(structure_gid),                             \
+        field(structure_wid),                             \
         field(sid),                                       \
-        field(material_gid),                              \
+        field(material_wid),                              \
         field(voxel_size),                                \
         field(min_expansion),                             \
         field(max_expansion),                             \

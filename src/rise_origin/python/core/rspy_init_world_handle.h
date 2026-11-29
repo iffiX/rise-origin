@@ -111,10 +111,10 @@ class RSPY_WorldHandle {
     [[nodiscard]] rsc::RSC_ResourceVariant find_resource(const std::string &name) const {
         return handle->findResource(name);
     }
-    [[nodiscard]] RIndex find_resource_gid(const std::string &name) const {
+    [[nodiscard]] RGid find_resource_gid(const std::string &name) const {
         return handle->findResourceGID(name);
     }
-    [[nodiscard]] std::string find_resource_name(RIndex gid) const {
+    [[nodiscard]] std::string find_resource_name(RGid gid) const {
         return handle->findResourceName(gid);
     }
 
@@ -122,8 +122,8 @@ class RSPY_WorldHandle {
     RS_WorldTask add_essence(const rsc::RSC_EssenceVariant &essence) const {
         return handle->addEssence(essence);
     }
-    RS_WorldTask update_essence(const std::string &name, const rsc::RSC_EssenceVariant &essence)
-        const {
+    RS_WorldTask
+    update_essence(const std::string &name, const rsc::RSC_EssenceVariant &essence) const {
         return handle->updateEssence(name, essence);
     }
     RS_WorldTask remove_essence(const std::string &name) const {
@@ -132,10 +132,10 @@ class RSPY_WorldHandle {
     [[nodiscard]] rsc::RSC_EssenceVariant find_essence(const std::string &name) const {
         return handle->findEssence(name);
     }
-    [[nodiscard]] RIndex find_essence_gid(const std::string &name) const {
+    [[nodiscard]] RGid find_essence_gid(const std::string &name) const {
         return handle->findEssenceGID(name);
     }
-    [[nodiscard]] std::string find_essence_name(RIndex gid) const {
+    [[nodiscard]] std::string find_essence_name(RGid gid) const {
         return handle->findEssenceName(gid);
     }
 
@@ -154,10 +154,10 @@ class RSPY_WorldHandle {
     [[nodiscard]] rsc::RSC_EntityVariant find_entity(const std::string &name) const {
         return handle->findEntity(name);
     }
-    [[nodiscard]] RIndex find_entity_gid(const std::string &name) const {
+    [[nodiscard]] RGid find_entity_gid(const std::string &name) const {
         return handle->findEntityGID(name);
     }
-    [[nodiscard]] std::string find_entity_name(RIndex gid) const {
+    [[nodiscard]] std::string find_entity_name(RGid gid) const {
         return handle->findEntityName(gid);
     }
 
@@ -169,10 +169,10 @@ class RSPY_WorldHandle {
     [[nodiscard]] rsc::RSC_RecordVariant find_record(const std::string &name) const {
         return handle->findRecord(name);
     }
-    [[nodiscard]] RIndex find_record_gid(const std::string &name) const {
+    [[nodiscard]] RGid find_record_gid(const std::string &name) const {
         return handle->findRecordGID(name);
     }
-    [[nodiscard]] std::string find_record_name(RIndex gid) const {
+    [[nodiscard]] std::string find_record_name(RGid gid) const {
         return handle->findRecordName(gid);
     }
 
@@ -184,10 +184,10 @@ class RSPY_WorldHandle {
     [[nodiscard]] rsc::RSC_SignalVariant find_signal(const std::string &name) const {
         return handle->findSignal(name);
     }
-    [[nodiscard]] RIndex find_signal_gid(const std::string &name) const {
+    [[nodiscard]] RGid find_signal_gid(const std::string &name) const {
         return handle->findSignalGID(name);
     }
-    [[nodiscard]] std::string find_signal_name(RIndex gid) const {
+    [[nodiscard]] std::string find_signal_name(RGid gid) const {
         return handle->findSignalName(gid);
     }
 
@@ -201,10 +201,10 @@ class RSPY_WorldHandle {
     [[nodiscard]] rsc::RSC_RecorderVariant find_recorder(const std::string &name) const {
         return handle->findRecorder(name);
     }
-    [[nodiscard]] RIndex find_recorder_gid(const std::string &name) const {
+    [[nodiscard]] RGid find_recorder_gid(const std::string &name) const {
         return handle->findRecorderGID(name);
     }
-    [[nodiscard]] std::string find_recorder_name(RIndex gid) const {
+    [[nodiscard]] std::string find_recorder_name(RGid gid) const {
         return handle->findRecorderName(gid);
     }
 
@@ -218,10 +218,10 @@ class RSPY_WorldHandle {
     [[nodiscard]] rsc::RSC_ControllerVariant find_controller(const std::string &name) const {
         return handle->findController(name);
     }
-    [[nodiscard]] RIndex find_controller_gid(const std::string &name) const {
+    [[nodiscard]] RGid find_controller_gid(const std::string &name) const {
         return handle->findControllerGID(name);
     }
-    [[nodiscard]] std::string find_controller_name(RIndex gid) const {
+    [[nodiscard]] std::string find_controller_name(RGid gid) const {
         return handle->findControllerName(gid);
     }
 };

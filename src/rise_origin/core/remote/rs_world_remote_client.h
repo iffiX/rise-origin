@@ -291,7 +291,7 @@ class RS_WorldRemoteClient {
     // World status and messages
     //----------------------------------------------------------------
     /// Status the world last reported, mirrored so the state calls need no round trip.
-    RSE_WorldStatus _world_status = RSE_WORLD_UNINITIALIZED;
+    RSE_WorldStatus _world_status = RSE_WORLD_PENDING;
 
     /// Guards the mirrored status.
     mutable std::mutex _status_mutex;

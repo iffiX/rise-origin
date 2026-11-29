@@ -52,7 +52,7 @@ class RSCF_StoreStructureVoxelRecord
             r.connectivity[record_index] = connectivity;
             r.is_surface[record_index] = voxel_state_union.voxel_state.is_surface;
             r.is_rigid[record_index] = voxel_state_union.voxel_state.is_rigid;
-            r.material[record_index] = VM_G(material_gid);
+            r.material[record_index] = ctx.essence_gid_of_wid[VM_G(material_wid)];
             r.expansion[record_index] = V_G(expansion);
             r.orientation[record_index] = V_G(orientation).template toQuat3D<RFloat>();
             r.position[record_index] = V_G(position).template toVec3D<RFloat>();

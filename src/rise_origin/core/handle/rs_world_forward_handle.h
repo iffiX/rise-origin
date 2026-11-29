@@ -77,8 +77,8 @@ class RS_WorldForwardHandle : public RS_WorldHandle {
     RS_WorldTask addResource(const rsc::RSC_ResourceVariant &resource) override;
     RS_WorldTask removeResource(const std::string &name) override;
     rsc::RSC_ResourceVariant findResource(const std::string &name) override;
-    RIndex findResourceGID(const std::string &name) override;
-    std::string findResourceName(RIndex gid) override;
+    RGid findResourceGID(const std::string &name) override;
+    std::string findResourceName(RGid gid) override;
 
     // Essence.
     RS_WorldTask addEssence(const rsc::RSC_EssenceVariant &essence) override;
@@ -86,8 +86,8 @@ class RS_WorldForwardHandle : public RS_WorldHandle {
     updateEssence(const std::string &name, const rsc::RSC_EssenceVariant &essence) override;
     RS_WorldTask removeEssence(const std::string &name) override;
     rsc::RSC_EssenceVariant findEssence(const std::string &name) override;
-    RIndex findEssenceGID(const std::string &name) override;
-    std::string findEssenceName(RIndex gid) override;
+    RGid findEssenceGID(const std::string &name) override;
+    std::string findEssenceName(RGid gid) override;
 
     // Entity.
     RS_WorldTask addEntity(const rsc::RSC_EntityVariant &entity) override;
@@ -96,36 +96,36 @@ class RS_WorldForwardHandle : public RS_WorldHandle {
     RS_WorldTask unfreezeEntity(const std::string &name) override;
     bool isEntityFrozen(const std::string &name) override;
     rsc::RSC_EntityVariant findEntity(const std::string &name) override;
-    RIndex findEntityGID(const std::string &name) override;
-    std::string findEntityName(RIndex gid) override;
+    RGid findEntityGID(const std::string &name) override;
+    std::string findEntityName(RGid gid) override;
 
     // Record.
     RS_WorldTask addRecord(const rsc::RSC_RecordVariant &record) override;
     RS_WorldTask removeRecord(const std::string &name) override;
     rsc::RSC_RecordVariant findRecord(const std::string &name) override;
-    RIndex findRecordGID(const std::string &name) override;
-    std::string findRecordName(RIndex gid) override;
+    RGid findRecordGID(const std::string &name) override;
+    std::string findRecordName(RGid gid) override;
 
     // Signal.
     RS_WorldTask addSignal(const rsc::RSC_SignalVariant &signal) override;
     RS_WorldTask removeSignal(const std::string &name) override;
     rsc::RSC_SignalVariant findSignal(const std::string &name) override;
-    RIndex findSignalGID(const std::string &name) override;
-    std::string findSignalName(RIndex gid) override;
+    RGid findSignalGID(const std::string &name) override;
+    std::string findSignalName(RGid gid) override;
 
     // Recorder.
     RS_WorldTask addRecorder(const rsc::RSC_RecorderVariant &recorder) override;
     RS_WorldTask removeRecorder(const std::string &name) override;
     rsc::RSC_RecorderVariant findRecorder(const std::string &name) override;
-    RIndex findRecorderGID(const std::string &name) override;
-    std::string findRecorderName(RIndex gid) override;
+    RGid findRecorderGID(const std::string &name) override;
+    std::string findRecorderName(RGid gid) override;
 
     // Controller.
     RS_WorldTask addController(const rsc::RSC_ControllerVariant &controller) override;
     RS_WorldTask removeController(const std::string &name) override;
     rsc::RSC_ControllerVariant findController(const std::string &name) override;
-    RIndex findControllerGID(const std::string &name) override;
-    std::string findControllerName(RIndex gid) override;
+    RGid findControllerGID(const std::string &name) override;
+    std::string findControllerName(RGid gid) override;
 
    protected:
     /// Whether a characterization type carries a name member.

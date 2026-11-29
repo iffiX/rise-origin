@@ -6,8 +6,8 @@
 
 #include "rise_origin/device/data/rs_array.h"
 #include "rise_origin/device/rs_compute.h"
-#include "rise_origin/utils/rs_conf.h"
 #include "rise_origin/utils/math/rs_vec.h"
+#include "rise_origin/utils/rs_conf.h"
 
 #define RS_PHILOX_M4x32_0 0xD2511F53U
 #define RS_PHILOX_M4x32_1 0xCD9E8D57U

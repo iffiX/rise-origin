@@ -45,7 +45,7 @@ class RS_RaySensorMem {
      * Pre-set attributes
      */
     /// Global id of the ray sensor entity.
-    RIndex gid = RS_NULL_INDEX;
+    RIndex wid = RS_NULL_INDEX;
 
     /// Structure id of the rigid body the sensor rides. (rigid-body-linked only)
     RIndex rigid_body_sid = RS_NULL_INDEX;
@@ -97,7 +97,7 @@ class RS_RaySensorMem {
 #define REFLECT_RAY_SENSOR_MEM(ray_sensor_mem_type) \
     REFL_AUTO(                                      \
         type(ray_sensor_mem_type),                  \
-        field(gid),                                 \
+        field(wid),                                 \
         field(rigid_body_sid),                      \
         field(ray_num),                             \
         field(max_range),                           \

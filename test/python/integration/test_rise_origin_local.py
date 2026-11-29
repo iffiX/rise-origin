@@ -257,7 +257,7 @@ def test_mutators_fail_after_the_world_ends():
     assert handle.is_entity_frozen("cube") is False
 
 
-def test_finders_return_an_empty_variant_after_the_world_ends():
+def test_finders_still_answer_after_the_world_ends():
     world = rsc.World(
         "finders",
         essences=[
@@ -283,15 +283,14 @@ def test_finders_return_an_empty_variant_after_the_world_ends():
     handle.wait_for_end()
     assert handle.is_end() is True
 
-    # Each finder takes the not-running path and returns an empty variant of the
-    # right kind rather than raising.
-    assert isinstance(handle.find_resource("t"), rs.RSC_ResourceVariant)
-    assert isinstance(handle.find_essence("m"), rs.RSC_EssenceVariant)
+    # The supervisor's database outlives the worker, so the world's contents stay readable.
+    assert "cube" in list(handle.get_world_characterization_names().entities)
+    assert "cube" in [entity.name for entity in handle.get_world().entities]
     assert isinstance(handle.find_entity("cube"), rs.RSC_EntityVariant)
-    assert isinstance(handle.find_record("z"), rs.RSC_RecordVariant)
-    assert isinstance(handle.find_signal("f"), rs.RSC_SignalVariant)
-    assert isinstance(handle.find_recorder("rec"), rs.RSC_RecorderVariant)
-    assert isinstance(handle.find_controller("c"), rs.RSC_ControllerVariant)
+    assert isinstance(handle.find_essence("m"), rs.RSC_EssenceVariant)
+    assert handle.find_entity_gid("cube") != rs.RS_NULL_GID
+    with pytest.raises(rs.RS_NotFoundException):
+        handle.find_resource("t")
 
 
 def test_lifecycle_controls_are_noops_after_the_world_ends():

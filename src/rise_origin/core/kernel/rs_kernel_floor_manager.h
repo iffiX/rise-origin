@@ -26,7 +26,11 @@ class RS_KernelFloorManager : public RS_KernelEntityManager {
      * @brief Bind to the kernel manager, reference the floor's material, and generate the floor
      *        mesh host side.
      */
-    RS_KernelFloorManager(RS_KernelManager *kernel_manager, const SupportedRSC &floor_rsc);
+    RS_KernelFloorManager(
+        RS_KernelManager *kernel_manager,
+        const SupportedRSC &floor_rsc,
+        RGid gid
+    );
 
     /**
      * @brief Commit the floor to the kernel context.
@@ -64,12 +68,18 @@ class RS_KernelFloorManager : public RS_KernelEntityManager {
     [[nodiscard]] bool isFrozen() const override;
 
     /**
-     * @brief Read-only access to the active floor characterization.
+     * @brief Gid of the floor entity.
      */
-    [[nodiscard]] const SupportedRSC &getRSC() const;
+    [[nodiscard]] RGid getGid() const;
+
+    /**
+     * @brief Name of the floor entity.
+     */
+    [[nodiscard]] std::string getEntityName() const;
 
    private:
     RS_KernelManager *_kernel_manager = nullptr;
+    RGid _gid = RS_NULL_GID;
     std::unique_ptr<RS_MemoryScopedProvider> _scoped_device_provider;
 
     RS_KernelMaterialReference _material_reference;

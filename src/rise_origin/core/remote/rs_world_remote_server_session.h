@@ -11,17 +11,24 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "rise_origin/core/common/rs_world_message_log.h"
+#include "rise_origin/core/common/rs_world_module.h"
 #include "rise_origin/core/common/rs_world_object_group_copy.h"
 #include "rise_origin/core/common/rs_world_record_metadata.h"
 #include "rise_origin/core/common/rs_world_signal_metadata.h"
-#include "rise_origin/core/handle/rs_world_user_handle.h"
+#include "rise_origin/core/common/rs_world_transaction.h"
 #include "rise_origin/core/rs_world_controller.h"
-#include "rise_origin/core/supervisor/rs_world_supervisor_user.h"
+#include "rise_origin/core/rs_world_def.h"
+#include "rise_origin/core/rs_world_handle.h"
+#include "rise_origin/core/supervisor/rs_world_supervisor.h"
 #include "rise_origin/rsc/rsc_simulation.h"
+#include "rise_origin/rsc/rsc_world.h"
+#include "rise_origin/utils/data/rs_any.h"
 #include "rise_origin/utils/memory/rs_nd_memory.h"
 #include "rise_origin/utils/rs_def.h"
 #include "rise_origin/utils/rs_logging.h"
@@ -65,7 +72,7 @@ class RS_WorldRemoteServerSession {
     RS_WorldRemoteServerSession &operator=(const RS_WorldRemoteServerSession &) = delete;
 
     /*****************************************************************
-     * Life and identity
+     * Life methods
      *****************************************************************/
     /**
      * @brief Takes the logger and the buffers the session holds for its whole life.
@@ -73,20 +80,30 @@ class RS_WorldRemoteServerSession {
     void init();
 
     /**
-     * @brief Takes the user this client connected as, and opens its handle on the world.
+     * @brief Takes the supervisor and has the user this client connected as admitted.
+     * @throws RS_InvalidAccessException when the supervisor refuses the user.
+     * @throws RS_CommunicationException when the supervisor is gone.
      */
-    void start(std::shared_ptr<RS_WorldSupervisorUser> user);
+    void start(
+        const std::string &user_name,
+        const std::string &password,
+        RS_WorldModuleWeakReference<RS_WorldSupervisor> supervisor
+    );
 
     /**
-     * @brief Marks the session gone and wakes the step waiting on it.
+     * @brief Releases the user, closes the log, marks the session gone and wakes the step waiting
+     *        on it.
      */
     void stop();
 
     /**
-     * @brief Waits for the tasks still running, then gives up the buffers.
+     * @brief Waits for the tasks still running, then gives up the buffers and the tasks.
      */
     void free();
 
+    /*****************************************************************
+     * Identity methods
+     *****************************************************************/
     /**
      * @brief Returns whether the session is still live.
      */
@@ -100,7 +117,7 @@ class RS_WorldRemoteServerSession {
     /**
      * @brief Returns the user this client connected as, empty until it is admitted.
      */
-    [[nodiscard]] std::string getUserName() const;
+    [[nodiscard]] const std::string &getUserName() const;
 
     /**
      * @brief Returns what kind of user this client connected as.
@@ -108,13 +125,378 @@ class RS_WorldRemoteServerSession {
     [[nodiscard]] RSE_WorldUserType getUserType() const;
 
     /**
-     * @brief Returns this user's handle on the world, which every handle call of the client runs
-     *        on.
+     * @brief Returns the world's name.
+     * @throws RS_CommunicationException when the supervisor is gone.
      */
-    [[nodiscard]] const std::shared_ptr<RS_WorldUserHandle> &getHandle() const;
+    std::string name();
 
     /*****************************************************************
-     * Control, called by the world thread
+     * World methods
+     *****************************************************************/
+    /**
+     * @brief Returns the named piece of kernel information, empty when the world is not live.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    std::string getInfo(const std::string &info_name);
+
+    /**
+     * @brief The status of the world as last delivered.
+     */
+    RSE_WorldStatus getStatus();
+
+    /**
+     * @brief Pauses the world.
+     * @throws RS_InvalidAccessException when the user is not an administrator.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    void pause();
+
+    /**
+     * @brief Resumes the world.
+     * @throws RS_InvalidAccessException when the user is not an administrator.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    void resume();
+
+    /**
+     * @brief Terminates the world.
+     * @throws RS_InvalidAccessException when the user is not an administrator.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    void terminate();
+
+    /**
+     * @brief Snapshot the world as a characterization, its recorders and controllers among them.
+     * @throws RS_InvalidAccessException when the user is not an administrator.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    rsc::RSC_World getWorld();
+
+    /**
+     * @brief Every name standing in the world.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    RS_WorldCharacterizationNames getWorldCharacterizationNames();
+
+    /**
+     * @brief Every name this user may modify.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    RS_WorldCharacterizationNames getModifiableCharacterizationNames();
+
+    /**
+     * @brief Every name this user holds.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    RS_WorldCharacterizationNames getOwnedCharacterizationNames();
+
+    /**
+     * @brief What the named characterization is built on, one level.
+     * @throws RS_NotFoundException when no characterization carries the name.
+     * @throws RS_InvalidAccessException when the user neither holds the name nor administers.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    std::vector<RS_WorldCharacterizationName> findDirectDependencies(
+        const RS_WorldCharacterizationName &name
+    );
+
+    /**
+     * @brief What is built on the named characterization, one level.
+     * @throws RS_NotFoundException when no characterization carries the name.
+     * @throws RS_InvalidAccessException when the user neither holds the name nor administers.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    std::vector<RS_WorldCharacterizationName> findDirectDependents(
+        const RS_WorldCharacterizationName &name
+    );
+
+    /**
+     * @brief Whether the entity is frozen, false when the world is not live.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    bool isEntityFrozen(const std::string &name);
+
+    /**
+     * @brief Returns the resource of the name, empty when the world is not live.
+     * @throws RS_NotFoundException when no resource carries the name.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    rsc::RSC_ResourceVariant findResource(const std::string &name);
+
+    /**
+     * @brief Returns the essence of the name, empty when the world is not live.
+     * @throws RS_NotFoundException when no essence carries the name.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    rsc::RSC_EssenceVariant findEssence(const std::string &name);
+
+    /**
+     * @brief Returns the entity of the name, empty when the world is not live.
+     * @throws RS_NotFoundException when no entity carries the name.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    rsc::RSC_EntityVariant findEntity(const std::string &name);
+
+    /**
+     * @brief Returns the record of the name, empty when the world is not live.
+     * @throws RS_NotFoundException when no record carries the name.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    rsc::RSC_RecordVariant findRecord(const std::string &name);
+
+    /**
+     * @brief Returns the signal of the name, empty when the world is not live.
+     * @throws RS_NotFoundException when no signal carries the name.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    rsc::RSC_SignalVariant findSignal(const std::string &name);
+
+    /**
+     * @brief Returns the recorder of the name, empty when the world is not live.
+     * @throws RS_NotFoundException when no recorder carries the name.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    rsc::RSC_RecorderVariant findRecorder(const std::string &name);
+
+    /**
+     * @brief Returns the controller of the name, empty when the world is not live.
+     * @throws RS_NotFoundException when no controller carries the name.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    rsc::RSC_ControllerVariant findController(const std::string &name);
+
+    /**
+     * @brief Returns the global id of the resource, RS_NULL_INDEX when absent.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    RGid findResourceGID(const std::string &name);
+
+    /**
+     * @brief Returns the global id of the essence, RS_NULL_INDEX when absent.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    RGid findEssenceGID(const std::string &name);
+
+    /**
+     * @brief Returns the global id of the entity, RS_NULL_INDEX when absent.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    RGid findEntityGID(const std::string &name);
+
+    /**
+     * @brief Returns the global id of the record, RS_NULL_INDEX when absent.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    RGid findRecordGID(const std::string &name);
+
+    /**
+     * @brief Returns the global id of the signal, RS_NULL_INDEX when absent.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    RGid findSignalGID(const std::string &name);
+
+    /**
+     * @brief Returns the global id of the recorder, RS_NULL_INDEX when absent.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    RGid findRecorderGID(const std::string &name);
+
+    /**
+     * @brief Returns the global id of the controller, RS_NULL_INDEX when absent.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    RGid findControllerGID(const std::string &name);
+
+    /**
+     * @brief Returns the name of the resource with the global id, empty when absent.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    std::string findResourceName(RGid gid);
+
+    /**
+     * @brief Returns the name of the essence with the global id, empty when absent.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    std::string findEssenceName(RGid gid);
+
+    /**
+     * @brief Returns the name of the entity with the global id, empty when absent.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    std::string findEntityName(RGid gid);
+
+    /**
+     * @brief Returns the name of the record with the global id, empty when absent.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    std::string findRecordName(RGid gid);
+
+    /**
+     * @brief Returns the name of the signal with the global id, empty when absent.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    std::string findSignalName(RGid gid);
+
+    /**
+     * @brief Returns the name of the recorder with the global id, empty when absent.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    std::string findRecorderName(RGid gid);
+
+    /**
+     * @brief Returns the name of the controller with the global id, empty when absent.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    std::string findControllerName(RGid gid);
+
+    /*****************************************************************
+     * Transaction methods
+     *****************************************************************/
+    /**
+     * @brief Opens a transaction that every command queued until the end joins. Held by the
+     *        calling thread until the end.
+     */
+    void beginModificationTransaction();
+
+    /**
+     * @brief Hands the open transaction to the supervisor and releases it.
+     */
+    void endModificationTransaction();
+
+    /**
+     * @brief Removes the named characterization and everything built on it, dependents first, in
+     *        one transaction.
+     * @throws RS_NotFoundException when no characterization carries the name.
+     * @throws RS_InvalidAccessException when the user neither holds the name nor administers.
+     * @throws RS_CommunicationException when the supervisor is gone.
+     */
+    RS_WorldTask removeWithDependents(const RS_WorldCharacterizationName &name);
+
+    /**
+     * @brief Queues a change of the simulation settings and returns the task that answers it.
+     */
+    RS_WorldTask setSimulation(const rsc::RSC_Simulation &simulation);
+
+    /**
+     * @brief Queues the addition of the resource and returns the task that answers it.
+     */
+    RS_WorldTask addResource(const rsc::RSC_ResourceVariant &resource);
+
+    /**
+     * @brief Queues the removal of the named resource and returns the task that answers it.
+     */
+    RS_WorldTask removeResource(const std::string &name);
+
+    /**
+     * @brief Queues the addition of the essence and returns the task that answers it.
+     */
+    RS_WorldTask addEssence(const rsc::RSC_EssenceVariant &essence);
+
+    /**
+     * @brief Queues the update of the named essence and returns the task that answers it.
+     */
+    RS_WorldTask updateEssence(const std::string &name, const rsc::RSC_EssenceVariant &essence);
+
+    /**
+     * @brief Queues the removal of the named essence and returns the task that answers it.
+     */
+    RS_WorldTask removeEssence(const std::string &name);
+
+    /**
+     * @brief Queues the addition of the entity and returns the task that answers it.
+     */
+    RS_WorldTask addEntity(const rsc::RSC_EntityVariant &entity);
+
+    /**
+     * @brief Queues the removal of the named entity and returns the task that answers it.
+     */
+    RS_WorldTask removeEntity(const std::string &name);
+
+    /**
+     * @brief Queues the freeze of the named entity and returns the task that answers it.
+     */
+    RS_WorldTask freezeEntity(const std::string &name);
+
+    /**
+     * @brief Queues the unfreeze of the named entity and returns the task that answers it.
+     */
+    RS_WorldTask unfreezeEntity(const std::string &name);
+
+    /**
+     * @brief Queues the addition of the record and returns the task that answers it.
+     */
+    RS_WorldTask addRecord(const rsc::RSC_RecordVariant &record);
+
+    /**
+     * @brief Queues the removal of the named record and returns the task that answers it.
+     */
+    RS_WorldTask removeRecord(const std::string &name);
+
+    /**
+     * @brief Queues the addition of the signal and returns the task that answers it.
+     */
+    RS_WorldTask addSignal(const rsc::RSC_SignalVariant &signal);
+
+    /**
+     * @brief Queues the removal of the named signal and returns the task that answers it.
+     */
+    RS_WorldTask removeSignal(const std::string &name);
+
+    /**
+     * @brief Queues the addition of the recorder and returns the task that answers it.
+     */
+    RS_WorldTask addRecorder(const rsc::RSC_RecorderVariant &recorder);
+
+    /**
+     * @brief Queues the removal of the named recorder and returns the task that answers it.
+     */
+    RS_WorldTask removeRecorder(const std::string &name);
+
+    /**
+     * @brief Queues the addition of the controller and returns the task that answers it.
+     */
+    RS_WorldTask addController(const rsc::RSC_ControllerVariant &controller);
+
+    /**
+     * @brief Queues the removal of the named controller and returns the task that answers it.
+     */
+    RS_WorldTask removeController(const std::string &name);
+
+    /*****************************************************************
+     * Message methods
+     *****************************************************************/
+    /**
+     * @brief Returns up to max_count messages in [oldest_index, newest_index) at severity >=
+     *        level, oldest to newest.
+     */
+    std::vector<RS_WorldMessage> getMessagesMatching(
+        RSize max_count,
+        RBigIndex oldest_index,
+        RBigIndex newest_index,
+        RSE_WorldMessageLevel level
+    );
+
+    /*****************************************************************
+     * Delivery methods
+     *****************************************************************/
+    /**
+     * @brief Answers every task of the transaction the result names. A result for a transaction
+     *        this user never submitted is dropped.
+     */
+    void deliverTransactionResult(const RS_WorldTransactionResult &result);
+
+    /**
+     * @brief Appends the messages to this user's message log.
+     */
+    void deliverMessages(const std::vector<RS_WorldMessage> &messages);
+
+    /**
+     * @brief Sets the status this user sees. An end status also closes the message log.
+     */
+    void deliverWorldStatus(RSE_WorldStatus status, const std::string &status_info);
+
+    /*****************************************************************
+     * Control exchange methods
      *****************************************************************/
     /**
      * @brief Packs this step, and answers when the engine's memory is free again.
@@ -141,7 +523,7 @@ class RS_WorldRemoteServerSession {
     std::future<bool> recvControl(std::vector<RS_WorldController> &controllers);
 
     /*****************************************************************
-     * Control, called by the io thread
+     * Control pack methods
      *****************************************************************/
     /**
      * @brief Hands the pack waiting to go out over, and returns its place or RS_NULL_INDEX.
@@ -159,7 +541,7 @@ class RS_WorldRemoteServerSession {
     void putRecvPack(const RByte *data, RBigSize size);
 
     /*****************************************************************
-     * Handle calls, called by the io thread
+     * Handle request methods
      *****************************************************************/
     /**
      * @brief Submits one call to the server, or holds it until the client closes its transaction.
@@ -240,14 +622,40 @@ class RS_WorldRemoteServerSession {
     /// This client's codec.
     RS_RemoteControlCodec _codec;
 
-    /// User this client connected as.
-    std::shared_ptr<RS_WorldSupervisorUser> _user;
-
-    /// This user's handle on the world.
-    std::shared_ptr<RS_WorldUserHandle> _handle;
-
     /// Whether the session is still live.
     std::atomic<bool> _is_connected{false};
+
+    //----------------------------------------------------------------
+    // User
+    //----------------------------------------------------------------
+    /// Admits the user and runs every call under its name.
+    RS_WorldModuleWeakReference<RS_WorldSupervisor> _supervisor;
+
+    /// User this client connected as, and what kind it is.
+    std::string _user_name;
+    RSE_WorldUserType _user_type = RSE_WORLD_USER_TYPE_REGULAR;
+
+    /// This user's copy of the world's messages.
+    RS_WorldMessageLog _message_log;
+
+    /// The status of the world as last delivered, and its info.
+    RSE_WorldStatus _world_status = RSE_WORLD_PENDING;
+    std::string _world_status_info;
+    std::mutex _world_status_mutex;
+
+    /// Next transaction id handed out.
+    RBigIndex _next_transaction_id = 0;
+
+    /// The promises of every transaction created and not yet answered, keyed by transaction id,
+    /// one promise per command in command order.
+    std::unordered_map<RBigIndex, std::vector<std::promise<RS_WorldTaskData>>> _pending_promises;
+    std::mutex _pending_promise_mutex;
+
+    /// Transaction between beginModificationTransaction() and endModificationTransaction().
+    std::unique_ptr<RS_WorldTransaction> _open_transaction;
+
+    /// Held from begin to end, and by every modification, so a transaction is one thread's.
+    std::recursive_mutex _open_transaction_mutex;
 
     //----------------------------------------------------------------
     // Buffer management
@@ -335,6 +743,52 @@ class RS_WorldRemoteServerSession {
      *        is overwritten is the oldest of what nobody read yet.
      */
     static RIndex _takeWritablePackIndex(Pack (&packs)[2]);
+
+    /*****************************************************************
+     * User
+     *****************************************************************/
+    /**
+     * @brief A new empty transaction under an id of this user's own.
+     */
+    RS_WorldTransaction _createTransaction();
+
+    /**
+     * @brief Appends a command to the transaction and returns the task that answers it.
+     */
+    RS_WorldTask _addCommand(RS_WorldTransaction &transaction, RS_WorldCommand command);
+
+    /**
+     * @brief Hands the transaction to the supervisor as this user. Every task it owes is answered
+     *        once the result is delivered, or at once when the supervisor is gone.
+     */
+    void _submitTransaction(RS_WorldTransaction transaction);
+
+    /**
+     * @brief Appends the command to the open transaction, or submits it as a transaction of its
+     *        own, and returns its task.
+     */
+    RS_WorldTask _queueCommand(RSE_WorldCommandType type, RS_Any argument);
+
+    /**
+     * @brief Takes the promises of a transaction out of the table, empty when it has none.
+     */
+    std::vector<std::promise<RS_WorldTaskData>> _takePendingPromises(RBigIndex transaction_id);
+
+    /**
+     * @brief Returns the characterization variant of the name's kind, empty when the world is not
+     *        live.
+     */
+    RS_Any _findCharacterization(RSE_WorldRSCType rsc_type, const std::string &name);
+
+    /**
+     * @brief Returns the global id of the name, RS_NULL_INDEX when absent.
+     */
+    RGid _findCharacterizationGID(RSE_WorldRSCType rsc_type, const std::string &name);
+
+    /**
+     * @brief Returns the name of a global id of the kind, empty when absent.
+     */
+    std::string _findCharacterizationName(RSE_WorldRSCType rsc_type, RGid gid);
 };
 
 }  // namespace rise

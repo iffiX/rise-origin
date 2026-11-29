@@ -148,7 +148,7 @@ def test_a_component_finds_an_entity_it_did_not_make():
     try:
         handle = _add_component(session, "watcher")
         gid = handle.find_entity_gid("cube")
-        assert gid != rs.RS_NULL_INDEX
+        assert gid != rs.RS_NULL_GID
         assert handle.find_entity_name(gid) == "cube"
         assert handle.find_entity("cube") is not None
     finally:

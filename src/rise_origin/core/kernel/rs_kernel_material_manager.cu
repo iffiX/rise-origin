@@ -78,6 +78,8 @@ void RS_KernelMaterialManager::commit() {
 
     if (_is_tables_dirty) {
         _resizeKernelTablesData(_pending_table_dim);
+        for (RIndex wid : _reset_material_wids) _resetKernelTableRowData(wid);
+        _reset_material_wids.clear();
         // Reapply every pair property over the resized tables.
         for (auto& [key, props_map] : _material_pair_properties) {
             // Note: Structured bindings cannot be captured by a lambda
@@ -117,12 +119,13 @@ void RS_KernelMaterialManager::commit() {
 }
 
 void RS_KernelMaterialManager::rollback() {
+    _reset_material_wids.clear();
     // Added names first, since a retired entry may share its name with one added after it. A
     // material's properties were added after it, so they are gone by the time it is reached.
     for (auto it = _added_names.rbegin(); it != _added_names.rend(); ++it) {
         const string& name = *it;
         if (auto m_it = _material_registrations.find(name); m_it != _material_registrations.end()) {
-            _eraseMaterial(m_it->second.gid());
+            _eraseMaterial(m_it->second.wid());
             _material_registrations.erase(m_it);
         } else if (_unary_property_name_to_loc.count(name) > 0) {
             _takeUnaryProperty(name);
@@ -135,14 +138,13 @@ void RS_KernelMaterialManager::rollback() {
     // Newest first, so a property lands back at the slot it left.
     for (auto it = _retired_unary_properties.rbegin(); it != _retired_unary_properties.rend();
          ++it) {
-        auto& props_of_type = _material_unary_properties[it->material_gid][it->type];
+        auto& props_of_type = _material_unary_properties[it->material_wid][it->type];
         props_of_type.insert(
             props_of_type.begin() + RS_MIN(it->index, props_of_type.size()), it->property
         );
         string name;
         it->property.visit([&](auto& p) { name = p.name; });
-        it->registration.unretire();
-        _unary_property_name_to_loc.emplace(name, std::make_pair(it->material_gid, it->type));
+        _unary_property_name_to_loc.emplace(name, std::make_pair(it->material_wid, it->type));
         _material_property_registrations.emplace(name, std::move(it->registration));
     }
     _retired_unary_properties.clear();
@@ -151,20 +153,17 @@ void RS_KernelMaterialManager::rollback() {
         _material_pair_properties[it->key].emplace(it->type, it->property);
         string name;
         it->property.visit([&](auto& p) { name = p.name; });
-        it->registration.unretire();
         _pair_property_name_to_loc.emplace(name, std::make_pair(it->key, it->type));
         _material_property_registrations.emplace(name, std::move(it->registration));
         _is_tables_dirty = true;
     }
     _retired_pair_properties.clear();
 
-    for (auto& [material_gid, retired] : _retired_materials) {
-        retired.registration.unretire();
+    for (auto& [material_wid, retired] : _retired_materials) {
         _material_registrations.emplace(
-            _materials.at(material_gid).name, std::move(retired.registration)
+            _materials.at(material_wid).name, std::move(retired.registration)
         );
         for (auto& [name, registration] : retired.property_registrations) {
-            registration.unretire();
             _material_property_registrations.emplace(name, std::move(registration));
         }
         _unary_property_name_to_loc.merge(retired.unary_property_locs);
@@ -173,35 +172,38 @@ void RS_KernelMaterialManager::rollback() {
     _retired_materials.clear();
 }
 
-void RS_KernelMaterialManager::addMaterial(const RSC_Material& material) {
+void RS_KernelMaterialManager::addMaterial(const RSC_Material& material, RGid gid) {
     if (_material_registrations.count(material.name) > 0) {
         RS_THROW(RS_DuplicateException("Material name '{}' already in use", material.name));
     }
 
-    RS_KernelGidRegistration registration(_kernel_manager, RSE_KERNEL_GID_ESSENCE, material.name);
-    const RIndex material_gid = registration.gid();
-    if (material_gid >= RS_WORLD_RSC_MATERIAL_MAX_NUM) {
+    RS_KernelIdRegistration registration(
+        _kernel_manager, RSE_KERNEL_ID_ESSENCE, material.name, gid
+    );
+    const RIndex material_wid = registration.wid();
+    if (material_wid >= RS_WORLD_RSC_MATERIAL_MAX_NUM) {
         RS_THROW(RS_OutOfBoundsException(
             "Material \"{}\" gid {} is over limit {}",
             material.name,
-            material_gid,
+            material_wid,
             RS_WORLD_RSC_MATERIAL_MAX_NUM
         ));
     }
-    _materials[material_gid] = material;
+    _materials[material_wid] = material;
     _material_registrations.emplace(material.name, std::move(registration));
-    _material_use_count[material_gid] = 0;
+    _material_use_count[material_wid] = 0;
 
     // Tables grow to fit this gid at the next commit; the vision slot waits for the first
     // reference.
-    _pending_table_dim = RS_MAX(_pending_table_dim, static_cast<RSize>(material_gid + 1));
+    _pending_table_dim = RS_MAX(_pending_table_dim, static_cast<RSize>(material_wid + 1));
+    if (material_wid < _current_table_dim) _reset_material_wids.push_back(material_wid);
     _is_tables_dirty = true;
     _added_names.push_back(material.name);
 }
 
 RIndex RS_KernelMaterialManager::findMaterial(const string& name) const {
     auto it = _material_registrations.find(name);
-    return it == _material_registrations.end() ? RS_NULL_INDEX : it->second.gid();
+    return it == _material_registrations.end() ? RS_NULL_INDEX : it->second.wid();
 }
 
 RHandle RS_KernelMaterialManager::findVisionMaterialHandle(
@@ -210,15 +212,15 @@ RHandle RS_KernelMaterialManager::findVisionMaterialHandle(
 ) const {
     auto it = _material_registrations.find(name);
     if (it == _material_registrations.end()) return RS_NULL_HANDLE;
-    const RIndex material_gid = it->second.gid();
-    auto sit = _vision_slots.find(material_gid);
+    const RIndex material_wid = it->second.wid();
+    auto sit = _vision_slots.find(material_wid);
     if (sit == _vision_slots.end()) return RS_NULL_HANDLE;
     const RHandle base = sit->second.vision_material_base;
     if (base == RS_NULL_HANDLE || material_optical_name.empty()) return base;
 
     // Resolve the named optical property to its slot within this material's optical list. Only
     // this material's optical properties are searched, so no other material can be reached.
-    auto pit = _material_unary_properties.find(material_gid);
+    auto pit = _material_unary_properties.find(material_wid);
     if (pit == _material_unary_properties.end()) return RS_NULL_HANDLE;
     auto oit =
         pit->second.find(std::type_index(typeid(RSC_MaterialOpticalPropertySimpleMicrofacet)));
@@ -238,37 +240,37 @@ void RS_KernelMaterialManager::removeMaterial(const string& name) {
     if (it == _material_registrations.end()) {
         RS_THROW(RS_NotFoundException("Material '{}' not found", name));
     }
-    const RIndex material_gid = it->second.gid();
+    const RIndex material_wid = it->second.wid();
 
-    if (auto uc_it = _material_use_count.find(material_gid);
+    if (auto uc_it = _material_use_count.find(material_wid);
         uc_it != _material_use_count.end() && uc_it->second > 0) {
         RS_THROW(RS_InvalidOperationException(
-            "Material '{}' is still used by {} structure(s), so the supervisor and the kernel disagree", name, uc_it->second
+            "Material '{}' is still used by {} structure(s), so the supervisor and the kernel "
+            "disagree",
+            name,
+            uc_it->second
         ));
     }
 
     RetiredMaterial retired;
     retired.registration = std::move(it->second);
     _material_registrations.erase(it);
-    _takeMaterialProperties(material_gid, retired);
+    _takeMaterialProperties(material_wid, retired);
 
     // A material added since the last commit() has no device data, so it and its properties go
     // at once; their registrations deregister as retired goes out of scope.
     if (_retractAddedName(name)) {
         for (auto& property : retired.property_registrations) _retractAddedName(property.first);
-        _eraseMaterial(material_gid);
+        _eraseMaterial(material_wid);
         return;
     }
 
-    retired.registration.retire();
-    for (auto& property : retired.property_registrations) property.second.retire();
-
     // A slot only exists if the material was referenced then dereferenced; its device data is
     // freed by the next commit (use_count is 0).
-    if (_vision_slots.count(material_gid) > 0) {
-        _dirty_vision_materials.insert(material_gid);
+    if (_vision_slots.count(material_wid) > 0) {
+        _dirty_vision_materials.insert(material_wid);
     }
-    _retired_materials.emplace(material_gid, std::move(retired));
+    _retired_materials.emplace(material_wid, std::move(retired));
 }
 
 void RS_KernelMaterialManager::referenceMaterial(const string& name) {
@@ -276,14 +278,14 @@ void RS_KernelMaterialManager::referenceMaterial(const string& name) {
     if (it == _material_registrations.end()) {
         RS_THROW(RS_NotFoundException("Material '{}' not found", name));
     }
-    const RIndex material_gid = it->second.gid();
-    RSize& uc = _material_use_count[material_gid];
+    const RIndex material_wid = it->second.wid();
+    RSize& uc = _material_use_count[material_wid];
     uc += 1;
     if (uc == 1) {
         // First reference resolves the optical channels host side; the slot is committed later.
-        _vision_slots.emplace(material_gid, MaterialVisionSlot{});
-        _resolveVisionSlot(material_gid);
-        _dirty_vision_materials.insert(material_gid);
+        _vision_slots.emplace(material_wid, MaterialVisionSlot{});
+        _resolveVisionSlot(material_wid);
+        _dirty_vision_materials.insert(material_wid);
     }
 }
 
@@ -292,8 +294,8 @@ void RS_KernelMaterialManager::dereferenceMaterial(const string& name) {
     if (it == _material_registrations.end()) {
         RS_THROW(RS_NotFoundException("Material '{}' not found", name));
     }
-    const RIndex material_gid = it->second.gid();
-    auto uc_it = _material_use_count.find(material_gid);
+    const RIndex material_wid = it->second.wid();
+    auto uc_it = _material_use_count.find(material_wid);
     if (uc_it == _material_use_count.end() || uc_it->second == 0) {
         RS_LOG(
             _kernel_manager->getLogger(),
@@ -304,16 +306,16 @@ void RS_KernelMaterialManager::dereferenceMaterial(const string& name) {
         return;
     }
     uc_it->second -= 1;
-    if (uc_it->second == 0 && _vision_slots.count(material_gid) > 0) {
+    if (uc_it->second == 0 && _vision_slots.count(material_wid) > 0) {
         // Drop the texture references now so the texture commit sees the lower use_count; the
         // device slots are freed at the next commit.
-        auto& slot = _vision_slots.at(material_gid);
+        auto& slot = _vision_slots.at(material_wid);
         for (auto& optical : slot.opticals) {
             optical.albedo = MaterialVisionTextureReference{};
             optical.roughness_metalness = MaterialVisionTextureReference{};
             optical.emission = MaterialVisionTextureReference{};
         }
-        _dirty_vision_materials.insert(material_gid);
+        _dirty_vision_materials.insert(material_wid);
     }
 }
 
@@ -322,11 +324,11 @@ RSize RS_KernelMaterialManager::getMaterialUseCount(const string& name) const {
     if (it == _material_registrations.end()) {
         RS_THROW(RS_NotFoundException("Material '{}' not found", name));
     }
-    auto uc_it = _material_use_count.find(it->second.gid());
+    auto uc_it = _material_use_count.find(it->second.wid());
     return uc_it == _material_use_count.end() ? 0 : uc_it->second;
 }
 
-void RS_KernelMaterialManager::addMaterialProperty(const UnaryPropertyVariant& property) {
+void RS_KernelMaterialManager::addMaterialProperty(const UnaryPropertyVariant& property, RGid gid) {
     property.visit([&](auto& p) {
         using T = std::decay_t<decltype(p)>;
         const auto& prop_name = p.name;
@@ -338,12 +340,12 @@ void RS_KernelMaterialManager::addMaterialProperty(const UnaryPropertyVariant& p
                 "Material property '{}' references unknown material '{}'", prop_name, mat_ref
             ));
         }
-        const RIndex material_gid = mat_it->second.gid();
+        const RIndex material_wid = mat_it->second.wid();
 
         // Reject property add when the material is already in use. A live vision slot holds one
         // device slot per optical property, so its optical count cannot change under placed voxels.
         const RSize uc =
-            _material_use_count.count(material_gid) ? _material_use_count.at(material_gid) : 0;
+            _material_use_count.count(material_wid) ? _material_use_count.at(material_wid) : 0;
         if (uc > 0) {
             RS_THROW(RS_InvalidOperationException(
                 "Cannot add unary property '{}' on material '{}': material is already in use ({} "
@@ -362,10 +364,11 @@ void RS_KernelMaterialManager::addMaterialProperty(const UnaryPropertyVariant& p
         }
 
         _material_property_registrations.emplace(
-            prop_name, RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_ESSENCE, prop_name)
+            prop_name,
+            RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_ESSENCE, prop_name, gid)
         );
 
-        auto& props_map = _material_unary_properties[material_gid];
+        auto& props_map = _material_unary_properties[material_wid];
         const std::type_index ti{typeid(T)};
         auto type_it = props_map.find(ti);
         const bool has_type = type_it != props_map.end() && !type_it->second.empty();
@@ -404,7 +407,7 @@ void RS_KernelMaterialManager::addMaterialProperty(const UnaryPropertyVariant& p
             ));
         }
         props_map[ti].push_back(property);
-        _unary_property_name_to_loc.emplace(prop_name, std::make_pair(material_gid, ti));
+        _unary_property_name_to_loc.emplace(prop_name, std::make_pair(material_wid, ti));
 
         if constexpr (std::is_same_v<T, RSC_MaterialOpticalPropertySimpleMicrofacet>) {
             // Validate texture references now (textures are registered before essences) so the
@@ -426,16 +429,16 @@ void RS_KernelMaterialManager::addMaterialProperty(const UnaryPropertyVariant& p
                 }
             }
             // Re-resolve the vision slot if the material is currently referenced.
-            if (_vision_slots.count(material_gid) > 0) {
-                _resolveVisionSlot(material_gid);
-                _dirty_vision_materials.insert(material_gid);
+            if (_vision_slots.count(material_wid) > 0) {
+                _resolveVisionSlot(material_wid);
+                _dirty_vision_materials.insert(material_wid);
             }
         }
         _added_names.push_back(prop_name);
     });
 }
 
-void RS_KernelMaterialManager::addMaterialProperty(const PairPropertyVariant& property) {
+void RS_KernelMaterialManager::addMaterialProperty(const PairPropertyVariant& property, RGid gid) {
     property.visit([&](auto& p) {
         using T = std::decay_t<decltype(p)>;
         const auto& prop_name = p.name;
@@ -456,12 +459,12 @@ void RS_KernelMaterialManager::addMaterialProperty(const PairPropertyVariant& pr
                 second_ref
             ));
         }
-        const RIndex a_gid = a_it->second.gid();
-        const RIndex b_gid = b_it->second.gid();
+        const RIndex a_wid = a_it->second.wid();
+        const RIndex b_wid = b_it->second.wid();
 
         // Pair properties are physical; reject if either material is in use.
-        const RSize uc_a = _material_use_count.count(a_gid) ? _material_use_count.at(a_gid) : 0;
-        const RSize uc_b = _material_use_count.count(b_gid) ? _material_use_count.at(b_gid) : 0;
+        const RSize uc_a = _material_use_count.count(a_wid) ? _material_use_count.at(a_wid) : 0;
+        const RSize uc_b = _material_use_count.count(b_wid) ? _material_use_count.at(b_wid) : 0;
         if (uc_a > 0 || uc_b > 0) {
             RS_THROW(RS_InvalidOperationException(
                 "Cannot add pair property '{}' on materials ('{}', '{}'): in use ({} / {} "
@@ -482,10 +485,11 @@ void RS_KernelMaterialManager::addMaterialProperty(const PairPropertyVariant& pr
         }
 
         _material_property_registrations.emplace(
-            prop_name, RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_ESSENCE, prop_name)
+            prop_name,
+            RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_ESSENCE, prop_name, gid)
         );
 
-        const PairKey key = makePairKey(a_gid, b_gid);
+        const PairKey key = makePairKey(a_wid, b_wid);
         auto& props_map = _material_pair_properties[key];
         const std::type_index ti{typeid(T)};
         if (props_map.find(ti) != props_map.end()) {
@@ -518,16 +522,16 @@ bool RS_KernelMaterialManager::isMaterialPropertyBelongTo(
     if (loc_it == _unary_property_name_to_loc.end()) return false;
     auto mat_it = _material_registrations.find(material_name);
     if (mat_it == _material_registrations.end()) return false;
-    return loc_it->second.first == mat_it->second.gid();
+    return loc_it->second.first == mat_it->second.wid();
 }
 
 void RS_KernelMaterialManager::removeMaterialProperty(const string& property_name) {
     if (auto it = _unary_property_name_to_loc.find(property_name);
         it != _unary_property_name_to_loc.end()) {
-        const RIndex material_gid = it->second.first;
+        const RIndex material_wid = it->second.first;
         // Reject property remove when the parent material is in use.
         const RSize uc =
-            _material_use_count.count(material_gid) ? _material_use_count.at(material_gid) : 0;
+            _material_use_count.count(material_wid) ? _material_use_count.at(material_wid) : 0;
         if (uc > 0) {
             RS_THROW(RS_InvalidOperationException(
                 "Cannot remove unary property '{}': parent material is in use ({} reference(s))",
@@ -539,7 +543,6 @@ void RS_KernelMaterialManager::removeMaterialProperty(const string& property_nam
         // A property added since the last commit() goes at once; its registration deregisters
         // as retired goes out of scope.
         if (_retractAddedName(property_name)) return;
-        retired.registration.retire();
         _retired_unary_properties.push_back(std::move(retired));
         return;
     }
@@ -562,7 +565,6 @@ void RS_KernelMaterialManager::removeMaterialProperty(const string& property_nam
         }
         RetiredPairProperty retired = _takePairProperty(property_name);
         if (_retractAddedName(property_name)) return;
-        retired.registration.retire();
         _retired_pair_properties.push_back(std::move(retired));
         // Device 2D-table cell stays until overwritten by a fresh pair property.
         return;
@@ -573,7 +575,7 @@ void RS_KernelMaterialManager::removeMaterialProperty(const string& property_nam
 const rsc::RSC_Material* RS_KernelMaterialManager::getMaterialRSCByName(const string& name) const {
     auto it = _material_registrations.find(name);
     if (it == _material_registrations.end()) return nullptr;
-    auto mit = _materials.find(it->second.gid());
+    auto mit = _materials.find(it->second.wid());
     return mit == _materials.end() ? nullptr : &mit->second;
 }
 
@@ -637,9 +639,9 @@ RS_Any RS_KernelMaterialManager::query(const string& material, const string& pro
         RS_LOG(_kernel_manager->getLogger(), error, "Unknown unary property '{}'.", property);
         return RS_NONE;
     }
-    auto gid_it = _material_registrations.find(material);
-    if (gid_it == _material_registrations.end()) return RS_NONE;
-    auto props_it = _material_unary_properties.find(gid_it->second.gid());
+    auto wid_it = _material_registrations.find(material);
+    if (wid_it == _material_registrations.end()) return RS_NONE;
+    auto props_it = _material_unary_properties.find(wid_it->second.wid());
     if (props_it == _material_unary_properties.end()) return RS_NONE;
     return lut_it->second.query_fn(props_it->second);
 }
@@ -660,7 +662,7 @@ RS_Any RS_KernelMaterialManager::query(
         return RS_NONE;
     }
     auto props_it =
-        _material_pair_properties.find(makePairKey(a_it->second.gid(), b_it->second.gid()));
+        _material_pair_properties.find(makePairKey(a_it->second.wid(), b_it->second.wid()));
     if (props_it == _material_pair_properties.end()) return RS_NONE;
     return lut_it->second.query_fn(props_it->second);
 }
@@ -671,9 +673,9 @@ bool RS_KernelMaterialManager::has(const string& material, const string& propert
         RS_LOG(_kernel_manager->getLogger(), error, "Unknown unary property '{}'.", property);
         return false;
     }
-    auto gid_it = _material_registrations.find(material);
-    if (gid_it == _material_registrations.end()) return false;
-    auto props_it = _material_unary_properties.find(gid_it->second.gid());
+    auto wid_it = _material_registrations.find(material);
+    if (wid_it == _material_registrations.end()) return false;
+    auto props_it = _material_unary_properties.find(wid_it->second.wid());
     if (props_it == _material_unary_properties.end()) return false;
     return lut_it->second.has_fn(props_it->second);
 }
@@ -693,7 +695,7 @@ bool RS_KernelMaterialManager::has(
     if (a_it == _material_registrations.end() || b_it == _material_registrations.end())
         return false;
     auto props_it =
-        _material_pair_properties.find(makePairKey(a_it->second.gid(), b_it->second.gid()));
+        _material_pair_properties.find(makePairKey(a_it->second.wid(), b_it->second.wid()));
     if (props_it == _material_pair_properties.end()) return false;
     return lut_it->second.has_fn(props_it->second);
 }
@@ -859,28 +861,28 @@ bool RS_KernelMaterialManager::_retractAddedName(const string& name) {
     return true;
 }
 
-void RS_KernelMaterialManager::_eraseMaterial(RIndex material_gid) {
-    _material_unary_properties.erase(material_gid);
+void RS_KernelMaterialManager::_eraseMaterial(RIndex material_wid) {
+    _material_unary_properties.erase(material_wid);
     for (auto p_it = _material_pair_properties.begin(); p_it != _material_pair_properties.end();) {
-        if (p_it->first.first == material_gid || p_it->first.second == material_gid) {
+        if (p_it->first.first == material_wid || p_it->first.second == material_wid) {
             p_it = _material_pair_properties.erase(p_it);
         } else {
             ++p_it;
         }
     }
-    _materials.erase(material_gid);
-    _material_use_count.erase(material_gid);
-    _material_is_emissive_at_init.erase(material_gid);
-    // Device 2D-table cells for removed gid are stale but harmless; gid is never reissued.
+    _materials.erase(material_wid);
+    _material_use_count.erase(material_wid);
+    _material_is_emissive_at_init.erase(material_wid);
+    // Device 2D-table cells of a removed wid stay until the wid is reissued; commit resets them.
 }
 
 void RS_KernelMaterialManager::_takeMaterialProperties(
-    RIndex material_gid,
+    RIndex material_wid,
     RetiredMaterial& retired
 ) {
     for (auto p_it = _unary_property_name_to_loc.begin();
          p_it != _unary_property_name_to_loc.end();) {
-        if (p_it->second.first == material_gid) {
+        if (p_it->second.first == material_wid) {
             retired.property_registrations.emplace(
                 p_it->first, std::move(_material_property_registrations.at(p_it->first))
             );
@@ -894,7 +896,7 @@ void RS_KernelMaterialManager::_takeMaterialProperties(
     for (auto p_it = _pair_property_name_to_loc.begin();
          p_it != _pair_property_name_to_loc.end();) {
         const auto& key = p_it->second.first;
-        if (key.first == material_gid || key.second == material_gid) {
+        if (key.first == material_wid || key.second == material_wid) {
             retired.property_registrations.emplace(
                 p_it->first, std::move(_material_property_registrations.at(p_it->first))
             );
@@ -912,9 +914,9 @@ RS_KernelMaterialManager::RetiredUnaryProperty RS_KernelMaterialManager::_takeUn
 ) {
     auto it = _unary_property_name_to_loc.find(property_name);
     RetiredUnaryProperty retired;
-    retired.material_gid = it->second.first;
+    retired.material_wid = it->second.first;
     retired.type = it->second.second;
-    auto& props_map = _material_unary_properties.at(retired.material_gid);
+    auto& props_map = _material_unary_properties.at(retired.material_wid);
     auto& props_of_type = props_map.at(retired.type);
     for (auto vit = props_of_type.begin(); vit != props_of_type.end(); ++vit) {
         bool is_match = false;
@@ -949,14 +951,14 @@ RS_KernelMaterialManager::RetiredPairProperty RS_KernelMaterialManager::_takePai
     return retired;
 }
 
-void RS_KernelMaterialManager::_resolveVisionSlot(RIndex material_gid) {
-    auto slot_it = _vision_slots.find(material_gid);
+void RS_KernelMaterialManager::_resolveVisionSlot(RIndex material_wid) {
+    auto slot_it = _vision_slots.find(material_wid);
     if (slot_it == _vision_slots.end()) return;
     auto& slot = slot_it->second;
 
     // The material's optical properties in registration order (may be absent).
     const std::vector<UnaryPropertyVariant>* opticals = nullptr;
-    if (auto pit = _material_unary_properties.find(material_gid);
+    if (auto pit = _material_unary_properties.find(material_wid);
         pit != _material_unary_properties.end()) {
         if (auto oit = pit->second.find(typeid(RSC_MaterialOpticalPropertySimpleMicrofacet));
             oit != pit->second.end() && !oit->second.empty()) {
@@ -973,15 +975,15 @@ void RS_KernelMaterialManager::_resolveVisionSlot(RIndex material_gid) {
     const bool current_is_emissive = first != nullptr &&
                                      !first->emission_texture_reference.empty() &&
                                      first->emission_radiance > 0;
-    auto init_it = _material_is_emissive_at_init.find(material_gid);
+    auto init_it = _material_is_emissive_at_init.find(material_wid);
     if (init_it == _material_is_emissive_at_init.end()) {
-        _material_is_emissive_at_init.emplace(material_gid, current_is_emissive);
+        _material_is_emissive_at_init.emplace(material_wid, current_is_emissive);
     } else if (init_it->second != current_is_emissive) {
         RS_LOG(
             _kernel_manager->getLogger(),
             error,
             "Cannot change emissive status of material gid {} after first use.",
-            material_gid
+            material_wid
         );
         return;
     }
@@ -1055,14 +1057,14 @@ RS_KernelMaterialManager::_resolveVisionSampleInput(
     return channel;
 }
 
-void RS_KernelMaterialManager::_initKernelVisionSlotData(RIndex material_gid) {
-    auto slot_it = _vision_slots.find(material_gid);
+void RS_KernelMaterialManager::_initKernelVisionSlotData(RIndex material_wid) {
+    auto slot_it = _vision_slots.find(material_wid);
     if (slot_it == _vision_slots.end()) return;
     auto& slot = slot_it->second;
 
     // The material's optical properties in registration order (may be absent).
     const std::vector<UnaryPropertyVariant>* opticals = nullptr;
-    if (auto pit = _material_unary_properties.find(material_gid);
+    if (auto pit = _material_unary_properties.find(material_wid);
         pit != _material_unary_properties.end()) {
         if (auto oit = pit->second.find(typeid(RSC_MaterialOpticalPropertySimpleMicrofacet));
             oit != pit->second.end() && !oit->second.empty()) {
@@ -1079,12 +1081,12 @@ void RS_KernelMaterialManager::_initKernelVisionSlotData(RIndex material_gid) {
         // Allocate the material's device slots on first commit, one per optical property; the
         // pooled offset is stable afterwards.
         if (slot.vision_material_base == RS_NULL_HANDLE) {
-            ctx.host_data->vision_material_layout.add(slot.optical_count, material_gid);
+            ctx.host_data->vision_material_layout.add(slot.optical_count, material_wid);
             ctx.host_data->vision_material_layout.syncDeviceLayout(ctx.vision_material_layout);
             ctx.vision_materials.resize(ctx.host_data->vision_material_layout.capacity());
             slot.vision_material_base =
                 static_cast<RHandle>(ctx.host_data->vision_material_layout.segmentOffset(
-                    ctx.host_data->vision_material_layout.find(material_gid)
+                    ctx.host_data->vision_material_layout.find(material_wid)
                 ));
         }
 
@@ -1113,7 +1115,7 @@ void RS_KernelMaterialManager::_initKernelVisionSlotData(RIndex material_gid) {
                       );
 
             RS_VisionMaterialKeyUnion key_union{0};
-            key_union.vision_material_key.material_gid = material_gid;
+            key_union.vision_material_key.material_wid = material_wid;
             key_union.vision_material_key.optical_mid = static_cast<RIndex>(k);
 
             auto& vm = vms[k];
@@ -1152,7 +1154,7 @@ void RS_KernelMaterialManager::_initKernelVisionSlotData(RIndex material_gid) {
         }
 
         const RSize base = ctx.host_data->vision_material_layout.segmentOffset(
-            ctx.host_data->vision_material_layout.find(material_gid)
+            ctx.host_data->vision_material_layout.find(material_wid)
         );
         ctx.vision_materials.writeSlice(vms.data(), slot.optical_count, base);
 
@@ -1161,11 +1163,11 @@ void RS_KernelMaterialManager::_initKernelVisionSlotData(RIndex material_gid) {
     });
 }
 
-void RS_KernelMaterialManager::_freeKernelVisionSlotData(RIndex material_gid) {
+void RS_KernelMaterialManager::_freeKernelVisionSlotData(RIndex material_wid) {
     castKernelPtrAndCall(&_kernel_manager->kernel, [&](auto k_ptr) {
         auto& ctx = k_ptr->ctx;
         ctx.host_data->vision_material_layout.remove(
-            ctx.host_data->vision_material_layout.find(material_gid)
+            ctx.host_data->vision_material_layout.find(material_wid)
         );
         ctx.host_data->vision_material_layout.syncDeviceLayout(ctx.vision_material_layout);
         ctx.vision_materials.resize(ctx.host_data->vision_material_layout.capacity());
@@ -1232,6 +1234,18 @@ void RS_KernelMaterialManager::_resizeKernelTablesData(RSize material_count) {
         // Context data is modified, needs to update kernel.
         _kernel_manager->markKernelModified();
     });
+}
+
+void RS_KernelMaterialManager::_resetKernelTableRowData(RIndex material_wid) {
+    RSC_MaterialPairPropertyCoulombFriction friction;
+    friction.u_static = _default_u_static;
+    friction.u_dynamic = _default_u_dynamic;
+    RSC_MaterialPairPropertyRestitution restitution;
+    restitution.restitution = _default_restitution;
+    for (const auto& [other_wid, material] : _materials) {
+        _updateKernelCoulombFrictionData(material_wid, other_wid, friction);
+        _updateKernelRestitutionData(material_wid, other_wid, restitution);
+    }
 }
 
 void RS_KernelMaterialManager::_updateKernelCoulombFrictionData(

@@ -57,7 +57,7 @@ struct RS_WorldMessage {
  * @brief Task result carrying the gid a world add operation assigned.
  */
 struct RS_WorldTaskDataCreated {
-    RIndex gid = RS_NULL_INDEX;
+    RGid gid = RS_NULL_GID;
     std::string name;
 };
 
@@ -171,7 +171,7 @@ class RS_WorldTask {
  * throws, so a refusal comes back as a failed task carrying its reason: the world is not running,
  * the characterization is invalid, the name is already taken, the name is one this handle does not
  * hold, the name is one nobody holds. A finder by name throws RS_NotFoundException, while a finder
- * for a gid or for the name behind a gid answers with RS_NULL_INDEX or an empty string.
+ * for a gid or for the name behind a gid answers with RS_NULL_GID or an empty string.
  *
  * A call that reads or drives the world waits for it to start running, and one made after it ended
  * answers empty rather than waiting.
@@ -414,14 +414,14 @@ class RS_WorldHandle {
     virtual rsc::RSC_ResourceVariant findResource(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a resource name to its global id, or RS_NULL_INDEX if absent.
+     * @brief Resolve a resource name to its global id, or RS_NULL_GID if absent.
      */
-    virtual RIndex findResourceGID(const std::string& name) = 0;
+    virtual RGid findResourceGID(const std::string& name) = 0;
 
     /**
      * @brief Resolve a global id to its resource name, or empty if absent.
      */
-    virtual std::string findResourceName(RIndex gid) = 0;
+    virtual std::string findResourceName(RGid gid) = 0;
 
     /*****************************************************************
      * Essence
@@ -451,14 +451,14 @@ class RS_WorldHandle {
     virtual rsc::RSC_EssenceVariant findEssence(const std::string& name) = 0;
 
     /**
-     * @brief Resolve an essence name to its global id, or RS_NULL_INDEX if absent.
+     * @brief Resolve an essence name to its global id, or RS_NULL_GID if absent.
      */
-    virtual RIndex findEssenceGID(const std::string& name) = 0;
+    virtual RGid findEssenceGID(const std::string& name) = 0;
 
     /**
      * @brief Resolve a global id to its essence name, or empty if absent.
      */
-    virtual std::string findEssenceName(RIndex gid) = 0;
+    virtual std::string findEssenceName(RGid gid) = 0;
 
     /*****************************************************************
      * Entity
@@ -498,14 +498,14 @@ class RS_WorldHandle {
     virtual rsc::RSC_EntityVariant findEntity(const std::string& name) = 0;
 
     /**
-     * @brief Resolve an entity name to its global id, or RS_NULL_INDEX if absent.
+     * @brief Resolve an entity name to its global id, or RS_NULL_GID if absent.
      */
-    virtual RIndex findEntityGID(const std::string& name) = 0;
+    virtual RGid findEntityGID(const std::string& name) = 0;
 
     /**
      * @brief Resolve a global id to its entity name, or empty if absent.
      */
-    virtual std::string findEntityName(RIndex gid) = 0;
+    virtual std::string findEntityName(RGid gid) = 0;
 
     /*****************************************************************
      * Record
@@ -529,14 +529,14 @@ class RS_WorldHandle {
     virtual rsc::RSC_RecordVariant findRecord(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a record name to its global id, or RS_NULL_INDEX if absent.
+     * @brief Resolve a record name to its global id, or RS_NULL_GID if absent.
      */
-    virtual RIndex findRecordGID(const std::string& name) = 0;
+    virtual RGid findRecordGID(const std::string& name) = 0;
 
     /**
      * @brief Resolve a global id to its record name, or empty if absent.
      */
-    virtual std::string findRecordName(RIndex gid) = 0;
+    virtual std::string findRecordName(RGid gid) = 0;
 
     /*****************************************************************
      * Signal
@@ -560,14 +560,14 @@ class RS_WorldHandle {
     virtual rsc::RSC_SignalVariant findSignal(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a signal name to its global id, or RS_NULL_INDEX if absent.
+     * @brief Resolve a signal name to its global id, or RS_NULL_GID if absent.
      */
-    virtual RIndex findSignalGID(const std::string& name) = 0;
+    virtual RGid findSignalGID(const std::string& name) = 0;
 
     /**
      * @brief Resolve a global id to its signal name, or empty if absent.
      */
-    virtual std::string findSignalName(RIndex gid) = 0;
+    virtual std::string findSignalName(RGid gid) = 0;
 
     /*****************************************************************
      * Recorder
@@ -591,14 +591,14 @@ class RS_WorldHandle {
     virtual rsc::RSC_RecorderVariant findRecorder(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a recorder name to its global id, or RS_NULL_INDEX if absent.
+     * @brief Resolve a recorder name to its global id, or RS_NULL_GID if absent.
      */
-    virtual RIndex findRecorderGID(const std::string& name) = 0;
+    virtual RGid findRecorderGID(const std::string& name) = 0;
 
     /**
      * @brief Resolve a global id to its recorder name, or empty if absent.
      */
-    virtual std::string findRecorderName(RIndex gid) = 0;
+    virtual std::string findRecorderName(RGid gid) = 0;
 
     /*****************************************************************
      * Controller
@@ -622,14 +622,14 @@ class RS_WorldHandle {
     virtual rsc::RSC_ControllerVariant findController(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a controller name to its global id, or RS_NULL_INDEX if absent.
+     * @brief Resolve a controller name to its global id, or RS_NULL_GID if absent.
      */
-    virtual RIndex findControllerGID(const std::string& name) = 0;
+    virtual RGid findControllerGID(const std::string& name) = 0;
 
     /**
      * @brief Resolve a global id to its controller name, or empty if absent.
      */
-    virtual std::string findControllerName(RIndex gid) = 0;
+    virtual std::string findControllerName(RGid gid) = 0;
 };
 
 }  // namespace rise

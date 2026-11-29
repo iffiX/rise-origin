@@ -4,9 +4,9 @@
 #ifndef RS_CONSTRAINT_M_H
 #define RS_CONSTRAINT_M_H
 
-#include "rise_origin/utils/rs_def.h"
 #include "rise_origin/utils/math/rs_mat.h"
 #include "rise_origin/utils/math/rs_vec.h"
+#include "rise_origin/utils/rs_def.h"
 
 namespace rise {
 
@@ -88,7 +88,7 @@ class RS_ConstraintJointMem {
     RHandle structure_signal = RS_NULL_HANDLE;
 
     /// Structure gid of this constraint joint
-    RIndex structure_gid = RS_NULL_INDEX;
+    RIndex structure_wid = RS_NULL_INDEX;
 
     /// Structure scope ID of the constraint
     RIndex sid = RS_NULL_INDEX;
@@ -243,7 +243,7 @@ class RS_ConstraintJointMem {
         type(constraint_joint_mem_type),                        \
         field(state),                                           \
         field(structure_signal),                                \
-        field(structure_gid),                                   \
+        field(structure_wid),                                   \
         field(sid),                                             \
         field(joint_sid),                                       \
         field(motor_sid),                                       \

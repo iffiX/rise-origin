@@ -34,7 +34,7 @@ struct RS_IntersectRegionMem {
      * Pre-set attributes
      */
     /// Global id of the owning record.
-    RIndex gid = RS_NULL_INDEX;
+    RIndex wid = RS_NULL_INDEX;
 
     /// Region shape discriminator.
     RSE_IntersectRegionType type = RSE_INTERSECT_REGION_CUBOID;
@@ -72,7 +72,7 @@ struct RS_IntersectRegionMem {
  */
 struct RS_IntersectRegionObjectIdentifier {
     /// Global id of the owning record (stable across BVH rebuilds).
-    RIndex record_gid = RS_NULL_INDEX;
+    RIndex record_wid = RS_NULL_INDEX;
 
     /// Region shape discriminator.
     RSE_IntersectRegionType type = RSE_INTERSECT_REGION_CUBOID;
@@ -113,13 +113,13 @@ struct RS_IntersectRegionObjectIdentifier {
     }
 
     bool operator==(const RS_IntersectRegionObjectIdentifier& other) const {
-        return record_gid == other.record_gid;
+        return record_wid == other.record_wid;
     }
 };
 
 struct RS_IntersectRegionObjectIdentifierHostHasher {
     std::size_t operator()(const RS_IntersectRegionObjectIdentifier& identifier) const {
-        return std::hash<RIndex>()(identifier.record_gid);
+        return std::hash<RIndex>()(identifier.record_wid);
     }
 };
 
@@ -129,18 +129,18 @@ using RS_IntersectRegionBVH = device::RS_BVHBase<
     RS_IntersectRegionObjectIdentifierHostHasher>;
 
 /**
- * @brief One emitted membership fact: structure `structure_gid` has a voxel inside record
- * `record_gid`. Packed record-gid-major so a sorted run of pairs is contiguous per region.
+ * @brief One emitted membership fact: structure `structure_wid` has a voxel inside record
+ * `record_wid`. Packed record-wid-major so a sorted run of pairs is contiguous per region.
  */
 struct RS_IntersectRegionPair {
-    RIndex record_gid = RS_NULL_INDEX;
-    RIndex structure_gid = RS_NULL_INDEX;
+    RIndex record_wid = RS_NULL_INDEX;
+    RIndex structure_wid = RS_NULL_INDEX;
 
     /// The voxel center minus the region center, in world coords.
     RVec3f closest_relative_offset = RVec3f::zero();
 
     HOST_DEVICE_INLINE_QUALIFIER RBigIndex key() const {
-        return (static_cast<RBigIndex>(record_gid) << 32) | static_cast<RBigIndex>(structure_gid);
+        return (static_cast<RBigIndex>(record_wid) << 32) | static_cast<RBigIndex>(structure_wid);
     }
 };
 
@@ -167,7 +167,7 @@ struct RS_IntersectRegionSortKeyLess {
 
 REFL_AUTO(
     type(rise::logic::RS_IntersectRegionMem),
-    field(gid),
+    field(wid),
     field(type),
     field(rigid_body_sid),
     field(half_size),

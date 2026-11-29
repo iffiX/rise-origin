@@ -15,18 +15,15 @@ using namespace rise::device;
 namespace rise {
 RS_KernelRaySensorManager::RS_KernelRaySensorManager(
     RS_KernelManager* kernel_manager,
-    const SupportedRSC& ray_sensor_rsc
+    const SupportedRSC& ray_sensor_rsc,
+    RGid gid
 )
     : _kernel_manager(kernel_manager), _rsc(ray_sensor_rsc) {
     _scoped_device_provider =
         std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
     auto entity_name = _rsc.visit([](auto& s) -> std::string { return s.name; });
     _entity_registration =
-        RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_ENTITY, entity_name);
-    _record_registration =
-        RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_RECORD, entity_name + ":record");
-    _signal_registration =
-        RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_SIGNAL, entity_name + ":signal");
+        RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_ENTITY, entity_name, gid);
 
     auto memory_provider = _scoped_device_provider.get();
     auto buffer_frame_num = _kernel_manager->getKernelRecordBufferFrameNum();
@@ -60,13 +57,13 @@ RS_KernelRaySensorManager::RS_KernelRaySensorManager(
         _ray_sensor_rb_position = structure_manager.getRigidBodyPositionFromRelativeAnchor(
             linked.body_sid, rigid_body_sid, linked.relative_anchor
         );
-        auto& body_rsc =
-            structure_manager.getRSC().as<rsc::RSC_StructureVoxel>().bodies[linked.body_sid];
         _ray_sensor_rb_orientation =
-            body_rsc.relative_orientation.inverse() * linked.relative_orientation;
+            structure_manager.getBodyRelativeOrientation(linked.body_sid).inverse() *
+            linked.relative_orientation;
 
         // Reference the structure so it cannot be removed while this sensor is alive.
-        _structure_gid = structure_manager.getEntityGid();
+        _structure_wid = structure_manager.getWid();
+        _structure_gid = structure_manager.getGid();
     } else {
         auto& free = _rsc.as<RSC_RaySensorFree>();
         _origin_position = free.origin_position;
@@ -118,18 +115,6 @@ void RS_KernelRaySensorManager::decommit() {
         _kernel_manager->exitKernelDataCriticalZone();
         _is_kernel_data_inited = false;
     }
-}
-
-void RS_KernelRaySensorManager::retire() {
-    _entity_registration.retire();
-    _record_registration.retire();
-    _signal_registration.retire();
-}
-
-void RS_KernelRaySensorManager::unretire() {
-    _entity_registration.unretire();
-    _record_registration.unretire();
-    _signal_registration.unretire();
 }
 
 void RS_KernelRaySensorManager::freeze() {
@@ -260,24 +245,22 @@ std::string RS_KernelRaySensorManager::getSignalControllerName() const {
     return _rsc.visit([](auto& s) -> std::string { return s.signal->source_controller_reference; });
 }
 
-RIndex RS_KernelRaySensorManager::getEntityGid() const { return _entity_registration.gid(); }
-
-RIndex RS_KernelRaySensorManager::getRecordGid() const { return _record_registration.gid(); }
-
-RIndex RS_KernelRaySensorManager::getSignalGid() const { return _signal_registration.gid(); }
+RIndex RS_KernelRaySensorManager::getWid() const { return _entity_registration.wid(); }
+RGid RS_KernelRaySensorManager::getGid() const { return _entity_registration.gid(); }
 
 std::string RS_KernelRaySensorManager::getStructureName() const {
     if (!_rsc.is<RSC_RaySensorRigidBodyLinked>()) return "";
     return _rsc.as<RSC_RaySensorRigidBodyLinked>().structure_name;
 }
 
-RIndex RS_KernelRaySensorManager::getStructureGid() const {
+RIndex RS_KernelRaySensorManager::getStructureWid() const {
     if (!_rsc.is<RSC_RaySensorRigidBodyLinked>()) return RS_NULL_INDEX;
-    return _structure_gid;
+    return _structure_wid;
 }
 
-const RS_KernelRaySensorManager::SupportedRSC& RS_KernelRaySensorManager::getRSC() const {
-    return _rsc;
+RGid RS_KernelRaySensorManager::getStructureGid() const {
+    if (!_rsc.is<RSC_RaySensorRigidBodyLinked>()) return RS_NULL_GID;
+    return _structure_gid;
 }
 
 void RS_KernelRaySensorManager::_initKernelData() {
@@ -289,7 +272,7 @@ void RS_KernelRaySensorManager::_initKernelData() {
         using RaySensorMemType = RS_RaySensorMem<ContextType::FloatMemAccuracy>;
 
         RaySensorMemType sensor;
-        sensor.gid = _entity_registration.gid();
+        sensor.wid = _entity_registration.wid();
         sensor.ray_num = _ray_num;
         sensor.max_range = _max_range;
 
@@ -314,30 +297,30 @@ void RS_KernelRaySensorManager::_initKernelData() {
         state.ray_sensor_state.has_velocity = record_rsc.has_velocity;
         sensor.state = state.ray_sensor_state_packed;
 
-        RIndex segment_gid = _entity_registration.gid();
+        RIndex segment_wid = _entity_registration.wid();
         RSize rn = _ray_num;
 
         // Update host layout.
-        ctx.host_data->ray_sensor_layout.add(1, segment_gid);
-        ctx.host_data->ray_sensor_ray_layout.add(rn, segment_gid);
-        ctx.host_data->ray_sensor_record_layout.add(1, segment_gid);
-        ctx.host_data->ray_sensor_hit_record_layout.add(record_rsc.has_hit ? rn : 0, segment_gid);
+        ctx.host_data->ray_sensor_layout.add(1, segment_wid);
+        ctx.host_data->ray_sensor_ray_layout.add(rn, segment_wid);
+        ctx.host_data->ray_sensor_record_layout.add(1, segment_wid);
+        ctx.host_data->ray_sensor_hit_record_layout.add(record_rsc.has_hit ? rn : 0, segment_wid);
         ctx.host_data->ray_sensor_entity_info_record_layout.add(
-            record_rsc.has_entity_info ? rn : 0, segment_gid
+            record_rsc.has_entity_info ? rn : 0, segment_wid
         );
         ctx.host_data->ray_sensor_entity_detail_record_layout.add(
-            record_rsc.has_entity_detail ? rn : 0, segment_gid
+            record_rsc.has_entity_detail ? rn : 0, segment_wid
         );
         ctx.host_data->ray_sensor_material_record_layout.add(
-            record_rsc.has_material ? rn : 0, segment_gid
+            record_rsc.has_material ? rn : 0, segment_wid
         );
         ctx.host_data->ray_sensor_normal_record_layout.add(
-            record_rsc.has_normal ? rn : 0, segment_gid
+            record_rsc.has_normal ? rn : 0, segment_wid
         );
         ctx.host_data->ray_sensor_velocity_record_layout.add(
-            record_rsc.has_velocity ? rn : 0, segment_gid
+            record_rsc.has_velocity ? rn : 0, segment_wid
         );
-        ctx.host_data->ray_sensor_state_record_layout.add(1, segment_gid);
+        ctx.host_data->ray_sensor_state_record_layout.add(1, segment_wid);
 
         // Update device layout.
         ctx.host_data->ray_sensor_layout.syncDeviceLayout(ctx.ray_sensor_layout);
@@ -395,7 +378,7 @@ void RS_KernelRaySensorManager::_initKernelData() {
                     {1},
                     ctx.ray_sensors.size() - 1,
                     ctx.host_data->structure_rigid_body_layout.segmentOffset(
-                        ctx.host_data->structure_rigid_body_layout.find(_structure_gid)
+                        ctx.host_data->structure_rigid_body_layout.find(_structure_wid)
                     )
                 );
             });
@@ -413,8 +396,8 @@ void RS_KernelRaySensorManager::_freeKernelData() {
         _kernel_manager->getDeviceProvider()->sync();
 
         // Remove data from device
-        RIndex segment_gid = _entity_registration.gid();
-        RIndex sensor_index = ctx.host_data->ray_sensor_layout.find(segment_gid);
+        RIndex segment_wid = _entity_registration.wid();
+        RIndex sensor_index = ctx.host_data->ray_sensor_layout.find(segment_wid);
         ctx.ray_sensors.erase(sensor_index);
         ctx.ray_sensor_records.erase(sensor_index);
         ctx.ray_sensor_recorder_buffers.erase(sensor_index);
@@ -422,33 +405,33 @@ void RS_KernelRaySensorManager::_freeKernelData() {
         ctx.ray_sensor_directions.erase(sensor_index);
 
         // Update host layout
-        ctx.host_data->ray_sensor_layout.remove(ctx.host_data->ray_sensor_layout.find(segment_gid));
+        ctx.host_data->ray_sensor_layout.remove(ctx.host_data->ray_sensor_layout.find(segment_wid));
         ctx.host_data->ray_sensor_ray_layout.remove(
-            ctx.host_data->ray_sensor_ray_layout.find(segment_gid)
+            ctx.host_data->ray_sensor_ray_layout.find(segment_wid)
         );
         ctx.host_data->ray_sensor_record_layout.remove(
-            ctx.host_data->ray_sensor_record_layout.find(segment_gid)
+            ctx.host_data->ray_sensor_record_layout.find(segment_wid)
         );
         ctx.host_data->ray_sensor_hit_record_layout.remove(
-            ctx.host_data->ray_sensor_hit_record_layout.find(segment_gid)
+            ctx.host_data->ray_sensor_hit_record_layout.find(segment_wid)
         );
         ctx.host_data->ray_sensor_entity_info_record_layout.remove(
-            ctx.host_data->ray_sensor_entity_info_record_layout.find(segment_gid)
+            ctx.host_data->ray_sensor_entity_info_record_layout.find(segment_wid)
         );
         ctx.host_data->ray_sensor_entity_detail_record_layout.remove(
-            ctx.host_data->ray_sensor_entity_detail_record_layout.find(segment_gid)
+            ctx.host_data->ray_sensor_entity_detail_record_layout.find(segment_wid)
         );
         ctx.host_data->ray_sensor_material_record_layout.remove(
-            ctx.host_data->ray_sensor_material_record_layout.find(segment_gid)
+            ctx.host_data->ray_sensor_material_record_layout.find(segment_wid)
         );
         ctx.host_data->ray_sensor_normal_record_layout.remove(
-            ctx.host_data->ray_sensor_normal_record_layout.find(segment_gid)
+            ctx.host_data->ray_sensor_normal_record_layout.find(segment_wid)
         );
         ctx.host_data->ray_sensor_velocity_record_layout.remove(
-            ctx.host_data->ray_sensor_velocity_record_layout.find(segment_gid)
+            ctx.host_data->ray_sensor_velocity_record_layout.find(segment_wid)
         );
         ctx.host_data->ray_sensor_state_record_layout.remove(
-            ctx.host_data->ray_sensor_state_record_layout.find(segment_gid)
+            ctx.host_data->ray_sensor_state_record_layout.find(segment_wid)
         );
 
         // Update device layout
@@ -501,11 +484,11 @@ void RS_KernelRaySensorManager::_initKernelSignalData() {
     castKernelPtrAndCall(&_kernel_manager->kernel, [&](auto k_ptr) {
         auto& ctx = k_ptr->ctx;
 
-        ctx.host_data->ray_sensor_signal_layout.add(1, _entity_registration.gid());
+        ctx.host_data->ray_sensor_signal_layout.add(1, _entity_registration.wid());
         ctx.host_data->ray_sensor_signal_layout.syncDeviceLayout(ctx.ray_sensor_signal_layout);
         ctx.ray_sensor_signals.resize({ctx.host_data->ray_sensor_signal_layout.capacity()});
         _ray_sensor_signal = ctx.host_data->ray_sensor_signal_layout.segmentOffset(
-            ctx.host_data->ray_sensor_signal_layout.find(_entity_registration.gid())
+            ctx.host_data->ray_sensor_signal_layout.find(_entity_registration.wid())
         );
         RS_RaySensorSignalMem signal_mem;
         signal_mem.signal = _device_signal;
@@ -521,7 +504,7 @@ void RS_KernelRaySensorManager::_freeKernelSignalData() {
         auto& ctx = k_ptr->ctx;
 
         RIndex signal_index =
-            ctx.host_data->ray_sensor_signal_layout.find(_entity_registration.gid());
+            ctx.host_data->ray_sensor_signal_layout.find(_entity_registration.wid());
         ctx.host_data->ray_sensor_signal_layout.remove(signal_index);
         ctx.host_data->ray_sensor_signal_layout.syncDeviceLayout(ctx.ray_sensor_signal_layout);
         ctx.ray_sensor_signals.resize({ctx.host_data->ray_sensor_signal_layout.capacity()});
@@ -541,35 +524,35 @@ void RS_KernelRaySensorManager::_freezeKernelData(bool is_freeze) {
         // Toggle every ray sensor layout so trace launches skip the sensor while frozen; the
         // last record is never overwritten, so it holds the last frame.
         bool is_active = !is_freeze;
-        RIndex segment_gid = _entity_registration.gid();
-        RIndex sensor_index = ctx.host_data->ray_sensor_layout.find(segment_gid);
+        RIndex segment_wid = _entity_registration.wid();
+        RIndex sensor_index = ctx.host_data->ray_sensor_layout.find(segment_wid);
         ctx.host_data->ray_sensor_layout.setSegmentIsActive(sensor_index, is_active);
         ctx.host_data->ray_sensor_ray_layout.setSegmentIsActive(
-            ctx.host_data->ray_sensor_ray_layout.find(segment_gid), is_active
+            ctx.host_data->ray_sensor_ray_layout.find(segment_wid), is_active
         );
         ctx.host_data->ray_sensor_record_layout.setSegmentIsActive(
-            ctx.host_data->ray_sensor_record_layout.find(segment_gid), is_active
+            ctx.host_data->ray_sensor_record_layout.find(segment_wid), is_active
         );
         ctx.host_data->ray_sensor_hit_record_layout.setSegmentIsActive(
-            ctx.host_data->ray_sensor_hit_record_layout.find(segment_gid), is_active
+            ctx.host_data->ray_sensor_hit_record_layout.find(segment_wid), is_active
         );
         ctx.host_data->ray_sensor_entity_info_record_layout.setSegmentIsActive(
-            ctx.host_data->ray_sensor_entity_info_record_layout.find(segment_gid), is_active
+            ctx.host_data->ray_sensor_entity_info_record_layout.find(segment_wid), is_active
         );
         ctx.host_data->ray_sensor_entity_detail_record_layout.setSegmentIsActive(
-            ctx.host_data->ray_sensor_entity_detail_record_layout.find(segment_gid), is_active
+            ctx.host_data->ray_sensor_entity_detail_record_layout.find(segment_wid), is_active
         );
         ctx.host_data->ray_sensor_material_record_layout.setSegmentIsActive(
-            ctx.host_data->ray_sensor_material_record_layout.find(segment_gid), is_active
+            ctx.host_data->ray_sensor_material_record_layout.find(segment_wid), is_active
         );
         ctx.host_data->ray_sensor_normal_record_layout.setSegmentIsActive(
-            ctx.host_data->ray_sensor_normal_record_layout.find(segment_gid), is_active
+            ctx.host_data->ray_sensor_normal_record_layout.find(segment_wid), is_active
         );
         ctx.host_data->ray_sensor_velocity_record_layout.setSegmentIsActive(
-            ctx.host_data->ray_sensor_velocity_record_layout.find(segment_gid), is_active
+            ctx.host_data->ray_sensor_velocity_record_layout.find(segment_wid), is_active
         );
         ctx.host_data->ray_sensor_state_record_layout.setSegmentIsActive(
-            ctx.host_data->ray_sensor_state_record_layout.find(segment_gid), is_active
+            ctx.host_data->ray_sensor_state_record_layout.find(segment_wid), is_active
         );
 
         ctx.host_data->ray_sensor_layout.syncDeviceLayout(ctx.ray_sensor_layout);
@@ -599,7 +582,7 @@ void RS_KernelRaySensorManager::_freezeKernelData(bool is_freeze) {
 
         if (hasControllerSignal()) {
             ctx.host_data->ray_sensor_signal_layout.setSegmentIsActive(
-                ctx.host_data->ray_sensor_signal_layout.find(_entity_registration.gid()), is_active
+                ctx.host_data->ray_sensor_signal_layout.find(_entity_registration.wid()), is_active
             );
             ctx.host_data->ray_sensor_signal_layout.syncDeviceLayout(ctx.ray_sensor_signal_layout);
         }

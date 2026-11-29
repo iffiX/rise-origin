@@ -470,13 +470,7 @@ class RS_Scan {
         if (mem_provider->device.type == RSE_DEVICE_TYPE_CUDA) {
             size_t temp_size = 0;
             cub::DeviceScan::ExclusiveScan(
-                static_cast<void*>(nullptr),
-                temp_size,
-                in_ptr,
-                out_ptr,
-                scan_op,
-                init_value,
-                in_len
+                static_cast<void*>(nullptr), temp_size, in_ptr, out_ptr, scan_op, init_value, in_len
             );
             _ensureScanBuffer(temp_size);
             castProviderPtrAndCall(mem_provider, [&](auto* p_ptr) {
@@ -586,9 +580,7 @@ class RS_Scan {
         RS_DATA_ASSERT_ARGUMENT(
             in_data.size() == out_data.size(), "Sizes must match for in_data and out_data."
         );
-        inclusiveScan<InputType, OutputType>(
-            in_data.data, out_data.data, in_data.size(), scan_op
-        );
+        inclusiveScan<InputType, OutputType>(in_data.data, out_data.data, in_data.size(), scan_op);
     }
 
     /**

@@ -4,6 +4,7 @@
 #ifndef RS_STRING_H
 #define RS_STRING_H
 
+#include <array>
 #include <regex>
 #include <string>
 #include <string_view>

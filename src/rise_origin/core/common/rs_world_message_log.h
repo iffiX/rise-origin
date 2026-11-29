@@ -40,6 +40,13 @@ class RS_WorldMessageLog {
     void postMessage(RSE_WorldMessageLevel level, std::string text);
 
     /**
+     * @brief Append a message delivered from another log, keeping its time and level, under an
+     *        index of this log, and wake every waiter.
+     * @throws RS_OutOfBoundsException when the index space is exhausted.
+     */
+    void postMessage(RS_WorldMessage message);
+
+    /**
      * @brief Wake every waiter without posting, so a reader can check its own stop condition.
      */
     void notifyWaiters();

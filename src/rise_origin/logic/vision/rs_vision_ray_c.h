@@ -157,7 +157,7 @@ class RS_VisionRayCompute {
 
         RHandle voxel = RS_NULL_HANDLE;
         RHandle vision_material = RS_NULL_HANDLE;
-        RIndex structure_gid = RS_NULL_INDEX;
+        RIndex structure_wid = RS_NULL_INDEX;
         RIndex vision_material_key = 0;
 
         HitStateUnion state;
@@ -2158,7 +2158,7 @@ class RS_VisionRayCompute {
                 rec_in_out.face_pos = face_pos;
                 rec_in_out.voxel = obj_ptr->object_handle;
                 rec_in_out.vision_material = obj_ptr->vision_material;
-                rec_in_out.structure_gid = obj_ptr->structure_gid;
+                rec_in_out.structure_wid = obj_ptr->structure_wid;
                 rec_in_out.state.hit_state.has_face_normal =
                     RS_VoxelRayBVHLeafMetadataUnion{obj_ptr->object_metadata}
                         .meta.is_smooth_surface;
@@ -3225,11 +3225,11 @@ class RS_VisionRayCompute {
     template <typename Kernel>
     HOST_DEVICE_INLINE_QUALIFIER static bool
     _isReservoirLightAlive(Kernel* k, const RS_ReservoirDI& reservoir) {
-        if (reservoir.light_entity_gid == RIndex(RS_WORLD_RSC_COSMIC_BACKGROUND_GID)) return true;
+        if (reservoir.light_entity_wid == RIndex(RS_WORLD_RSC_COSMIC_BACKGROUND_WID)) return true;
         auto& ctx = k->ctx;
         RHandle voxel = reservoir.light_voxel;
         if (RSize(voxel) >= ctx.structure_voxels.size()) return false;
-        if (RIndex(V_G(voxel, structure_gid)) != reservoir.light_entity_gid) return false;
+        if (RIndex(V_G(voxel, structure_wid)) != reservoir.light_entity_wid) return false;
         RS_VoxelStateUnion voxel_state{V_G(voxel, state)};
         return voxel_state.voxel_state.is_enabled;
     }
@@ -3255,13 +3255,13 @@ class RS_VisionRayCompute {
         reservoir_in_out.weight_sum = float(FloatC(reservoir_in_out.weight_sum) + sample_weight);
         FloatC rand_u = rs_in_out.template rand<FloatC>();
         if (rand_u * FloatC(reservoir_in_out.weight_sum) < sample_weight) {
-            // The gid alone says which of the three states this is: the reserved
-            // cosmic background gid for the sun, a structure gid for a voxel,
+            // The wid alone says which of the three states this is: the reserved
+            // cosmic background wid for the sun, a structure wid for a voxel,
             // and null once the light is gone.
-            reservoir_in_out.light_entity_gid = light_voxel == RS_NULL_HANDLE
-                                                    ? RIndex(RS_WORLD_RSC_COSMIC_BACKGROUND_GID)
+            reservoir_in_out.light_entity_wid = light_voxel == RS_NULL_HANDLE
+                                                    ? RIndex(RS_WORLD_RSC_COSMIC_BACKGROUND_WID)
                                                 : RSize(light_voxel) < ctx.structure_voxels.size()
-                                                    ? RIndex(V_G(light_voxel, structure_gid))
+                                                    ? RIndex(V_G(light_voxel, structure_wid))
                                                     : RS_NULL_INDEX;
             reservoir_in_out.light_voxel = light_voxel;
             reservoir_in_out.light_position = light_position;
@@ -5121,18 +5121,18 @@ class RS_VisionRayCompute {
 
     /**
      * @brief Pack the per-pixel object-identity key used for temporal reprojection and ReSTIR
-     *        reservoir matching. Voxel: the structure entity gid with its vision material key.
-     *        Floor: the reserved floor gid.
+     *        reservoir matching. Voxel: the structure entity wid with its vision material key.
+     *        Floor: the reserved floor wid.
      */
     HOST_DEVICE_INLINE_QUALIFIER static RS_CameraPixelObjectKey _packObjectKey(
         const HitRecord& rec
     ) {
         RS_CameraPixelObjectKey key{};
         if (rec.state.hit_state.is_floor_hit) {
-            key.entity_gid = RS_WORLD_RSC_FLOOR_GID;
+            key.entity_wid = RS_WORLD_RSC_FLOOR_WID;
             key.vision_material_key = 0;
         } else {
-            key.entity_gid = rec.structure_gid;
+            key.entity_wid = rec.structure_wid;
             key.vision_material_key = rec.vision_material_key;
         }
         return key;

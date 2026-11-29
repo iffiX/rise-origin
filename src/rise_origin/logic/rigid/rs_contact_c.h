@@ -149,7 +149,7 @@ class RS_ContactCompute {
             if (voxel == RS_NULL_HANDLE || body == RS_NULL_HANDLE) return;
 
             RHandle voxel_material = V_G(voxel, voxel_material);
-            RIndex mat_gid_a = VM_G(voxel_material, material_gid);
+            RIndex mat_wid_a = VM_G(voxel_material, material_wid);
 
             if (flags.template get<RIndex>(base + RIndex(0))) {
                 _emitRigidSlot(
@@ -158,7 +158,7 @@ class RS_ContactCompute {
                     prefix.template get<RIndex>(base + RIndex(0)) - 1,
                     voxel,
                     body,
-                    mat_gid_a,
+                    mat_wid_a,
                     RState(0),
                     V_G(voxel, contact_voxel_0),
                     V_G(voxel, contact_normal_0).template toVec3D<FloatC>(),
@@ -172,7 +172,7 @@ class RS_ContactCompute {
                     prefix.template get<RIndex>(base + RIndex(1)) - 1,
                     voxel,
                     body,
-                    mat_gid_a,
+                    mat_wid_a,
                     RState(1),
                     V_G(voxel, contact_voxel_1),
                     V_G(voxel, contact_normal_1).template toVec3D<FloatC>(),
@@ -186,7 +186,7 @@ class RS_ContactCompute {
                     prefix.template get<RIndex>(base + RIndex(2)) - 1,
                     voxel,
                     body,
-                    mat_gid_a
+                    mat_wid_a
                 );
             }
         }
@@ -200,7 +200,7 @@ class RS_ContactCompute {
             RIndex out,
             RHandle voxel,
             RHandle body,
-            RIndex mat_gid_a,
+            RIndex mat_wid_a,
             RState slot,
             RHandle other_voxel,
             const Vec3C &normal,
@@ -210,13 +210,13 @@ class RS_ContactCompute {
             using C = typename Contacts::ObjectType;
             RHandle other_body = other_voxel == RS_NULL_HANDLE ? RS_NULL_HANDLE
                                                                : V_G(other_voxel, rigid_body);
-            RIndex mat_gid_b = other_voxel == RS_NULL_HANDLE
-                                   ? mat_gid_a
-                                   : VM_G(V_G(other_voxel, voxel_material), material_gid);
+            RIndex mat_wid_b = other_voxel == RS_NULL_HANDLE
+                                   ? mat_wid_a
+                                   : VM_G(V_G(other_voxel, voxel_material), material_wid);
             FloatC u_static =
-                FloatC(ctx.material_friction_static_table[{(RSize)mat_gid_a, (RSize)mat_gid_b}]);
+                FloatC(ctx.material_friction_static_table[{(RSize)mat_wid_a, (RSize)mat_wid_b}]);
             FloatC u_dynamic =
-                FloatC(ctx.material_friction_dynamic_table[{(RSize)mat_gid_a, (RSize)mat_gid_b}]);
+                FloatC(ctx.material_friction_dynamic_table[{(RSize)mat_wid_a, (RSize)mat_wid_b}]);
             FloatC depth = slot == 0 ? FloatC(V_G(voxel, contact_depth_0))
                                      : FloatC(V_G(voxel, contact_depth_1));
 
@@ -244,15 +244,15 @@ class RS_ContactCompute {
             RIndex out,
             RHandle voxel,
             RHandle body,
-            RIndex mat_gid_a
+            RIndex mat_wid_a
         ) {
             auto &ctx = k->ctx;
             using C = typename Contacts::ObjectType;
-            RIndex mat_gid_b = ctx.floor.material_gid;
+            RIndex mat_wid_b = ctx.floor.material_wid;
             FloatC u_static =
-                FloatC(ctx.material_friction_static_table[{(RSize)mat_gid_a, (RSize)mat_gid_b}]);
+                FloatC(ctx.material_friction_static_table[{(RSize)mat_wid_a, (RSize)mat_wid_b}]);
             FloatC u_dynamic =
-                FloatC(ctx.material_friction_dynamic_table[{(RSize)mat_gid_a, (RSize)mat_gid_b}]);
+                FloatC(ctx.material_friction_dynamic_table[{(RSize)mat_wid_a, (RSize)mat_wid_b}]);
             Vec3C voxel_pos = V_G(voxel, position);
             FloatC floor_height;
             Vec3C floor_normal(FloatC(0), FloatC(0), FloatC(1));
@@ -761,13 +761,13 @@ class RS_ContactCompute {
 
             RHandle voxel_a = contacts.template get<Pr(C, voxel_a)>(i);
             RHandle voxel_b = contacts.template get<Pr(C, voxel_b)>(i);
-            RIndex mat_gid_a = VM_G(V_G(voxel_a, voxel_material), material_gid);
+            RIndex mat_wid_a = VM_G(V_G(voxel_a, voxel_material), material_wid);
             // A null voxel_b is the floor; a fixed or frozen anchor still carries its voxel.
-            RIndex mat_gid_b = voxel_b == RS_NULL_HANDLE
-                                   ? ctx.floor.material_gid
-                                   : VM_G(V_G(voxel_b, voxel_material), material_gid);
+            RIndex mat_wid_b = voxel_b == RS_NULL_HANDLE
+                                   ? ctx.floor.material_wid
+                                   : VM_G(V_G(voxel_b, voxel_material), material_wid);
             FloatC restitution =
-                FloatC(ctx.material_restitution_table[{(RSize)mat_gid_a, (RSize)mat_gid_b}]);
+                FloatC(ctx.material_restitution_table[{(RSize)mat_wid_a, (RSize)mat_wid_b}]);
 
             Vec3C n = Vec3C(contacts.template get<Pr(C, contact_normal)>(i));
             Vec3C cp = Vec3C(contacts.template get<Pr(C, contact_point)>(i));

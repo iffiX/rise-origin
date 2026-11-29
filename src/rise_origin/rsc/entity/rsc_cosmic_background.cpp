@@ -123,9 +123,8 @@ bool RSC_CosmicBackgroundHosekWilkie::operator==(
 ) const {
     return RSC_CosmicBackgroundBase::operator==(other) && sun_direction == other.sun_direction &&
            sun_color == other.sun_color && sun_irradiance == other.sun_irradiance &&
-           sun_angular_radius == other.sun_angular_radius &&
-           turbidity == other.turbidity && ground_color == other.ground_color &&
-           radiance_scale == other.radiance_scale;
+           sun_angular_radius == other.sun_angular_radius && turbidity == other.turbidity &&
+           ground_color == other.ground_color && radiance_scale == other.radiance_scale;
 }
 
 void RSC_CosmicBackgroundHosekWilkie::_validate(RS_RSCValidator &validator) const {

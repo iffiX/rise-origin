@@ -9,7 +9,7 @@
 #include <utility>
 
 #include "rise_origin/core/io/rs_io_manager.h"
-#include "rise_origin/core/rs_world.h"
+#include "rise_origin/core/worker/rs_world_worker_partition.h"
 #include "rise_origin/device/rs_constant_memory.h"
 #include "rise_origin/logic/mesh/rs_mesh_triangle_c.h"
 #include "rise_origin/logic/metric/rs_basic_metric_c.h"
@@ -49,7 +49,7 @@ using namespace rise::device;
 namespace rise {
 
 /*****************************************************************************
- * Private compute functions
+ * Compute functions
  *****************************************************************************/
 class RSCF_UpdateKernelTime : public RS_ComputeFunction<RSCF_UpdateKernelTime> {
    public:
@@ -84,20 +84,22 @@ static auto ensure_vector_size = [](auto &vector, RSize size) {
 /*****************************************************************************
  * RS_WorldExecutor implementation
  *****************************************************************************/
-RS_WorldExecutor::RS_WorldExecutor(
+void RS_WorldExecutor::init(
+    RS_WorldWorkerPartition *world,
+    const rsc::RSC_Simulation &simulation,
     RS_MemoryProvider *device_provider,
     RS_MemoryProvider *host_provider,
     RS_WorldCallback *local_callback,
     RS_WorldCallback *remote_callback
-)
-    : _device_provider(device_provider),
-      _host_provider(host_provider),
-      _local_callback(local_callback),
-      _remote_callback(remote_callback) {
-    if (logging::get("root")) {
-        // Only init logger if root logger is created
-        _logger = logging::get("root")->clone("world executor");
-    }
+) {
+    _world = world;
+    _kernel_manager = world->kernel_manager.get();
+    _kernel = &_kernel_manager->kernel;
+    _device_provider = device_provider;
+    _host_provider = host_provider;
+    _local_callback = local_callback;
+    _remote_callback = remote_callback;
+    if (logging::get("root")) _logger = logging::get("root")->clone("world executor");
 
     castProviderPtrAndCall(device_provider, [&](auto p_ptr) {
         _reduce = RS_Reduce(p_ptr);
@@ -109,24 +111,15 @@ RS_WorldExecutor::RS_WorldExecutor(
         _sort = RS_RadixSortPairs(p_ptr);
         _merge_sort = RS_SortPairs(p_ptr);
     });
-}
 
-void RS_WorldExecutor::init(RS_World *world) {
-    _world = world;
-    _kernel_manager = world->kernel_manager.get();
-    _kernel = &_kernel_manager->kernel;
-
-    // Cache the static execution settings once, at init. Later user edits to the simulation
-    // characterization do not change how this run executes. The per-subsystem run intervals
-    // are not cached here; they are dynamic, recomputed by _runDtUpdate from the current
-    // global time step.
-    auto sim_rsc = _kernel_manager->getSimulationRSC();
-    _time = sim_rsc.time;
-    _dt_update_interval = sim_rsc.time.dt_update_interval;
-    _contact_bvh_rebuild_sub_interval = sim_rsc.contact.bvh_rebuild_sub_interval;
-    _contact_bvh_refit_sub_interval = sim_rsc.contact.bvh_refit_sub_interval;
-    _sentinel_enabled = sim_rsc.sentinel.is_enabled;
-    _simulation_compute_accuracy = sim_rsc.runtime.compute_accuracy;
+    // The per-subsystem run intervals are not cached here; they are dynamic, recomputed by
+    // _runDtUpdate from the current global time step.
+    _time = simulation.time;
+    _dt_update_interval = simulation.time.dt_update_interval;
+    _contact_bvh_rebuild_sub_interval = simulation.contact.bvh_rebuild_sub_interval;
+    _contact_bvh_refit_sub_interval = simulation.contact.bvh_refit_sub_interval;
+    _sentinel_enabled = simulation.sentinel.is_enabled;
+    _simulation_compute_accuracy = simulation.runtime.compute_accuracy;
 }
 
 void RS_WorldExecutor::free() {
@@ -151,20 +144,18 @@ void RS_WorldExecutor::free() {
     _merge_sort.free();
 }
 
-bool RS_WorldExecutor::step() {
+void RS_WorldExecutor::step(
+    std::vector<RS_WorldFault> &faults,
+    RS_KernelManagerCommandExecutionGuard &guard
+) {
     bool is_dt_normal = true;
     _runDtUpdate(is_dt_normal);
-    while (!is_dt_normal) {
-        bool is_hard_abort = false;
-        RSize purged = _runSentinel(is_hard_abort);
-        if (is_hard_abort || purged == 0) {
-            _world->message_log.postMessage(
-                RSE_WORLD_MESSAGE_ERROR, "world aborted: unrecoverable degenerate time step"
-            );
-            _kernel->terminate();
-            return false;
-        }
-        _runDtUpdate(is_dt_normal);
+    if (!is_dt_normal) {
+        // The structures at fault go with it, so the sentinel can purge them and the next step
+        // compute the time step again.
+        _probeFaults(faults, guard);
+        faults.push_back({RSE_WORLD_FAULT_DEGENERATE_TIME_STEP, {}, "degenerate time step"});
+        return;
     }
 
     if (_kernel->getTimeSinceLastExecutionOfEvent("print_time_and_dt") >= 0.1) {
@@ -181,8 +172,7 @@ bool RS_WorldExecutor::step() {
     _runAdvanceTime();
 
     bool is_record_event_due = _kernel->isEventDue("record", 1.0 / _kernel->record_frequency);
-    bool is_callback_event_due =
-        _kernel->isEventDue("callback", 1.0 / _kernel->control_frequency);
+    bool is_callback_event_due = _kernel->isEventDue("callback", 1.0 / _kernel->control_frequency);
 
     if (is_record_event_due || is_callback_event_due) {
         _runRecordUpdate();
@@ -197,15 +187,8 @@ bool RS_WorldExecutor::step() {
     }
 
     if (_sentinel_enabled && _kernel->getHostStep() % _sentinel_update_interval == 0) {
-        bool is_hard_abort = false;
-        _runSentinel(is_hard_abort);
-        if (is_hard_abort) {
-            _world->message_log.postMessage(
-                RSE_WORLD_MESSAGE_ERROR, "world aborted: sentinel purge ceiling exceeded"
-            );
-            _kernel->terminate();
-            return false;
-        }
+        _probeFaults(faults, guard);
+        if (!faults.empty()) return;
     }
 
     if (_kernel->getHostStep() % _contact_update_interval == 0) _runContactUpdate();
@@ -219,8 +202,6 @@ bool RS_WorldExecutor::step() {
         _syncExecutorInfo();
         _paceToWallclock();
     }
-
-    return true;
 }
 
 void RS_WorldExecutor::stepPaused() {
@@ -424,14 +405,18 @@ RFloat RS_WorldExecutor::_runDtUpdate(bool &is_dt_normal) {
     return dt;
 }
 
-RSize RS_WorldExecutor::_runSentinel(bool &is_hard_abort) {
-    is_hard_abort = false;
-    RSize purged = 0;
-
-    // Structures flagged for purge, maps (structure gid -> reason string).
+void RS_WorldExecutor::_probeFaults(
+    std::vector<RS_WorldFault> &faults,
+    RS_KernelManagerCommandExecutionGuard &guard
+) {
+    // Structures at fault, maps (structure gid -> reason string).
     std::unordered_map<RIndex, std::string> offenders;
 
-    // The purge mutates manager maps, so take command execution rather than just data access.
+    // Taken before the probe and handed over with the faults, so no transaction runs on the kernel
+    // between the probe and the sentinel's verdict. The guard inside _runWithCommandExecutionGuard
+    // ends with its body; this one outlives it.
+    RS_KernelManagerCommandExecutionGuard probe_guard(_kernel_manager);
+
     _runWithCommandExecutionGuard([&](auto *k_ptr, auto *p_ptr, auto, bool) {
         using KernelType = std::remove_pointer_t<std::remove_reference_t<decltype(k_ptr)>>;
         auto &ctx = k_ptr->ctx;
@@ -538,7 +523,7 @@ RSize RS_WorldExecutor::_runSentinel(bool &is_hard_abort) {
         if (voxel_handles.size() > 0) {
             // A dynamic structure is held to the tighter dynamic range; a static one may reach the
             // wider static range, so pick each structure's range by its mobility.
-            const auto &dynamic_gids = _kernel_manager->getDynamicStructureGIDs();
+            const auto &dynamic_wids = _kernel_manager->getDynamicStructureWids();
             _resizeReduceBufferIfNeeded(voxel_handles.size() * sizeof(RBound3f), 0);
             p_ptr->template run<
                 RSCF_LaunchSetOrGetWithHandles<RSCF_GetVoxelBoundMetric, KernelType>>(
@@ -552,7 +537,7 @@ RSize RS_WorldExecutor::_runSentinel(bool &is_hard_abort) {
             for (RSize seg = 0; seg < result.size(); ++seg) {
                 RBound3f bound = result[seg];
                 RIndex gid = voxel_active_ids[seg];
-                bool is_dynamic = dynamic_gids.count(gid) > 0;
+                bool is_dynamic = dynamic_wids.count(gid) > 0;
                 RFloat range = is_dynamic ? RFloat(RS_WORLD_MAX_DYNAMIC_RANGE)
                                           : RFloat(RS_WORLD_MAX_STATIC_RANGE);
                 RBound3f world_box(-range, -range, -range, range, range, range);
@@ -574,34 +559,17 @@ RSize RS_WorldExecutor::_runSentinel(bool &is_hard_abort) {
                     );
             }
         }
-
-        /****************************************************************
-         * Purge
-         ****************************************************************/
-        for (auto &[gid, reason] : offenders) {
-            RS_LOG(
-                _logger,
-                warn,
-                "Sentinel found invalid structure with gid: {}, reason: {}",
-                gid,
-                reason
-            );
-            std::string name = _kernel_manager->purgeStructure(gid);
-            _world->message_log.postMessage(
-                RSE_WORLD_MESSAGE_WARNING, format("structure {} purged: {}", name, reason)
-            );
-            if (++purged > 100) {
-                is_hard_abort = true;
-                break;
-            }
-        }
-
-        _rebuildStaticVoxelContactBVHIfNeeded();
-        _rebuildStaticVoxelRayBVHIfNeeded();
-        _rebuildDynamicVoxelContactBVH();
-        _rebuildDynamicVoxelRayBVH();
     });
-    return purged;
+
+    for (auto &[gid, reason] : offenders) {
+        RS_LOG(_logger, warn, "Found invalid structure with gid: {}, reason: {}", gid, reason);
+        faults.push_back(
+            {RSE_WORLD_FAULT_STRUCTURE_INVALID,
+             {RSE_WORLD_RSC_ENTITY, _kernel_manager->findEntityName(gid)},
+             reason}
+        );
+    }
+    if (!faults.empty()) guard = std::move(probe_guard);
 }
 
 void RS_WorldExecutor::_runAdvanceTime() {
@@ -1631,7 +1599,7 @@ void RS_WorldExecutor::_updateIntersectRegionRecord() {
                     return;
                 }
 
-                // Pass 2: emit one (record_gid, structure_gid) pair per membership.
+                // Pass 2: emit one (record_wid, structure_wid) pair per membership.
                 ensure_vector_size(ctx.intersect_region_pairs, total);
                 p_ptr->template run<RSCF_LaunchSetOrGetWithHandles<
                     typename IRC::RSCF_WriteIntersectRegionMembership,

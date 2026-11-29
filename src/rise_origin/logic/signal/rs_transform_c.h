@@ -29,8 +29,7 @@ class RS_TransformCompute {
      * next read shows zero translation and a unit quaternion and the transform
      * is never applied twice.
      */
-    class RSCF_ResetTransformSignal
-        : public device::RS_ComputeFunction<RSCF_ResetTransformSignal> {
+    class RSCF_ResetTransformSignal : public device::RS_ComputeFunction<RSCF_ResetTransformSignal> {
        public:
         using BaseType = device::RS_ComputeFunction<RSCF_ResetTransformSignal>;
 
@@ -71,7 +70,7 @@ class RS_TransformCompute {
             if (k != nullptr && voxel != RS_NULL_HANDLE) {
                 auto &ctx = k->ctx;
 
-                RIndex v_structure_gid = V_G(structure_gid);
+                RIndex v_structure_wid = V_G(structure_wid);
                 RS_VoxelStateUnion v_state{V_G(state)};
 
                 // Iterate through all transform memories
@@ -79,7 +78,7 @@ class RS_TransformCompute {
                 for (RIndex i = 0; i < transform_count; i++) {
                     auto &transform_mem = ctx.transform_mem[i];
 
-                    if (transform_mem.structure_gid != v_structure_gid) continue;
+                    if (transform_mem.structure_wid != v_structure_wid) continue;
 
                     // Read transform signal (one translation, rotation, pivot entry).
                     RHandle signal_handle = transform_mem.transform_signal;
@@ -137,14 +136,14 @@ class RS_TransformCompute {
             if (k != nullptr && rigid_body != RS_NULL_HANDLE) {
                 auto &ctx = k->ctx;
 
-                RIndex rb_structure_gid = RB_G(structure_gid);
+                RIndex rb_structure_wid = RB_G(structure_wid);
 
                 // Iterate through all transform memories
                 RSize transform_count = ctx.transform_mem.size();
                 for (RIndex i = 0; i < transform_count; i++) {
                     auto &transform_mem = ctx.transform_mem[i];
 
-                    if (transform_mem.structure_gid != rb_structure_gid) continue;
+                    if (transform_mem.structure_wid != rb_structure_wid) continue;
 
                     // Read transform signal (one translation, rotation, pivot entry).
                     RHandle signal_handle = transform_mem.transform_signal;

@@ -10,7 +10,7 @@
 #include "rise_origin/utils/memory/rs_memory.h"
 #include "rise_origin/utils/rs_def.h"
 #include "rs_kernel_data_manager.h"
-#include "rs_kernel_gid_registration.h"
+#include "rs_kernel_id_registration.h"
 #include "rs_kernel_structure_voxel_manager.h"
 
 namespace rise {
@@ -29,7 +29,11 @@ class RS_KernelTorqueManager : public RS_KernelDataManager {
      *        applies to rigid bodies only.
      * @throws RS_InvalidCharacterizationException if the characterization does not hold up.
      */
-    RS_KernelTorqueManager(RS_KernelManager *kernel_manager, const SupportedRSC &torque_rsc);
+    RS_KernelTorqueManager(
+        RS_KernelManager *kernel_manager,
+        const SupportedRSC &torque_rsc,
+        RGid gid
+    );
 
     /**
      * @brief Commit the built signal to the kernel context.
@@ -40,16 +44,6 @@ class RS_KernelTorqueManager : public RS_KernelDataManager {
      * @brief Decommit the signal from the kernel context.
      */
     void decommit() override;
-
-    /**
-     * @brief Retire the signal's name and structure reference.
-     */
-    void retire() override;
-
-    /**
-     * @brief Unretire the signal's name and structure reference.
-     */
-    void unretire() override;
 
     /**
      * @brief True iff a controllable signal value is present (true once
@@ -66,11 +60,6 @@ class RS_KernelTorqueManager : public RS_KernelDataManager {
      * @brief Read the staged controller signal on the target device.
      */
     RS_WorldTorqueSignal getControllerSignal(RS_DeviceLocation target);
-
-    /**
-     * @brief Read-only access to the bound signal characterization.
-     */
-    const SupportedRSC &getRSC() const;
 
     /**
      * @brief Name of the bound signal.
@@ -90,20 +79,31 @@ class RS_KernelTorqueManager : public RS_KernelDataManager {
     /**
      * @brief Global id of the bound signal entry.
      */
-    RIndex getSignalGid() const;
+    RIndex getWid() const;
+
+    /**
+     * @brief Gid of this characterization.
+     */
+    RGid getGid() const;
 
     /**
      * @brief Global id of the structure this torque targets.
      */
-    RIndex getStructureGid() const;
+    RIndex getStructureWid() const;
+
+    /**
+     * @brief Gid of the structure this is built on.
+     */
+    RGid getStructureGid() const;
 
    private:
     RS_KernelManager *_kernel_manager = nullptr;
     std::unique_ptr<RS_MemoryScopedProvider> _scoped_device_provider;
 
     /// Gid of the structure the signal is bound to.
-    RIndex _structure_gid = RS_NULL_INDEX;
-    RS_KernelGidRegistration _signal_registration;
+    RIndex _structure_wid = RS_NULL_INDEX;
+    RGid _structure_gid = RS_NULL_GID;
+    RS_KernelIdRegistration _signal_registration;
 
     bool _is_kernel_data_inited = false;
 

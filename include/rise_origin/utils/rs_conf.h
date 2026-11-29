@@ -98,10 +98,20 @@
 #define RS_WORLD_SIGNAL_ALIGN_SIZE RS_DEVICE_MEMORY_ALIGN_SIZE
 #endif
 
-// Account the host acts as in its own world. It holds objects but cannot be connected as, so no
-// written account may take the name.
-#ifndef RS_WORLD_LOCAL_USER
-#define RS_WORLD_LOCAL_USER "local"
+// The world's own user. It holds what the world was loaded with, never leaves, and no
+// config specified or registered account may take the name.
+#ifndef RS_WORLD_ROOT_USER
+#define RS_WORLD_ROOT_USER "root"
+#endif
+
+// The one worker of a world run in this process.
+#ifndef RS_WORLD_LOCAL_WORKER
+#define RS_WORLD_LOCAL_WORKER 0
+#endif
+
+// Structures one fault report may ask to purge before the sentinel ends the world instead.
+#ifndef RS_WORLD_SENTINEL_PURGE_CEILING
+#define RS_WORLD_SENTINEL_PURGE_CEILING 100
 #endif
 
 // Most calls one modification transaction may hold before it refuses the next.
@@ -131,15 +141,15 @@
 #define RS_WORLD_VISION_TRACE_MAX_DEPTH 64
 #endif
 
-// Reserved GIDs.
-#ifndef RS_WORLD_RSC_ENTITY_RESERVED_GID_NUM
-#define RS_WORLD_RSC_ENTITY_RESERVED_GID_NUM 1000
+// Reserved entity wids, the worker-local ids the device computes with.
+#ifndef RS_WORLD_RSC_ENTITY_RESERVED_WID_NUM
+#define RS_WORLD_RSC_ENTITY_RESERVED_WID_NUM 1000
 #endif
-#ifndef RS_WORLD_RSC_COSMIC_BACKGROUND_GID
-#define RS_WORLD_RSC_COSMIC_BACKGROUND_GID 0
+#ifndef RS_WORLD_RSC_COSMIC_BACKGROUND_WID
+#define RS_WORLD_RSC_COSMIC_BACKGROUND_WID 0
 #endif
-#ifndef RS_WORLD_RSC_FLOOR_GID
-#define RS_WORLD_RSC_FLOOR_GID 1
+#ifndef RS_WORLD_RSC_FLOOR_WID
+#define RS_WORLD_RSC_FLOOR_WID 1
 #endif
 
 // Hard limit on optical properties per material, set by the 10-bit optical mid packed into the

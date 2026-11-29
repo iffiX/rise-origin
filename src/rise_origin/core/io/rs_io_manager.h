@@ -16,10 +16,11 @@
 #include <unordered_set>
 #include <vector>
 
-#include "rise_origin/core/rs_world_def.h"
-#include "rise_origin/core/rs_world_handle.h"
+#include "rise_origin/core/common/rs_world_module.h"
 #include "rise_origin/core/common/rs_world_record_batch.h"
 #include "rise_origin/core/common/rs_world_transaction.h"
+#include "rise_origin/core/rs_world_def.h"
+#include "rise_origin/core/rs_world_handle.h"
 #include "rise_origin/rsc/rsc_world.h"
 #include "rise_origin/utils/concurrency/rs_thread_pool.h"
 #include "rise_origin/utils/memory/rs_device.h"
@@ -43,8 +44,34 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
    public:
     RS_IOManager() = default;
 
+    /**
+     * @brief Take the message sink and the thread pool. Starts no thread.
+     */
     void init(std::function<void(RSE_WorldMessageLevel, const std::string &)> message_sink = {});
+
+    /**
+     * @brief Start the commit thread.
+     */
+    void start();
+
+    /**
+     * @brief Let the commit thread roll back what it holds, refuse every queued transaction and
+     *        leave. Idempotent.
+     */
+    void stop();
+
+    /**
+     * @brief Join the commit thread, finish every recorder and free the tables. Idempotent.
+     */
     void free();
+
+    /**
+     * @brief Run the commands to completion on the calling thread, prepare and flush in one go,
+     *        and return a report per command. The first failure rolls the whole load back.
+     * @details For loading a world that no transaction has reached yet. Nothing votes and nothing
+     * waits for a decision.
+     */
+    std::vector<RS_WorldCommandReport> load(const std::vector<RS_WorldCommand> &commands);
 
     /**
      * @brief Pause/resume command execution.
@@ -53,7 +80,7 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
     void resumeCommandExecution();
 
     /*****************************************************************
-     * Transactions
+     * Transaction methods
      *****************************************************************/
     /**
      * @brief Queue one transaction to prepare. Returns at once.
@@ -77,13 +104,24 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
     void rollbackTransaction(RBigIndex id) override;
 
     /**
-     * @brief Let the commit thread roll back what it holds, report every queued transaction as
-     *        terminated, wake every reader of takeTransactionReport and leave.
+     * @brief Take back the transactions whatever state they are in, and return once none of them
+     *        is held: a queued one is refused, a preparing one stops at its next command and rolls
+     *        back, a prepared one is rolled back.
+     * @return The ids actually taken back.
      */
-    void closeTransactions() override;
+    std::vector<RBigIndex> cancelTransactions(const std::vector<RBigIndex> &ids) override;
+
+    /**
+     * @brief Take the named recorders and controllers out of their tables at once, outside any
+     *        transaction, finishing every recorder among them.
+     * @return Every name removed.
+     */
+    std::vector<RS_WorldCharacterizationName> purge(
+        const std::vector<RS_WorldCharacterizationName> &names
+    ) override;
 
     /*****************************************************************
-     * Recorders
+     * Recorder methods
      *****************************************************************/
     /**
      * @brief Write a batch to its recorders on the thread pool, one task per recorder, and hand
@@ -91,61 +129,9 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
      */
     RS_MultiFuture<void> writeRecords(RS_WorldRecordBatch batch);
 
-    /**
-     * @brief Re-emit the originating variant for the named recorder.
-     * @throws RS_NotFoundException if no recorder carries the name.
-     */
-    rsc::RSC_RecorderVariant findRecorder(const std::string &name);
-
-    /**
-     * @brief Resolve a recorder name to its global id, or RS_NULL_INDEX if absent.
-     */
-    RIndex findRecorderGID(const std::string &name);
-
-    /**
-     * @brief Resolve a global id to its recorder name, or empty if absent.
-     */
-    std::string findRecorderName(RIndex gid);
-
-    /**
-     * @brief Snapshot the characterization of every recorder.
-     */
-    std::vector<rsc::RSC_RecorderVariant> getRecorderRSCs();
-
-    /**
-     * @brief Snapshot the name of every recorder.
-     */
-    std::vector<std::string> getRecorderNames();
-
     /*****************************************************************
-     * Controllers
+     * Controller methods
      *****************************************************************/
-    /**
-     * @brief Re-emit the originating variant for the named controller.
-     * @throws RS_NotFoundException if no controller carries the name.
-     */
-    rsc::RSC_ControllerVariant findController(const std::string &name);
-
-    /**
-     * @brief Resolve a controller name to its global id, or RS_NULL_INDEX if absent.
-     */
-    RIndex findControllerGID(const std::string &name);
-
-    /**
-     * @brief Resolve a global id to its controller name, or empty if absent.
-     */
-    std::string findControllerName(RIndex gid);
-
-    /**
-     * @brief Snapshot the characterization of every controller.
-     */
-    std::vector<rsc::RSC_ControllerVariant> getControllerRSCs();
-
-    /**
-     * @brief Snapshot the name of every controller.
-     */
-    std::vector<std::string> getControllerNames();
-
     /**
      * @brief Snapshot the registered controller names and the device each reads on, the run device
      *        for a local controller asking for device readout and the host for every other.
@@ -176,14 +162,14 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
     /// One recorder in the table, or taken out of it by a transaction.
     struct Recorder {
         rsc::RSC_RecorderVariant rsc;
-        RIndex gid = RS_NULL_INDEX;
+        RGid gid = RS_NULL_GID;
         std::shared_ptr<RS_IORecorder> instance;
     };
 
     /// One controller in the table, or taken out of it by a transaction.
     struct Controller {
         rsc::RSC_ControllerVariant rsc;
-        RIndex gid = RS_NULL_INDEX;
+        RGid gid = RS_NULL_GID;
     };
 
     /// One change a transaction records now and finishes or undoes at its flush or rollback.
@@ -223,6 +209,14 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
     std::condition_variable _transaction_queue_cv;
     bool _is_transaction_queue_closed = false;
 
+    /// The transaction the commit thread runs, RS_NULL_BIG_INDEX between two.
+    RBigIndex _running_transaction_id = RS_NULL_BIG_INDEX;
+
+    /// Transactions taken back while the commit thread runs them, keyed by id.
+    std::unordered_set<RBigIndex> _cancelled_transaction_ids;
+    std::mutex _transaction_cancel_mutex;
+    std::condition_variable _transaction_cancel_cv;
+
     /// The decision the commit thread waits for on the transaction it holds prepared.
     RBigIndex _decided_transaction_id = RS_NULL_BIG_INDEX;
     RSE_WorldTransactionDecision _transaction_decision = RSE_WORLD_TRANSACTION_DECISION_NONE;
@@ -247,11 +241,9 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
 
     /// Recorders, keyed by name.
     std::unordered_map<std::string, Recorder> _recorders;
-    RIndex _recorder_counter = 0;
 
     /// Controllers, keyed by name.
     std::unordered_map<std::string, Controller> _controllers;
-    RIndex _controller_counter = 0;
 
     /// Write tasks still running on the thread pool, which a finish waits out.
     RSize _running_write_num = 0;
@@ -301,10 +293,10 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
     void _releaseCommandExecution();
 
     /*****************************************************************
-     * Command bodies, run by the commit thread
+     * Command bodies
      *****************************************************************/
     /**
-     * @brief Run one command against the staging and answer for it.
+     * @brief Run one command against the staging and answer for it, on the commit thread.
      * @throws RS_BaseException from the command, which fails the whole transaction.
      */
     RS_WorldCommandReport _runCommand(const RS_WorldCommand &command, StagingTransaction &staging);
@@ -316,7 +308,7 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
      * @throws RS_DuplicateException if a recorder already carries the name.
      */
     RS_WorldCommandReport
-    _addRecorder(const rsc::RSC_RecorderVariant &recorder, StagingTransaction &staging);
+    _addRecorder(const rsc::RSC_RecorderVariant &recorder, RGid gid, StagingTransaction &staging);
 
     /**
      * @brief Take the named recorder out of the table into the staging, still open.
@@ -328,8 +320,11 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
      * @brief Put a controller from the variant in the table.
      * @throws RS_DuplicateException if a controller already carries the name.
      */
-    RS_WorldCommandReport
-    _addController(const rsc::RSC_ControllerVariant &controller, StagingTransaction &staging);
+    RS_WorldCommandReport _addController(
+        const rsc::RSC_ControllerVariant &controller,
+        RGid gid,
+        StagingTransaction &staging
+    );
 
     /**
      * @brief Take the named controller out of the table into the staging.

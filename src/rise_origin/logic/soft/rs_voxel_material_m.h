@@ -19,14 +19,14 @@ class RS_VoxelMaterialMem : public RS_MaterialMem<FloatMemAccuracy> {
     /**
      * Pre-set attributes
      */
-    /// Structure gid of this voxel material
-    RIndex structure_gid = RS_NULL_INDEX;
+    /// Structure wid of this voxel material
+    RIndex structure_wid = RS_NULL_INDEX;
 
     /// Structure scope ID of this voxel material
     RIndex sid = RS_NULL_INDEX;
 
     /// Global ID of the source material
-    RIndex material_gid = RS_NULL_INDEX;
+    RIndex material_wid = RS_NULL_INDEX;
 
     using BaseType::E;
     using BaseType::fail_stress;
@@ -88,9 +88,9 @@ class RS_VoxelMaterialMem : public RS_MaterialMem<FloatMemAccuracy> {
         field(zeta_global),                                 \
         field(E_hat),                                       \
         field(fail_strain),                                 \
-        field(structure_gid),                               \
+        field(structure_wid),                               \
         field(sid),                                         \
-        field(material_gid),                                \
+        field(material_wid),                                \
         field(voxel_size),                                  \
         field(min_expansion),                               \
         field(max_expansion),                               \

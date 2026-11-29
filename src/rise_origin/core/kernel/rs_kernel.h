@@ -149,7 +149,8 @@ struct alignas(8) RS_KernelBase {
 
     [[nodiscard]] RBigFloat getHostDt() const { return host_data->runtime_states.dt; }
 
-    [[nodiscard]] RBigFloat getHostTimeSinceLastOperation(RSE_KernelUpdateOperation operation
+    [[nodiscard]] RBigFloat getHostTimeSinceLastOperation(
+        RSE_KernelUpdateOperation operation
     ) const {
         return host_data->runtime_states.last_update_passed_time[operation];
     }

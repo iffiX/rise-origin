@@ -36,7 +36,7 @@ RSE_WorldUserType RS_WorldSupervisorDatabase::authenticate(
 }
 
 RSE_WorldUserType RS_WorldSupervisorDatabase::findUserType(const std::string &user_name) const {
-    if (user_name == RS_WORLD_LOCAL_USER) return RSE_WORLD_USER_TYPE_ADMINISTRATOR;
+    if (user_name == RS_WORLD_ROOT_USER) return RSE_WORLD_USER_TYPE_ADMINISTRATOR;
     std::lock_guard lock(_table_mutex);
     for (const auto &one : _authentication.accounts) {
         if (one.name != user_name) continue;
@@ -58,18 +58,52 @@ std::vector<std::string> RS_WorldSupervisorDatabase::getUserNames() const {
 /*****************************************************************
  * Objects
  *****************************************************************/
+void RS_WorldSupervisorDatabase::setWorldName(const std::string &name) {
+    std::lock_guard lock(_table_mutex);
+    _world_name = name;
+}
+
+std::string RS_WorldSupervisorDatabase::getWorldName() const {
+    std::lock_guard lock(_table_mutex);
+    return _world_name;
+}
+
+void RS_WorldSupervisorDatabase::setSimulation(const rsc::RSC_Simulation &simulation) {
+    std::lock_guard lock(_table_mutex);
+    _simulation = simulation;
+}
+
+rsc::RSC_Simulation RS_WorldSupervisorDatabase::getSimulation() const {
+    std::lock_guard lock(_table_mutex);
+    return _simulation;
+}
+
+RS_WorldCharacterizationNames RS_WorldSupervisorDatabase::getObjectNames() const {
+    std::lock_guard lock(_table_mutex);
+    RS_WorldCharacterizationNames names;
+    for (const auto &[name, row] : _objects) _addName(names, name);
+    return names;
+}
+
 void RS_WorldSupervisorDatabase::addObject(
     const RS_WorldCharacterizationName &name,
     const std::string &user_name,
-    bool is_ephemeral
+    RGid gid
 ) {
     std::lock_guard lock(_table_mutex);
-    _objects[name] = ObjectRow{user_name, is_ephemeral};
+    ObjectRow row;
+    row.owner = user_name;
+    row.gid = gid;
+    _objects[name] = std::move(row);
+    if (gid != RS_NULL_GID) _gid_to_characterization_names[RIndex(name.type)][gid] = name.name;
 }
 
 void RS_WorldSupervisorDatabase::removeObject(const RS_WorldCharacterizationName &name) {
     std::lock_guard lock(_table_mutex);
-    _objects.erase(name);
+    if (auto it = _objects.find(name); it != _objects.end()) {
+        _gid_to_characterization_names[RIndex(name.type)].erase(it->second.gid);
+        _objects.erase(it);
+    }
     if (auto it = _dependencies.find(name); it != _dependencies.end()) {
         for (const auto &on_name : it->second) {
             auto dependents_it = _dependents.find(on_name);
@@ -90,22 +124,39 @@ void RS_WorldSupervisorDatabase::removeObject(const RS_WorldCharacterizationName
     }
 }
 
+void RS_WorldSupervisorDatabase::setObjectFrozen(
+    const RS_WorldCharacterizationName &name,
+    bool is_frozen
+) {
+    std::lock_guard lock(_table_mutex);
+    auto it = _objects.find(name);
+    if (it != _objects.end()) it->second.is_frozen = is_frozen;
+}
+
 bool RS_WorldSupervisorDatabase::hasObject(const RS_WorldCharacterizationName &name) const {
     std::lock_guard lock(_table_mutex);
     return _objects.count(name) > 0;
 }
 
-std::string RS_WorldSupervisorDatabase::findObjectOwner(const RS_WorldCharacterizationName &name
+RGid RS_WorldSupervisorDatabase::findObjectGID(const RS_WorldCharacterizationName &name) const {
+    std::lock_guard lock(_table_mutex);
+    auto it = _objects.find(name);
+    return it == _objects.end() ? RS_NULL_GID : it->second.gid;
+}
+
+std::string RS_WorldSupervisorDatabase::findObjectName(RSE_WorldRSCType type, RGid gid) const {
+    std::lock_guard lock(_table_mutex);
+    const auto &names = _gid_to_characterization_names[RIndex(type)];
+    auto it = names.find(gid);
+    return it == names.end() ? std::string() : it->second;
+}
+
+std::string RS_WorldSupervisorDatabase::findObjectOwner(
+    const RS_WorldCharacterizationName &name
 ) const {
     std::lock_guard lock(_table_mutex);
     auto it = _objects.find(name);
     return it == _objects.end() ? std::string() : it->second.owner;
-}
-
-bool RS_WorldSupervisorDatabase::isObjectEphemeral(const RS_WorldCharacterizationName &name) const {
-    std::lock_guard lock(_table_mutex);
-    auto it = _objects.find(name);
-    return it != _objects.end() && it->second.is_ephemeral;
 }
 
 RS_WorldCharacterizationNames RS_WorldSupervisorDatabase::findObjectsOwnedBy(
@@ -114,32 +165,15 @@ RS_WorldCharacterizationNames RS_WorldSupervisorDatabase::findObjectsOwnedBy(
     std::lock_guard lock(_table_mutex);
     RS_WorldCharacterizationNames names;
     for (const auto &[name, row] : _objects) {
-        if (row.owner != user_name) continue;
-        switch (name.type) {
-            case RSE_WORLD_RSC_RESOURCE:
-                names.resources.push_back(name.name);
-                break;
-            case RSE_WORLD_RSC_ESSENCE:
-                names.essences.push_back(name.name);
-                break;
-            case RSE_WORLD_RSC_ENTITY:
-                names.entities.push_back(name.name);
-                break;
-            case RSE_WORLD_RSC_RECORD:
-                names.records.push_back(name.name);
-                break;
-            case RSE_WORLD_RSC_SIGNAL:
-                names.signals.push_back(name.name);
-                break;
-            case RSE_WORLD_RSC_RECORDER:
-                names.recorders.push_back(name.name);
-                break;
-            case RSE_WORLD_RSC_CONTROLLER:
-                names.controllers.push_back(name.name);
-                break;
-        }
+        if (row.owner == user_name) _addName(names, name);
     }
     return names;
+}
+
+bool RS_WorldSupervisorDatabase::isObjectFrozen(const RS_WorldCharacterizationName &name) const {
+    std::lock_guard lock(_table_mutex);
+    auto it = _objects.find(name);
+    return it != _objects.end() && it->second.is_frozen;
 }
 
 /*****************************************************************
@@ -235,6 +269,35 @@ std::vector<RS_WorldCharacterizationName> RS_WorldSupervisorDatabase::findDepend
         }
     }
     return finished;
+}
+
+void RS_WorldSupervisorDatabase::_addName(
+    RS_WorldCharacterizationNames &names,
+    const RS_WorldCharacterizationName &name
+) {
+    switch (name.type) {
+        case RSE_WORLD_RSC_RESOURCE:
+            names.resources.push_back(name.name);
+            break;
+        case RSE_WORLD_RSC_ESSENCE:
+            names.essences.push_back(name.name);
+            break;
+        case RSE_WORLD_RSC_ENTITY:
+            names.entities.push_back(name.name);
+            break;
+        case RSE_WORLD_RSC_RECORD:
+            names.records.push_back(name.name);
+            break;
+        case RSE_WORLD_RSC_SIGNAL:
+            names.signals.push_back(name.name);
+            break;
+        case RSE_WORLD_RSC_RECORDER:
+            names.recorders.push_back(name.name);
+            break;
+        case RSE_WORLD_RSC_CONTROLLER:
+            names.controllers.push_back(name.name);
+            break;
+    }
 }
 
 }  // namespace rise

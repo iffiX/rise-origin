@@ -6,6 +6,7 @@
 
 #include <chrono>
 
+#include "rise_origin/core/common/rs_world_fault.h"
 #include "rise_origin/core/kernel/rs_kernel.h"
 #include "rise_origin/core/kernel/rs_kernel_manager.h"
 #include "rise_origin/core/rs_world_callback.h"
@@ -20,30 +21,30 @@
 
 namespace rise {
 
-class RS_World;
+class RS_WorldWorkerPartition;
 
 class RS_WorldExecutor {
    public:
+    RS_WorldExecutor() = default;
+
     /**
-     * @brief Construct the executor with the device and host memory providers and the two world
-     * callbacks.
+     * @brief Take the world, the providers and the two callbacks, snapshot the simulation
+     *        characterization and set up the per-run state.
+     * @param world The world to step.
+     * @param simulation Settings this run executes with. Later edits do not change them.
      * @param device_provider Provider of the device memory.
      * @param host_provider Provider of the host memory.
      * @param local_callback Callback driving the controllers held in this process.
-     * @param remote_callback Callback driving the controllers held by remote clients, none when
-     *        the world is not served.
+     * @param remote_callback Callback driving the controllers held by remote clients.
      */
-    RS_WorldExecutor(
+    void init(
+        RS_WorldWorkerPartition *world,
+        const rsc::RSC_Simulation &simulation,
         RS_MemoryProvider *device_provider,
         RS_MemoryProvider *host_provider,
         RS_WorldCallback *local_callback,
         RS_WorldCallback *remote_callback
     );
-
-    /**
-     * @brief Snapshot the simulation characterization and set up the kernel and per-run state.
-     */
-    void init(RS_World *world);
 
     /**
      * @brief Release all per-run state acquired in init.
@@ -52,8 +53,11 @@ class RS_WorldExecutor {
 
     /**
      * @brief Advance the world by one base time step, running dynamics, sensing, and callbacks.
+     * @details A probe that finds faults ends the step at once: the faults are given back, and
+     * the kernel command execution guard the probe held is handed over with them so no
+     * transaction runs on the kernel until the caller lets it go. Both stay empty on a clean step.
      */
-    bool step();
+    void step(std::vector<RS_WorldFault> &faults, RS_KernelManagerCommandExecutionGuard &guard);
 
     /**
      * @brief Run one tick with time and dynamics frozen while sensing and callbacks keep running.
@@ -100,7 +104,7 @@ class RS_WorldExecutor {
     std::shared_ptr<logging::logger> _logger;
 
     // Kernel
-    RS_World *_world = nullptr;
+    RS_WorldWorkerPartition *_world = nullptr;
     RS_Kernel *_kernel = nullptr;
     RS_KernelManager *_kernel_manager = nullptr;
 
@@ -129,9 +133,17 @@ class RS_WorldExecutor {
     device::RS_SortPairs _merge_sort;
 
     // step() phases. Physics/data phases route through _runWithCriticalDataAccessGuard; the
-    // callback and sentinel route through _runWithCommandExecutionGuard.
+    // callback and the fault probe route through _runWithCommandExecutionGuard.
     RFloat _runDtUpdate(bool &is_dt_normal);
-    RSize _runSentinel(bool &is_hard_abort);
+
+    /**
+     * @brief Probe every structure for a NaN voxel, a degenerate frequency or a voxel out of the
+     *        world range, and append one fault per structure found.
+     * @details The probe pauses kernel command execution; when a fault is found the pause is
+     * handed to the caller through guard instead of being released.
+     */
+    void
+    _probeFaults(std::vector<RS_WorldFault> &faults, RS_KernelManagerCommandExecutionGuard &guard);
     void _runAdvanceTime();
     void _runSoftbodyUpdate();
     void _runRigidbodyCoupling();

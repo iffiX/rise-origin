@@ -33,14 +33,14 @@ union RS_VisionMaterialStateUnion {
     } vision_material_state;
 };
 
-/// Packed material identity of an optical: material gid in the high bits, optical mid in the low
+/// Packed material identity of an optical: material wid in the high bits, optical mid in the low
 /// bits, so one RIndex read yields both. Widths track RS_WORLD_RSC_MATERIAL_MAX_NUM (22 bits) and
 /// RS_WORLD_RSC_MATERIAL_MAX_OPTICAL_PROPERTY_NUM (10 bits).
 union RS_VisionMaterialKeyUnion {
     RIndex vision_material_key_packed;
     struct RS_VisionMaterialKey {
         RIndex optical_mid : 10;
-        RIndex material_gid : 22;
+        RIndex material_wid : 22;
     } vision_material_key;
 };
 
@@ -49,7 +49,7 @@ class RS_VisionMaterialMem {
    public:
     using FloatM = typename RS_FloatDataType<FloatMemAccuracy>::DataType;
 
-    /// Packed source material gid and optical mid, see RS_VisionMaterialKeyUnion.
+    /// Packed source material wid and optical mid, see RS_VisionMaterialKeyUnion.
     RIndex vision_material_key = 0;
 
     /// Packed render type + per-channel is_texture discriminators.

@@ -54,6 +54,15 @@ class RS_WorldController {
     std::vector<RS_WorldSignalVariant> signals;
 };
 
+/**
+ * @brief The signals of one controller, in the order the kernel manager lists them.
+ */
+class RS_WorldControllerSignals {
+   public:
+    std::string name;
+    std::vector<RS_WorldSignalVariant> signals;
+};
+
 }  // namespace rise
 
 #endif  // RS_WORLD_CONTROLLER_H

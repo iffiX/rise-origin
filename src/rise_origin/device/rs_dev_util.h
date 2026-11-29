@@ -7,10 +7,10 @@
 #include <cassert>
 #include <type_traits>
 
-#include "rise_origin/utils/meta/rs_constexpr.h"
-#include "rise_origin/utils/rs_def.h"
-#include "rise_origin/utils/meta/rs_num_traits.h"
 #include "rise_origin/utils/math/rs_vec.h"
+#include "rise_origin/utils/meta/rs_constexpr.h"
+#include "rise_origin/utils/meta/rs_num_traits.h"
+#include "rise_origin/utils/rs_def.h"
 
 namespace rise {
 
@@ -605,7 +605,8 @@ HOST_DEVICE_INLINE_QUALIFIER uint32_t countOnBitsFor64(uint64_t v) {
 #if (defined(__CUDA_ARCH__) || defined(__HIP__)) && defined(RS_DEVICE_ENABLE_INTRINSICS)
     return __popcll(v);
     // __popcnt64 intrinsic support was added in VS 2019 16.8
-#elif defined(_MSC_VER) && defined(_M_X64) && (_MSC_VER >= 1928) && defined(RS_DEVICE_ENABLE_INTRINSICS)
+#elif defined(_MSC_VER) && defined(_M_X64) && (_MSC_VER >= 1928) && \
+    defined(RS_DEVICE_ENABLE_INTRINSICS)
     return uint32_t(__popcnt64(v));
 #elif (defined(__GNUC__) || defined(__clang__)) && defined(RS_DEVICE_ENABLE_INTRINSICS)
     return __builtin_popcountll(v);

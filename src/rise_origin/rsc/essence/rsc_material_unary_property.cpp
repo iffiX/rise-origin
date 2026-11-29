@@ -222,9 +222,8 @@ bool RSC_MaterialOpticalPropertySimpleMicrofacet::operator==(
     return RSC_MaterialOpticalPropertyBase::operator==(other) &&
            albedo_texture_reference == other.albedo_texture_reference &&
            roughness_metalness_texture_reference == other.roughness_metalness_texture_reference &&
-           is_transparent == other.is_transparent &&
-           is_smooth_surface == other.is_smooth_surface && ior == other.ior &&
-           emission_texture_reference == other.emission_texture_reference &&
+           is_transparent == other.is_transparent && is_smooth_surface == other.is_smooth_surface &&
+           ior == other.ior && emission_texture_reference == other.emission_texture_reference &&
            emission_radiance == other.emission_radiance;
 }
 

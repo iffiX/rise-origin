@@ -33,8 +33,10 @@ class RS_IOHDF5Recorder : public RS_IORecorder {
     /**
      * @brief Append the frames of one entity or record, all of one record kind, oldest first.
      */
-    void writeRecords(const std::string& name, const std::vector<RS_WorldRecordVariant>& records)
-        override;
+    void writeRecords(
+        const std::string& name,
+        const std::vector<RS_WorldRecordVariant>& records
+    ) override;
 
     /**
      * @brief Flush and close the file.

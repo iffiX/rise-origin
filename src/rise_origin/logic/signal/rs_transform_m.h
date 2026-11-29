@@ -23,12 +23,12 @@ class RS_TransformMem {
     RHandle transform_signal = RS_NULL_HANDLE;
 
     /// Structure global ID that this transform belongs to
-    RIndex structure_gid = RS_NULL_INDEX;
+    RIndex structure_wid = RS_NULL_INDEX;
 
     RS_TransformMem() = default;
 
-    RS_TransformMem(RHandle transform_signal, RIndex structure_gid)
-        : transform_signal(transform_signal), structure_gid(structure_gid) {}
+    RS_TransformMem(RHandle transform_signal, RIndex structure_wid)
+        : transform_signal(transform_signal), structure_wid(structure_wid) {}
 };
 
 }  // namespace logic

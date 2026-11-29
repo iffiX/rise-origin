@@ -89,7 +89,6 @@ void RS_KernelTextureManager::rollback() {
     }
     _added_names.clear();
     for (auto &[name, entry] : _retired_entries) {
-        entry.resource_registration.unretire();
         _name_entries.emplace(name, std::move(entry));
     }
     _retired_entries.clear();
@@ -99,14 +98,14 @@ bool RS_KernelTextureManager::hasTexture(const std::string &name) const {
     return _name_entries.count(name) > 0;
 }
 
-void RS_KernelTextureManager::addTexture(const SupportedRSC &texture_rsc) {
+void RS_KernelTextureManager::addTexture(const SupportedRSC &texture_rsc, RGid gid) {
     auto name = texture_rsc.visit([](const auto &c) -> std::string { return c.name; });
     if (_name_entries.count(name) != 0)
         RS_THROW(RS_InvalidCharacterizationException("Texture {} is already registered", name));
     NameEntry entry;
     entry.source_rsc = texture_rsc;
     entry.resource_registration =
-        RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_RESOURCE, name);
+        RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_RESOURCE, name, gid);
     _name_entries.emplace(name, std::move(entry));
     _added_names.push_back(name);
 }
@@ -178,7 +177,6 @@ void RS_KernelTextureManager::removeTexture(const std::string &name) {
         return;
     }
 
-    it->second.resource_registration.retire();
     _retired_entries.emplace(name, std::move(it->second));
     _name_entries.erase(it);
 }

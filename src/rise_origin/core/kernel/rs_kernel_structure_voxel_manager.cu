@@ -40,7 +40,8 @@ std::mutex RS_KernelStructureVoxelManager::_build_cache_mutex;
 
 RS_KernelStructureVoxelManager::RS_KernelStructureVoxelManager(
     RS_KernelManager *kernel_manager,
-    const SupportedRSC &structure_rsc
+    const SupportedRSC &structure_rsc,
+    RGid gid
 )
     : _kernel_manager(kernel_manager), _rsc(structure_rsc) {
     // Reject a structure whose bounding box leaves the widest world range before doing any
@@ -67,16 +68,8 @@ RS_KernelStructureVoxelManager::RS_KernelStructureVoxelManager(
     }
 
     _entity_registration =
-        RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_ENTITY, _structure().name);
-    _record_registration = RS_KernelGidRegistration(
-        _kernel_manager, RSE_KERNEL_GID_RECORD, _structure().name + ":record"
-    );
-    _signal_registration = RS_KernelGidRegistration(
-        _kernel_manager, RSE_KERNEL_GID_SIGNAL, _structure().name + ":signal"
-    );
-    _structure_gid = _entity_registration.gid();
-    _record_gid = _record_registration.gid();
-    _signal_gid = _signal_registration.gid();
+        RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_ENTITY, _structure().name, gid);
+    _structure_wid = _entity_registration.wid();
 
     _scoped_host_provider =
         std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getHostProvider());
@@ -211,19 +204,11 @@ void RS_KernelStructureVoxelManager::decommit() {
     }
 }
 
-void RS_KernelStructureVoxelManager::retire() {
-    _entity_registration.retire();
-    _record_registration.retire();
-    _signal_registration.retire();
-    _material_references.clear();
-}
+void RS_KernelStructureVoxelManager::retire() { _material_references.clear(); }
 
 void RS_KernelStructureVoxelManager::unretire() {
-    _entity_registration.unretire();
-    _record_registration.unretire();
-    _signal_registration.unretire();
     std::unordered_set<std::string> taken_material_references;
-    for (const std::string& material_reference : _structure().material_references) {
+    for (const std::string &material_reference : _structure().material_references) {
         if (taken_material_references.insert(material_reference).second) {
             _material_references.emplace_back(_kernel_manager, material_reference);
         }
@@ -268,7 +253,7 @@ std::vector<RS_WorldStructureVoxelRecord> RS_KernelStructureVoxelManager::getRec
             _rigid_body_record_num,
             _joint_record_num
         );
-        record.structure_gid = _structure_gid;
+        record.structure_gid = _entity_registration.gid();
         records.emplace_back(record);
     }
     return records;
@@ -296,7 +281,7 @@ RS_WorldStructureVoxelSignal RS_KernelStructureVoxelManager::getControllerSignal
         signal.initFromMemory(
             buffer, _expansion_signal_num, _hinge_signal_num, _prismatic_signal_num
         );
-        signal.structure_gid = _structure_gid;
+        signal.structure_gid = _entity_registration.gid();
         return signal;
     }
     return {};
@@ -322,16 +307,16 @@ RS_WorldStructureVoxelRecord RS_KernelStructureVoxelManager::getControllerRecord
     record.initFromMemory(
         chunk, _voxel_record_num, _link_record_num, _rigid_body_record_num, _joint_record_num
     );
-    record.structure_gid = _structure_gid;
+    record.structure_gid = _entity_registration.gid();
     return record;
 }
 
-const RS_KernelStructureVoxelManager::SupportedRSC &RS_KernelStructureVoxelManager::getRSC() const {
-    return _rsc;
+RQuat3rf RS_KernelStructureVoxelManager::getBodyRelativeOrientation(RIndex body_sid) const {
+    return _structure().bodies[body_sid].relative_orientation;
 }
 
-const unordered_set<RIndex> &RS_KernelStructureVoxelManager::getDependentMaterialGID() const {
-    return _dependent_material_gid_set;
+const unordered_set<RIndex> &RS_KernelStructureVoxelManager::getDependentMaterialWids() const {
+    return _dependent_material_wid_set;
 }
 
 std::string RS_KernelStructureVoxelManager::getEntityName() const { return _structure().name; }
@@ -356,11 +341,8 @@ std::string RS_KernelStructureVoxelManager::getSignalControllerName() const {
     return _structure().signal->source_controller_reference;
 }
 
-RIndex RS_KernelStructureVoxelManager::getEntityGid() const { return _structure_gid; }
-
-RIndex RS_KernelStructureVoxelManager::getRecordGid() const { return _record_gid; }
-
-RIndex RS_KernelStructureVoxelManager::getSignalGid() const { return _signal_gid; }
+RIndex RS_KernelStructureVoxelManager::getWid() const { return _structure_wid; }
+RGid RS_KernelStructureVoxelManager::getGid() const { return _entity_registration.gid(); }
 
 RSize RS_KernelStructureVoxelManager::getVoxelNum() const { return _voxel_num; }
 
@@ -511,8 +493,8 @@ void RS_KernelStructureVoxelManager::_resolveMaterials() {
     _mat_resolved_data.resize(_structure().material_references.size());
 
     for (auto &&[material_sid, material_reference] : enumerate(_structure().material_references)) {
-        RIndex material_gid = mat_mgr.findMaterial(material_reference);
-        if (material_gid == RS_NULL_INDEX) {
+        RIndex material_wid = mat_mgr.findMaterial(material_reference);
+        if (material_wid == RS_NULL_INDEX) {
             RS_THROW(RS_InvalidCharacterizationException(
                 "Material reference \"{}\" (index {}) in structure characterization doesn't exist",
                 material_reference,
@@ -521,7 +503,7 @@ void RS_KernelStructureVoxelManager::_resolveMaterials() {
         }
 
         MaterialResolvedData &resolved = _mat_resolved_data[material_sid];
-        resolved.material_gid = material_gid;
+        resolved.material_wid = material_wid;
         resolved.name = material_reference;
 
         const auto &name = material_reference;
@@ -591,7 +573,7 @@ void RS_KernelStructureVoxelManager::_resolveMaterials() {
             }
         }
 
-        if (_dependent_material_gid_set.insert(material_gid).second) {
+        if (_dependent_material_wid_set.insert(material_wid).second) {
             _material_references.emplace_back(_kernel_manager, material_reference);
         }
     }
@@ -2047,11 +2029,11 @@ void RS_KernelStructureVoxelManager::_addSignals() {
     _host_signal.initFromMemory(
         _host_signal_buffer, _expansion_signal_num, _hinge_signal_num, _prismatic_signal_num
     );
-    _host_signal.structure_gid = _structure_gid;
+    _host_signal.structure_gid = _entity_registration.gid();
     _device_signal.initFromMemory(
         _device_signal_buffer, _expansion_signal_num, _hinge_signal_num, _prismatic_signal_num
     );
-    _device_signal.structure_gid = _structure_gid;
+    _device_signal.structure_gid = _entity_registration.gid();
 }
 
 void RS_KernelStructureVoxelManager::_colorConstraintJoints() {
@@ -2277,9 +2259,9 @@ RS_KernelStructureVoxelManager::_getAll() const {
     for (auto &&[i, voxel_material] : enumerate(_voxel_materials)) {
         auto &resolved = _mat_resolved_data[voxel_material.material_sid];
         auto voxel_material_out = VoxelMaterialMem();
-        voxel_material_out.structure_gid = _structure_gid;
+        voxel_material_out.structure_wid = _structure_wid;
         voxel_material_out.sid = i;
-        voxel_material_out.material_gid = resolved.material_gid;
+        voxel_material_out.material_wid = resolved.material_wid;
         voxel_material_out.E = resolved.elastic_modulus;
         voxel_material_out.fail_stress = resolved.fail_stress;
         voxel_material_out.nu = resolved.poissons_ratio;
@@ -2301,7 +2283,7 @@ RS_KernelStructureVoxelManager::_getAll() const {
 
     for (auto &&[i, link_material] : enumerate(_link_materials)) {
         auto link_material_out = LinkMaterialMem();
-        link_material_out.structure_gid = _structure_gid;
+        link_material_out.structure_wid = _structure_wid;
         link_material_out.sid = i;
         const bool is_neg_rigid_or_fixed =
             _mat_resolved_data[link_material.neg_material_sid].phys_type !=
@@ -2336,7 +2318,7 @@ RS_KernelStructureVoxelManager::_getAll() const {
                 [&](RIndex i) {
                     auto &voxel = _voxels[i];
                     auto voxel_out = VoxelMem();
-                    voxel_out.structure_gid = _structure_gid;
+                    voxel_out.structure_wid = _structure_wid;
                     voxel_out.sid = i;
                     voxel_out.body_sid = voxel.body_sid;
                     voxel_out.segment_bid = voxel.segment_bid;
@@ -2419,7 +2401,7 @@ RS_KernelStructureVoxelManager::_getAll() const {
 
                     if (voxel.voxel_face_normal_sid != RS_NULL_INDEX) {
                         auto face_normal_out = RS_VoxelFaceNormalMem();
-                        face_normal_out.structure_gid = _structure_gid;
+                        face_normal_out.structure_wid = _structure_wid;
                         face_normal_out.sid = voxel.voxel_face_normal_sid;
                         for (int j = 0; j < 6; j++)
                             face_normal_out.face_normal[j] = voxel.face_normal[j];
@@ -2443,7 +2425,7 @@ RS_KernelStructureVoxelManager::_getAll() const {
                     auto link_out = LinkMem();
                     auto link_material =
                         link_materials.get<LinkMaterialMem>(link.link_material_sid);
-                    link_out.structure_gid = _structure_gid;
+                    link_out.structure_wid = _structure_wid;
                     link_out.sid = i;
                     link_out.voxel_neg_sid = link.voxel_neg_sid;
                     link_out.voxel_pos_sid = link.voxel_pos_sid;
@@ -2490,7 +2472,7 @@ RS_KernelStructureVoxelManager::_getAll() const {
                 [&](RIndex i) {
                     auto &rigid_body = _rigid_bodies[i];
                     auto rigid_body_out = RigidBodyMem();
-                    rigid_body_out.structure_gid = _structure_gid;
+                    rigid_body_out.structure_wid = _structure_wid;
                     rigid_body_out.sid = rigid_body.sid;
                     rigid_body_out.body_sid = rigid_body.body_sid;
                     rigid_body_out.segment_bid = rigid_body.segment_bid;
@@ -2573,7 +2555,7 @@ RS_KernelStructureVoxelManager::_getAll() const {
                         cj.prismatic_control_mode;
                     cj_out.state = cj_state.constraint_joint_state_packed;
                     cj_out.structure_signal = _structure_signal;
-                    cj_out.structure_gid = _structure_gid;
+                    cj_out.structure_wid = _structure_wid;
                     cj_out.sid = i;
                     cj_out.joint_sid = cj.joint_sid;
                     cj_out.motor_sid = cj.motor_sid;
@@ -2717,34 +2699,34 @@ void RS_KernelStructureVoxelManager::_initKernelData() {
         // always active. The dynamic and static subsets are partitioned by stream compaction.
         bool is_active = !_structure().is_fixed;
         ctx.host_data->structure_link_material_layout.add(
-            link_material_num, _structure_gid, is_active
+            link_material_num, _structure_wid, is_active
         );
         ctx.host_data->structure_voxel_material_layout.add(
-            voxel_material_num, _structure_gid, true
+            voxel_material_num, _structure_wid, true
         );
         ctx.host_data->structure_voxel_face_normal_layout.add(
-            voxel_face_normal_num, _structure_gid, true
+            voxel_face_normal_num, _structure_wid, true
         );
-        ctx.host_data->structure_link_layout.add(link_num, _structure_gid, is_active);
-        ctx.host_data->structure_voxel_layout.add(voxel_num, _structure_gid, true);
-        ctx.host_data->structure_rigid_body_layout.add(rigid_body_num, _structure_gid, is_active);
+        ctx.host_data->structure_link_layout.add(link_num, _structure_wid, is_active);
+        ctx.host_data->structure_voxel_layout.add(voxel_num, _structure_wid, true);
+        ctx.host_data->structure_rigid_body_layout.add(rigid_body_num, _structure_wid, is_active);
         ctx.host_data->structure_rigid_body_bound_voxel_layout.add(
-            rigid_body_bound_voxel_num, _structure_gid, is_active
+            rigid_body_bound_voxel_num, _structure_wid, is_active
         );
         ctx.host_data->structure_constraint_joint_layout.add(
-            constraint_joint_num, _structure_gid, is_active
+            constraint_joint_num, _structure_wid, is_active
         );
-        ctx.host_data->structure_constraint_joint_block_range_layout.add(1, _structure_gid);
+        ctx.host_data->structure_constraint_joint_block_range_layout.add(1, _structure_wid);
 
         if (!_structure().is_fixed) {
             for (auto &&[rigid_body_sid, rigid_body] : enumerate(_rigid_bodies)) {
                 ctx.host_data->structure_rigid_body_surface_voxel_to_rigid_body_reduction_layout
                     .associate(
-                        _structure_gid,
+                        _structure_wid,
                         rigid_body.rigid_body_bound_voxel_start,
                         rigid_body.rigid_body_surface_voxel_end -
                             rigid_body.rigid_body_bound_voxel_start,
-                        _structure_gid,
+                        _structure_wid,
                         rigid_body_sid
                     );
             }
@@ -2808,7 +2790,7 @@ void RS_KernelStructureVoxelManager::_initKernelData() {
 
         // Transfer structure data to device context
         RSize link_material_offset = ctx.host_data->structure_link_material_layout.segmentOffset(
-            ctx.host_data->structure_link_material_layout.find(_structure_gid)
+            ctx.host_data->structure_link_material_layout.find(_structure_wid)
         );
         copy(
             ctx.structure_link_materials,
@@ -2818,7 +2800,7 @@ void RS_KernelStructureVoxelManager::_initKernelData() {
         );
 
         RSize voxel_material_offset = ctx.host_data->structure_voxel_material_layout.segmentOffset(
-            ctx.host_data->structure_voxel_material_layout.find(_structure_gid)
+            ctx.host_data->structure_voxel_material_layout.find(_structure_wid)
         );
         copy(
             ctx.structure_voxel_materials,
@@ -2829,7 +2811,7 @@ void RS_KernelStructureVoxelManager::_initKernelData() {
 
         RSize voxel_face_normal_offset =
             ctx.host_data->structure_voxel_face_normal_layout.segmentOffset(
-                ctx.host_data->structure_voxel_face_normal_layout.find(_structure_gid)
+                ctx.host_data->structure_voxel_face_normal_layout.find(_structure_wid)
             );
         copy(
             ctx.structure_voxel_face_normals,
@@ -2839,23 +2821,23 @@ void RS_KernelStructureVoxelManager::_initKernelData() {
         );
 
         RSize link_offset = ctx.host_data->structure_link_layout.segmentOffset(
-            ctx.host_data->structure_link_layout.find(_structure_gid)
+            ctx.host_data->structure_link_layout.find(_structure_wid)
         );
         copy(ctx.structure_links, structure.links, link_num, link_offset);
 
         RSize voxel_offset = ctx.host_data->structure_voxel_layout.segmentOffset(
-            ctx.host_data->structure_voxel_layout.find(_structure_gid)
+            ctx.host_data->structure_voxel_layout.find(_structure_wid)
         );
         copy(ctx.structure_voxels, structure.voxels, voxel_num, voxel_offset);
 
         RSize rigid_body_offset = ctx.host_data->structure_rigid_body_layout.segmentOffset(
-            ctx.host_data->structure_rigid_body_layout.find(_structure_gid)
+            ctx.host_data->structure_rigid_body_layout.find(_structure_wid)
         );
         copy(ctx.structure_rigid_bodies, structure.rigid_bodies, rigid_body_num, rigid_body_offset);
 
         RSize rigid_body_bound_voxel_offset =
             ctx.host_data->structure_rigid_body_bound_voxel_layout.segmentOffset(
-                ctx.host_data->structure_rigid_body_bound_voxel_layout.find(_structure_gid)
+                ctx.host_data->structure_rigid_body_bound_voxel_layout.find(_structure_wid)
             );
         copy(
             ctx.structure_rigid_body_bound_voxels,
@@ -2866,7 +2848,7 @@ void RS_KernelStructureVoxelManager::_initKernelData() {
 
         RSize constraint_joint_offset =
             ctx.host_data->structure_constraint_joint_layout.segmentOffset(
-                ctx.host_data->structure_constraint_joint_layout.find(_structure_gid)
+                ctx.host_data->structure_constraint_joint_layout.find(_structure_wid)
             );
         copy(
             ctx.structure_constraint_joints,
@@ -2953,7 +2935,7 @@ void RS_KernelStructureVoxelManager::_freeKernelData() {
         k_ptr->host_data->max_rigid_body_per_structure = 0;
 
         for (auto &structure_manager_p : _kernel_manager->getKernelStructureVoxelManagers()) {
-            if (structure_manager_p.second->getEntityGid() != _structure_gid) {
+            if (structure_manager_p.second->getWid() != _structure_wid) {
                 k_ptr->host_data->constraint_joint_max_colors = RS_MAX(
                     k_ptr->host_data->constraint_joint_max_colors,
                     structure_manager_p.second->getConstraintJointColorNum()
@@ -2975,16 +2957,16 @@ void RS_KernelStructureVoxelManager::_freeKernelData() {
             using KernelType = std::remove_pointer_t<decltype(k_ptr)>;
 
             RIndex voxel_offset = ctx.host_data->structure_voxel_layout.segmentOffset(
-                ctx.host_data->structure_voxel_layout.find(_structure_gid)
+                ctx.host_data->structure_voxel_layout.find(_structure_wid)
             );
             RIndex voxel_num = ctx.host_data->structure_voxel_layout.segmentSize(
-                ctx.host_data->structure_voxel_layout.find(_structure_gid)
+                ctx.host_data->structure_voxel_layout.find(_structure_wid)
             );
             RIndex link_offset = ctx.host_data->structure_link_layout.segmentOffset(
-                ctx.host_data->structure_link_layout.find(_structure_gid)
+                ctx.host_data->structure_link_layout.find(_structure_wid)
             );
             RIndex link_num = ctx.host_data->structure_link_layout.segmentSize(
-                ctx.host_data->structure_link_layout.find(_structure_gid)
+                ctx.host_data->structure_link_layout.find(_structure_wid)
             );
 
             p_ptr->template run<RSCF_LaunchDirect<RSCF_DisableVoxel, KernelType>>(
@@ -2996,33 +2978,33 @@ void RS_KernelStructureVoxelManager::_freeKernelData() {
         });
 
         RIndex constraint_joint_block_range_index =
-            ctx.host_data->structure_constraint_joint_block_range_layout.find(_structure_gid);
+            ctx.host_data->structure_constraint_joint_block_range_layout.find(_structure_wid);
 
         // Update host layout
         ctx.host_data->structure_link_material_layout.remove(
-            ctx.host_data->structure_link_material_layout.find(_structure_gid)
+            ctx.host_data->structure_link_material_layout.find(_structure_wid)
         );
         ctx.host_data->structure_voxel_material_layout.remove(
-            ctx.host_data->structure_voxel_material_layout.find(_structure_gid)
+            ctx.host_data->structure_voxel_material_layout.find(_structure_wid)
         );
         ctx.host_data->structure_voxel_face_normal_layout.remove(
-            ctx.host_data->structure_voxel_face_normal_layout.find(_structure_gid)
+            ctx.host_data->structure_voxel_face_normal_layout.find(_structure_wid)
         );
         ctx.host_data->structure_link_layout.remove(
-            ctx.host_data->structure_link_layout.find(_structure_gid)
+            ctx.host_data->structure_link_layout.find(_structure_wid)
         );
         ctx.host_data->structure_voxel_layout.remove(
-            ctx.host_data->structure_voxel_layout.find(_structure_gid)
+            ctx.host_data->structure_voxel_layout.find(_structure_wid)
         );
         _freeKernelEmissiveVoxelHandlesData();
         ctx.host_data->structure_rigid_body_layout.remove(
-            ctx.host_data->structure_rigid_body_layout.find(_structure_gid)
+            ctx.host_data->structure_rigid_body_layout.find(_structure_wid)
         );
         ctx.host_data->structure_rigid_body_bound_voxel_layout.remove(
-            ctx.host_data->structure_rigid_body_bound_voxel_layout.find(_structure_gid)
+            ctx.host_data->structure_rigid_body_bound_voxel_layout.find(_structure_wid)
         );
         ctx.host_data->structure_constraint_joint_layout.remove(
-            ctx.host_data->structure_constraint_joint_layout.find(_structure_gid)
+            ctx.host_data->structure_constraint_joint_layout.find(_structure_wid)
         );
         ctx.host_data->structure_constraint_joint_block_range_layout.remove(
             constraint_joint_block_range_index
@@ -3161,15 +3143,15 @@ void RS_KernelStructureVoxelManager::_initKernelRecordData() {
         _kernel_manager->getDeviceProvider()->sync();
 
         // Update host layout
-        ctx.host_data->structure_record_layout.add(1, _structure_gid);
-        ctx.host_data->structure_voxel_record_layout.add(_voxel_record_num, _structure_gid);
-        ctx.host_data->structure_link_record_layout.add(_link_record_num, _structure_gid);
+        ctx.host_data->structure_record_layout.add(1, _structure_wid);
+        ctx.host_data->structure_voxel_record_layout.add(_voxel_record_num, _structure_wid);
+        ctx.host_data->structure_link_record_layout.add(_link_record_num, _structure_wid);
         ctx.host_data->structure_rigid_body_record_layout.add(
-            _rigid_body_record_num, _structure_gid
+            _rigid_body_record_num, _structure_wid
         );
-        ctx.host_data->structure_joint_record_layout.add(_joint_record_num, _structure_gid);
+        ctx.host_data->structure_joint_record_layout.add(_joint_record_num, _structure_wid);
         ctx.host_data->structure_constraint_joint_record_layout.add(
-            _constraint_joint_record_sid.size(), _structure_gid
+            _constraint_joint_record_sid.size(), _structure_wid
         );
 
         // Update device layout
@@ -3198,7 +3180,7 @@ void RS_KernelStructureVoxelManager::_initKernelRecordData() {
             p_ptr->template run<RSCF_ResolveRecordDependency>(
                 {_voxel_record_sid.size()},
                 ctx.host_data->structure_voxel_layout.segmentOffset(
-                    ctx.host_data->structure_voxel_layout.find(_structure_gid)
+                    ctx.host_data->structure_voxel_layout.find(_structure_wid)
                 ),
                 _voxel_record_sid,
                 _voxel_record_handles
@@ -3207,7 +3189,7 @@ void RS_KernelStructureVoxelManager::_initKernelRecordData() {
             p_ptr->template run<RSCF_ResolveRecordDependency>(
                 {_link_record_sid.size()},
                 ctx.host_data->structure_link_layout.segmentOffset(
-                    ctx.host_data->structure_link_layout.find(_structure_gid)
+                    ctx.host_data->structure_link_layout.find(_structure_wid)
                 ),
                 _link_record_sid,
                 _link_record_handles
@@ -3216,7 +3198,7 @@ void RS_KernelStructureVoxelManager::_initKernelRecordData() {
             p_ptr->template run<RSCF_ResolveRecordDependency>(
                 {_rigid_body_record_sid.size()},
                 ctx.host_data->structure_rigid_body_layout.segmentOffset(
-                    ctx.host_data->structure_rigid_body_layout.find(_structure_gid)
+                    ctx.host_data->structure_rigid_body_layout.find(_structure_wid)
                 ),
                 _rigid_body_record_sid,
                 _rigid_body_record_handles
@@ -3225,7 +3207,7 @@ void RS_KernelStructureVoxelManager::_initKernelRecordData() {
             p_ptr->template run<RSCF_ResolveRecordDependency>(
                 {_constraint_joint_record_sid.size()},
                 ctx.host_data->structure_constraint_joint_layout.segmentOffset(
-                    ctx.host_data->structure_constraint_joint_layout.find(_structure_gid)
+                    ctx.host_data->structure_constraint_joint_layout.find(_structure_wid)
                 ),
                 _constraint_joint_record_sid,
                 _constraint_joint_record_handles
@@ -3256,7 +3238,7 @@ void RS_KernelStructureVoxelManager::_freeKernelRecordData() {
         // Sync to make sure all operations in memory provider stream are finished
         _kernel_manager->getDeviceProvider()->sync();
 
-        RIndex record_index = ctx.host_data->structure_record_layout.find(_structure_gid);
+        RIndex record_index = ctx.host_data->structure_record_layout.find(_structure_wid);
 
         // Update host layout
         ctx.host_data->structure_record_layout.remove(record_index);
@@ -3304,11 +3286,11 @@ void RS_KernelStructureVoxelManager::_initKernelSignalData() {
         // Sync to make sure all operations in memory provider stream are finished
         _kernel_manager->getDeviceProvider()->sync();
 
-        ctx.host_data->structure_signal_layout.add(1, _structure_gid);
+        ctx.host_data->structure_signal_layout.add(1, _structure_wid);
         ctx.host_data->structure_signal_layout.syncDeviceLayout(ctx.structure_signal_layout);
         ctx.structure_signals.resize({ctx.host_data->structure_signal_layout.capacity()});
         _structure_signal = ctx.host_data->structure_signal_layout.segmentOffset(
-            ctx.host_data->structure_signal_layout.find(_structure_gid)
+            ctx.host_data->structure_signal_layout.find(_structure_wid)
         );
         ctx.structure_signals.writeSlice(&_device_signal, 1, _structure_signal);
 
@@ -3324,7 +3306,7 @@ void RS_KernelStructureVoxelManager::_freeKernelSignalData() {
         // Sync to make sure all operations in memory provider stream are finished
         _kernel_manager->getDeviceProvider()->sync();
 
-        RIndex signal_index = ctx.host_data->structure_signal_layout.find(_structure_gid);
+        RIndex signal_index = ctx.host_data->structure_signal_layout.find(_structure_wid);
         ctx.host_data->structure_signal_layout.remove(signal_index);
         ctx.host_data->structure_signal_layout.syncDeviceLayout(ctx.structure_signal_layout);
         ctx.structure_signals.resize({ctx.host_data->structure_signal_layout.capacity()});
@@ -3351,9 +3333,9 @@ void RS_KernelStructureVoxelManager::_initKernelEmissiveVoxelHandlesData(RSize v
             handles_this.push_back(static_cast<RHandle>(voxel_offset + voxel.sid));
         }
         if (handles_this.empty()) {
-            map.erase(_structure_gid);
+            map.erase(_structure_wid);
         } else {
-            map[_structure_gid] = std::move(handles_this);
+            map[_structure_wid] = std::move(handles_this);
         }
 
         std::vector<RHandle> all;
@@ -3385,7 +3367,7 @@ void RS_KernelStructureVoxelManager::_freeKernelEmissiveVoxelHandlesData() {
         _kernel_manager->getDeviceProvider()->sync();
 
         auto &map = ctx.host_data->structure_emissive_voxel_handles_map;
-        map.erase(_structure_gid);
+        map.erase(_structure_wid);
 
         std::vector<RHandle> all;
         RSize total = 0;
@@ -3416,11 +3398,11 @@ void RS_KernelStructureVoxelManager::_freezeKernelData(bool is_freeze) {
         // Sync to make sure all operations in memory provider stream are finished
         _kernel_manager->getDeviceProvider()->sync();
 
-        RIndex voxel_segment = ctx.host_data->structure_voxel_layout.find(_structure_gid);
+        RIndex voxel_segment = ctx.host_data->structure_voxel_layout.find(_structure_wid);
         RSize voxel_offset = ctx.host_data->structure_voxel_layout.segmentOffset(voxel_segment);
         RSize voxel_num = ctx.host_data->structure_voxel_layout.segmentSize(voxel_segment);
 
-        RIndex rigid_body_segment = ctx.host_data->structure_rigid_body_layout.find(_structure_gid);
+        RIndex rigid_body_segment = ctx.host_data->structure_rigid_body_layout.find(_structure_wid);
         RSize rigid_body_offset =
             ctx.host_data->structure_rigid_body_layout.segmentOffset(rigid_body_segment);
         RSize rigid_body_num =
@@ -3443,34 +3425,34 @@ void RS_KernelStructureVoxelManager::_freezeKernelData(bool is_freeze) {
         // the dynamic subset that the integration launches iterate.
         bool is_active = !is_freeze;
         ctx.host_data->structure_link_material_layout.setSegmentIsActive(
-            ctx.host_data->structure_link_material_layout.find(_structure_gid), is_active
+            ctx.host_data->structure_link_material_layout.find(_structure_wid), is_active
         );
         ctx.host_data->structure_link_layout.setSegmentIsActive(
-            ctx.host_data->structure_link_layout.find(_structure_gid), is_active
+            ctx.host_data->structure_link_layout.find(_structure_wid), is_active
         );
         ctx.host_data->structure_rigid_body_bound_voxel_layout.setSegmentIsActive(
-            ctx.host_data->structure_rigid_body_bound_voxel_layout.find(_structure_gid), is_active
+            ctx.host_data->structure_rigid_body_bound_voxel_layout.find(_structure_wid), is_active
         );
         ctx.host_data->structure_constraint_joint_layout.setSegmentIsActive(
-            ctx.host_data->structure_constraint_joint_layout.find(_structure_gid), is_active
+            ctx.host_data->structure_constraint_joint_layout.find(_structure_wid), is_active
         );
         ctx.host_data->structure_signal_layout.setSegmentIsActive(
-            ctx.host_data->structure_signal_layout.find(_structure_gid), is_active
+            ctx.host_data->structure_signal_layout.find(_structure_wid), is_active
         );
         ctx.host_data->structure_voxel_record_layout.setSegmentIsActive(
-            ctx.host_data->structure_voxel_record_layout.find(_structure_gid), is_active
+            ctx.host_data->structure_voxel_record_layout.find(_structure_wid), is_active
         );
         ctx.host_data->structure_link_record_layout.setSegmentIsActive(
-            ctx.host_data->structure_link_record_layout.find(_structure_gid), is_active
+            ctx.host_data->structure_link_record_layout.find(_structure_wid), is_active
         );
         ctx.host_data->structure_rigid_body_record_layout.setSegmentIsActive(
-            ctx.host_data->structure_rigid_body_record_layout.find(_structure_gid), is_active
+            ctx.host_data->structure_rigid_body_record_layout.find(_structure_wid), is_active
         );
         ctx.host_data->structure_joint_record_layout.setSegmentIsActive(
-            ctx.host_data->structure_joint_record_layout.find(_structure_gid), is_active
+            ctx.host_data->structure_joint_record_layout.find(_structure_wid), is_active
         );
         ctx.host_data->structure_constraint_joint_record_layout.setSegmentIsActive(
-            ctx.host_data->structure_constraint_joint_record_layout.find(_structure_gid), is_active
+            ctx.host_data->structure_constraint_joint_record_layout.find(_structure_wid), is_active
         );
 
         ctx.host_data->structure_link_material_layout.syncDeviceLayout(

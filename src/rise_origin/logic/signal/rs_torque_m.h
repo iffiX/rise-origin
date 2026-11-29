@@ -23,7 +23,7 @@ class RS_RigidTorqueMem {
     RHandle torque_signal = RS_NULL_HANDLE;
 
     /// Structure global ID that this torque belongs to
-    RIndex structure_gid = RS_NULL_INDEX;
+    RIndex structure_wid = RS_NULL_INDEX;
 
     /// Rigid body structure scope ID (filter)
     RIndex rigid_body_sid = RS_NULL_INDEX;
@@ -33,9 +33,9 @@ class RS_RigidTorqueMem {
 
     RS_RigidTorqueMem() = default;
 
-    RS_RigidTorqueMem(RHandle torque_signal, RIndex structure_gid, RIndex rigid_body_sid)
+    RS_RigidTorqueMem(RHandle torque_signal, RIndex structure_wid, RIndex rigid_body_sid)
         : torque_signal(torque_signal),
-          structure_gid(structure_gid),
+          structure_wid(structure_wid),
           rigid_body_sid(rigid_body_sid),
           last_torque_signal_apply_time(0.0) {}
 };

@@ -195,7 +195,7 @@ class RSPY_WorldStructureVoxelRecord : public RSPY_WorldRecordBase {
 
     [[nodiscard]] RBigIndex step() const { return record.getStep(); }
     [[nodiscard]] RBigFloat time() const { return record.getTime(); }
-    [[nodiscard]] RIndex structure_gid() const { return record.structure_gid; }
+    [[nodiscard]] RGid structure_gid() const { return record.structure_gid; }
 
     [[nodiscard]] Voxel voxels() const { return Voxel(record, _device, _scope); }
     [[nodiscard]] Link links() const { return Link(record, _device, _scope); }
@@ -336,14 +336,14 @@ class RSPY_WorldCameraPerspectiveRecord : public RSPY_WorldRecordBase {
             return _ro(reinterpret_cast<uint32_t *>(record.entity_info.entity_type), {h, w});
         }
 
-        /// Entity global ids as a [height, width] uint32 ndarray, empty when disabled.
+        /// Entity global ids as a [height, width] uint64 ndarray, empty when disabled.
         [[nodiscard]] RSPY_NdArray entity_gid() const {
             if (record.entity_info.object_num == 0 || !record.is_valid) {
-                return _empty<uint32_t>();
+                return _empty<RGid>();
             }
             const size_t w = record.width;
             const size_t h = record.height;
-            return _ro(reinterpret_cast<uint32_t *>(record.entity_info.entity_gid), {h, w});
+            return _ro(record.entity_info.entity_gid, {h, w});
         }
     };
 
@@ -375,8 +375,8 @@ class RSPY_WorldCameraPerspectiveRecord : public RSPY_WorldRecordBase {
 
     [[nodiscard]] RBigIndex step() const { return record.getStep(); }
     [[nodiscard]] RBigFloat time() const { return record.getTime(); }
-    [[nodiscard]] RIndex camera_gid() const { return record.camera_gid; }
-    [[nodiscard]] RIndex structure_gid() const { return record.structure_gid; }
+    [[nodiscard]] RGid camera_gid() const { return record.camera_gid; }
+    [[nodiscard]] RGid structure_gid() const { return record.structure_gid; }
     [[nodiscard]] RIndex rigid_body_sid() const { return record.rigid_body_sid; }
     [[nodiscard]] RSize width() const { return record.width; }
     [[nodiscard]] RSize height() const { return record.height; }
@@ -538,13 +538,10 @@ class RSPY_WorldCameraStereoRecord : public RSPY_WorldRecordBase {
             );
         }
 
-        /// Entity global ids as a [height, width] uint32 ndarray, empty when disabled.
+        /// Entity global ids as a [height, width] uint64 ndarray, empty when disabled.
         [[nodiscard]] RSPY_NdArray entity_gid() const {
-            if (entity_info.object_num == 0 || !valid) return _empty<uint32_t>();
-            return _ro(
-                reinterpret_cast<uint32_t *>(entity_info.entity_gid),
-                {static_cast<size_t>(h), static_cast<size_t>(w)}
-            );
+            if (entity_info.object_num == 0 || !valid) return _empty<RGid>();
+            return _ro(entity_info.entity_gid, {static_cast<size_t>(h), static_cast<size_t>(w)});
         }
     };
 
@@ -576,8 +573,8 @@ class RSPY_WorldCameraStereoRecord : public RSPY_WorldRecordBase {
 
     [[nodiscard]] RBigIndex step() const { return record.getStep(); }
     [[nodiscard]] RBigFloat time() const { return record.getTime(); }
-    [[nodiscard]] RIndex camera_gid() const { return record.camera_gid; }
-    [[nodiscard]] RIndex structure_gid() const { return record.structure_gid; }
+    [[nodiscard]] RGid camera_gid() const { return record.camera_gid; }
+    [[nodiscard]] RGid structure_gid() const { return record.structure_gid; }
     [[nodiscard]] RIndex rigid_body_sid() const { return record.rigid_body_sid; }
     [[nodiscard]] RSize width() const { return record.width; }
     [[nodiscard]] RSize height() const { return record.height; }
@@ -688,10 +685,10 @@ class RSPY_WorldRaySensorRecord : public RSPY_WorldRecordBase {
 
         [[nodiscard]] RSize size() const { return record.ray_num; }
 
-        /// Hit entity global id per ray as a [ray_num] uint32 ndarray, empty when disabled.
+        /// Hit entity global id per ray as a [ray_num] uint64 ndarray, empty when disabled.
         [[nodiscard]] RSPY_NdArray entity_gid() const {
-            if (record.entity_info.object_num == 0 || !record.is_valid) return _empty<uint32_t>();
-            return _ro(reinterpret_cast<uint32_t *>(record.entity_info.entity_gid), record.ray_num);
+            if (record.entity_info.object_num == 0 || !record.is_valid) return _empty<RGid>();
+            return _ro(record.entity_info.entity_gid, record.ray_num);
         }
 
         /// Hit entity type per ray as a [ray_num] uint32 ndarray, empty when disabled.
@@ -750,10 +747,10 @@ class RSPY_WorldRaySensorRecord : public RSPY_WorldRecordBase {
 
         [[nodiscard]] RSize size() const { return record.ray_num; }
 
-        /// Hit material id per ray as a [ray_num] uint32 ndarray, empty when disabled.
+        /// Hit material id per ray as a [ray_num] uint64 ndarray, empty when disabled.
         [[nodiscard]] RSPY_NdArray material_id() const {
-            if (record.material.object_num == 0 || !record.is_valid) return _empty<uint32_t>();
-            return _ro(reinterpret_cast<uint32_t *>(record.material.material_id), record.ray_num);
+            if (record.material.object_num == 0 || !record.is_valid) return _empty<RGid>();
+            return _ro(record.material.material_id, record.ray_num);
         }
 
         /// Hit material emission per ray as a [ray_num] float ndarray, empty when disabled.
@@ -835,8 +832,8 @@ class RSPY_WorldRaySensorRecord : public RSPY_WorldRecordBase {
 
     [[nodiscard]] RBigIndex step() const { return record.getStep(); }
     [[nodiscard]] RBigFloat time() const { return record.getTime(); }
-    [[nodiscard]] RIndex sensor_gid() const { return record.sensor_gid; }
-    [[nodiscard]] RIndex structure_gid() const { return record.structure_gid; }
+    [[nodiscard]] RGid sensor_gid() const { return record.sensor_gid; }
+    [[nodiscard]] RGid structure_gid() const { return record.structure_gid; }
     [[nodiscard]] RIndex rigid_body_sid() const { return record.rigid_body_sid; }
     [[nodiscard]] RSize ray_num() const { return record.ray_num; }
     [[nodiscard]] bool is_valid() const { return record.is_valid; }
@@ -887,7 +884,7 @@ class RSPY_WorldIntersectRegionRecord : public RSPY_WorldRecordBase {
 
     [[nodiscard]] RBigIndex step() const { return record.getStep(); }
     [[nodiscard]] RBigFloat time() const { return record.getTime(); }
-    [[nodiscard]] RIndex record_gid() const { return record.record_gid; }
+    [[nodiscard]] RGid record_gid() const { return record.record_gid; }
 
     [[nodiscard]] Membership memberships() const { return Membership(record, _device, _scope); }
 };

@@ -249,6 +249,8 @@ using RBigSignedIndex = int64_t;
 using RBigSignedSize = RBigSignedIndex;
 //! Used for representing a big handle to an object, in array, SoA, etc
 using RBigHandle = uint64_t;
+//! Used for representing the global id of a world characterization, one number space for every kind
+using RGid = RBigIndex;
 
 /**
  * Special data types
@@ -267,6 +269,7 @@ constexpr RBigSize RS_MAX_BIG_SIZE = std::numeric_limits<RBigSize>::max();
 constexpr RBigIndex RS_NULL_BIG_INDEX = std::numeric_limits<RBigIndex>::max();
 constexpr RBigSignedIndex RS_NULL_BIG_SIGNED_INDEX = std::numeric_limits<RBigSignedIndex>::max();
 constexpr RBigHandle RS_NULL_BIG_HANDLE = std::numeric_limits<RBigHandle>::max();
+constexpr RGid RS_NULL_GID = std::numeric_limits<RGid>::max();
 
 constexpr RFloat RS_MAX_FLOAT = std::numeric_limits<RFloat>::max();
 constexpr RFloat RS_MIN_FLOAT = std::numeric_limits<RFloat>::lowest();

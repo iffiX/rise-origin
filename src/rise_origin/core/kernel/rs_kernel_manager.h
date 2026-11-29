@@ -16,11 +16,12 @@
 #include <utility>
 #include <vector>
 
+#include "rise_origin/core/common/rs_world_module.h"
+#include "rise_origin/core/common/rs_world_record_batch.h"
+#include "rise_origin/core/common/rs_world_transaction.h"
 #include "rise_origin/core/rs_world_controller.h"
 #include "rise_origin/core/rs_world_handle.h"
 #include "rise_origin/core/rs_world_signal.h"
-#include "rise_origin/core/common/rs_world_record_batch.h"
-#include "rise_origin/core/common/rs_world_transaction.h"
 #include "rise_origin/rsc/rsc_world.h"
 #include "rise_origin/utils/data/rs_any.h"
 #include "rise_origin/utils/memory/rs_memory.h"
@@ -33,7 +34,8 @@
 #include "rs_kernel_entity_manager.h"
 #include "rs_kernel_floor_manager.h"
 #include "rs_kernel_force_manager.h"
-#include "rs_kernel_gid_registration.h"
+#include "rs_kernel_id_manager.h"
+#include "rs_kernel_id_registration.h"
 #include "rs_kernel_intersect_region_manager.h"
 #include "rs_kernel_material_manager.h"
 #include "rs_kernel_ray_sensor_manager.h"
@@ -124,16 +126,47 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     std::atomic<bool> is_kernel_inited = {false};
     RS_Kernel kernel;
 
+    /*****************************************************************
+     * Life methods
+     *****************************************************************/
+    /**
+     * @brief Take the providers, allocate the context and apply the simulation characterization.
+     *        Starts no thread.
+     */
     void init(
         RS_MemoryProvider *host_provider,
         RS_MemoryProvider *device_provider,
-        RSize record_buffer_frame_num,
+        const rsc::RSC_Simulation &simulation,
         std::function<void(RSE_WorldMessageLevel, const std::string &)> message_sink = {}
     );
-    void free();
-    void initKernel(RSE_FloatType context_mem_accuracy);
-    void freeKernel();
 
+    /**
+     * @brief Start the commit thread.
+     */
+    void start();
+
+    /**
+     * @brief Terminate the kernel. The commit thread refuses every queued transaction and
+     *        leaves. Idempotent.
+     */
+    void stop();
+
+    /**
+     * @brief Join the commit thread, then free every sub manager and the context. Idempotent.
+     */
+    void free();
+
+    /**
+     * @brief Run the commands to completion on the calling thread, prepare and flush in one go,
+     *        and return a report per command. The first failure rolls the whole load back.
+     * @details For loading a world that no transaction has reached yet. Nothing votes and nothing
+     * waits for a decision.
+     */
+    std::vector<RS_WorldCommandReport> load(const std::vector<RS_WorldCommand> &commands);
+
+    /*****************************************************************
+     * Guard methods
+     *****************************************************************/
     /**
      * @brief Pause/resume command execution. Implies critical data access; take either this or
      * critical data access, never both.
@@ -148,7 +181,7 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     void releaseCriticalDataAccess();
 
     /*****************************************************************
-     * Kernel Management APIs
+     * Kernel management methods
      *****************************************************************/
     /**
      * @brief Mark the host kernel as modified so the next sync pushes it to the device.
@@ -167,7 +200,7 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     void syncKernelIfNeeded();
 
     /*****************************************************************
-     * World execution APIs
+     * Record and signal methods
      *****************************************************************/
     void syncRecorderRecords();
     void waitForRecorderRecordsSync();
@@ -195,6 +228,15 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     );
 
     /**
+     * @brief Copy every delivered signal into the host signal of the same controller and place.
+     *        A controller whose signal count differs is skipped and logged.
+     */
+    void setControllerSignals(
+        const std::vector<RS_WorldControllerSignals> &signals,
+        const std::unordered_map<std::string, RS_DeviceLocation> &controller_devices
+    );
+
+    /**
      * @brief After transform signals are applied, raise the static voxel moved flag for any that
      *        moved static voxels and reset each transform host signal to identity.
      * @details Requires the caller to hold command execution.
@@ -214,24 +256,20 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     void storeIntersectRegionControllerRecords();
 
     /**
-     * @brief Route the record-gid-major unique membership pairs to the owning region managers.
+     * @brief Route the record-wid-major unique membership pairs to the owning region managers.
      * A single host scan finds each record's contiguous run and hands it to that manager.
      * @details Requires the caller to hold command execution.
      */
     void setIntersectRegionRecords(const std::vector<logic::RS_IntersectRegionPair> &pairs);
 
+    /*****************************************************************
+     * Executor methods
+     *****************************************************************/
     /**
      * @brief Gids of every structure that can move a voxel, rebuilt only when the structure set
      * changes. The sentinel reads it to pick each structure's world range.
      */
-    const std::unordered_set<RIndex> &getDynamicStructureGIDs();
-
-    /**
-     * @brief Synchronously remove a structure and every dependent signal, controller,
-     * and camera etc.
-     * @return The name of the structure removed, empty when the gid holds none.
-     */
-    std::string purgeStructure(RIndex structure_gid);
+    const std::unordered_set<RIndex> &getDynamicStructureWids();
 
     /**
      * @brief Mark the voxel partition modified so the next step rebuilds the dynamic voxel BVH.
@@ -293,14 +331,23 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
      */
     void clearFloorTriangleModified();
 
+    /**
+     * @brief Returns the name of the entity with the wid, empty when there is none.
+     */
+    std::string findEntityName(RIndex wid);
+
     /*****************************************************************
-     * Supervisor APIs
+     * Worker methods
      *****************************************************************/
     std::string getInfo(const std::string &info_name);
 
+    /**
+     * @brief The reason the kernel stopped on a corrupted context, empty while it is sound.
+     */
+    [[nodiscard]] const std::string &getBrokenReason() const;
+
     void pauseKernel();
     void resumeKernel();
-    void terminateKernel();
 
     /**
      * @brief Queue one transaction to prepare. Returns at once.
@@ -324,40 +371,24 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     void rollbackTransaction(RBigIndex id) override;
 
     /**
-     * @brief Report every queued transaction as terminated and wake every reader of
-     * takeTransactionReport.
+     * @brief Take back the transactions whatever state they are in, and return once none of them
+     *        is held: a queued one is refused, a preparing one stops at its next command and rolls
+     *        back, a prepared one is rolled back.
+     * @return The ids actually taken back.
      */
-    void closeTransactions() override;
+    std::vector<RBigIndex> cancelTransactions(const std::vector<RBigIndex> &ids) override;
 
-    const rsc::RSC_Simulation &getSimulationRSC() const;
-
-    rsc::RSC_ResourceVariant findResource(const std::string &name);
-    RIndex findResourceGID(const std::string &name);
-    std::string findResourceName(RIndex gid);
-
-    rsc::RSC_EssenceVariant findEssence(const std::string &name);
-    RIndex findEssenceGID(const std::string &name);
-    std::string findEssenceName(RIndex gid);
-
-    bool isEntityFrozen(const std::string &name);
-    rsc::RSC_EntityVariant findEntity(const std::string &name);
-    RIndex findEntityGID(const std::string &name);
-    std::string findEntityName(RIndex gid);
-
-    rsc::RSC_RecordVariant findRecord(const std::string &name);
-    RIndex findRecordGID(const std::string &name);
-    std::string findRecordName(RIndex gid);
-
-    rsc::RSC_SignalVariant findSignal(const std::string &name);
-    RIndex findSignalGID(const std::string &name);
-    std::string findSignalName(RIndex gid);
-
-    rsc::RSC_World getWorld();
-
-    RS_WorldCharacterizationNames getWorldCharacterizationNames();
+    /**
+     * @brief Remove the named characterizations and every signal, camera, ray sensor and record
+     *        built on a structure among them, outside any transaction, in one flush.
+     * @return Every name removed, dependents among them.
+     */
+    std::vector<RS_WorldCharacterizationName> purge(
+        const std::vector<RS_WorldCharacterizationName> &names
+    ) override;
 
     /****************************************************************
-     * Data manager APIs
+     * Data manager methods
      ****************************************************************/
     RS_MemoryProvider *getDeviceProvider() const;
     RS_MemoryProvider *getHostProvider() const;
@@ -365,58 +396,36 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     std::shared_ptr<RS_ThreadPool> getThreadPool() const;
     RSize getKernelRecordBufferFrameNum() const;
 
-    // Gid counters.
-    RIndex getEntityCounter() const;
-    RIndex getEssenceCounter() const;
-    RIndex getResourceCounter() const;
-    RIndex getRecordCounter() const;
-    RIndex getSignalCounter() const;
-
-    // Gid registration.
-    RIndex registerEntity(const std::string &name);
-    RIndex registerEssence(const std::string &name);
-    RIndex registerResource(const std::string &name);
-    RIndex registerRecord(const std::string &name);
-    RIndex registerSignal(const std::string &name);
-
-    // Gid deregistration.
-    void deregisterEntity(const std::string &name);
-    void deregisterEssence(const std::string &name);
-    void deregisterResource(const std::string &name);
-    void deregisterRecord(const std::string &name);
-    void deregisterSignal(const std::string &name);
-
-    // Gid restoration, at the gid a retired name held.
-    void restoreEntity(const std::string &name, RIndex gid);
-    void restoreEssence(const std::string &name, RIndex gid);
-    void restoreResource(const std::string &name, RIndex gid);
-    void restoreRecord(const std::string &name, RIndex gid);
-    void restoreSignal(const std::string &name, RIndex gid);
-
-    // Kernel data managers — singletons on top, name-keyed maps below.
+    //----------------------------------------------------------------
+    // Singleton data managers
+    //----------------------------------------------------------------
+    RS_KernelIdManager &getKernelIdManager();
     RS_KernelSpatialManager &getKernelSpatialManager();
     RS_KernelTextureManager &getKernelTextureManager();
     RS_KernelMaterialManager &getKernelMaterialManager();
-    const std::unique_ptr<RS_KernelCosmicBackgroundManager> &getKernelCosmicBackgroundManager(
-    ) const;
+    const std::unique_ptr<RS_KernelCosmicBackgroundManager> &
+    getKernelCosmicBackgroundManager() const;
     const std::unique_ptr<RS_KernelFloorManager> &getKernelFloorManager() const;
 
-    std::unordered_map<std::string, std::unique_ptr<RS_KernelStructureVoxelManager>>
-        &getKernelStructureVoxelManagers();
-    std::unordered_map<std::string, std::unique_ptr<RS_KernelCameraPerspectiveManager>>
-        &getKernelCameraPerspectiveManagers();
-    std::unordered_map<std::string, std::unique_ptr<RS_KernelCameraStereoManager>>
-        &getKernelCameraStereoManagers();
-    std::unordered_map<std::string, std::unique_ptr<RS_KernelRaySensorManager>>
-        &getKernelRaySensorManagers();
-    std::unordered_map<std::string, std::unique_ptr<RS_KernelForceManager>> &getKernelForceManagers(
-    );
-    std::unordered_map<std::string, std::unique_ptr<RS_KernelTorqueManager>>
-        &getKernelTorqueManagers();
-    std::unordered_map<std::string, std::unique_ptr<RS_KernelTransformManager>>
-        &getKernelTransformManagers();
-    std::unordered_map<std::string, std::unique_ptr<RS_KernelIntersectRegionManager>>
-        &getKernelIntersectRegionManagers();
+    //----------------------------------------------------------------
+    // Name-keyed data managers
+    //----------------------------------------------------------------
+    std::unordered_map<std::string, std::unique_ptr<RS_KernelStructureVoxelManager>> &
+    getKernelStructureVoxelManagers();
+    std::unordered_map<std::string, std::unique_ptr<RS_KernelCameraPerspectiveManager>> &
+    getKernelCameraPerspectiveManagers();
+    std::unordered_map<std::string, std::unique_ptr<RS_KernelCameraStereoManager>> &
+    getKernelCameraStereoManagers();
+    std::unordered_map<std::string, std::unique_ptr<RS_KernelRaySensorManager>> &
+    getKernelRaySensorManagers();
+    std::unordered_map<std::string, std::unique_ptr<RS_KernelForceManager>> &
+    getKernelForceManagers();
+    std::unordered_map<std::string, std::unique_ptr<RS_KernelTorqueManager>> &
+    getKernelTorqueManagers();
+    std::unordered_map<std::string, std::unique_ptr<RS_KernelTransformManager>> &
+    getKernelTransformManagers();
+    std::unordered_map<std::string, std::unique_ptr<RS_KernelIntersectRegionManager>> &
+    getKernelIntersectRegionManagers();
 
     /**
      * @brief Whether a kernel context critical zone is currently entered but not exited.
@@ -505,6 +514,14 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     std::condition_variable _transaction_queue_cv;
     bool _is_transaction_queue_closed = false;
 
+    /// The transaction the commit thread runs, RS_NULL_BIG_INDEX between two.
+    RBigIndex _running_transaction_id = RS_NULL_BIG_INDEX;
+
+    /// Transactions taken back while the commit thread runs them, keyed by id.
+    std::unordered_set<RBigIndex> _cancelled_transaction_ids;
+    std::mutex _transaction_cancel_mutex;
+    std::condition_variable _transaction_cancel_cv;
+
     /// The decision the commit thread waits for on the transaction it holds prepared.
     RBigIndex _decided_transaction_id = RS_NULL_BIG_INDEX;
     RSE_WorldTransactionDecision _transaction_decision = RSE_WORLD_TRANSACTION_DECISION_NONE;
@@ -540,32 +557,22 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     /// Active simulation sub-characterization; kernel constants are derived from this.
     rsc::RSC_Simulation _simulation_rsc;
 
-    /// Per-axis gid counters for device-side management.
-    RIndex _entity_counter = RS_WORLD_RSC_ENTITY_RESERVED_GID_NUM;
-    RIndex _essence_counter = 0;
-    RIndex _resource_counter = 0;
-    RIndex _record_counter = 0;
-    RIndex _signal_counter = 0;
-
-    std::unordered_map<std::string, RIndex> _entity_gids;
-    std::unordered_map<RIndex, std::string> _entity_names;
-    std::unordered_map<std::string, RIndex> _essence_gids;
-    std::unordered_map<std::string, RIndex> _resource_gids;
-    std::unordered_map<std::string, RIndex> _record_gids;
-    std::unordered_map<std::string, RIndex> _signal_gids;
+    /// Why the kernel stopped on a corrupted context, empty while it is sound.
+    std::string _broken_reason;
 
     /// Cached gids of movable structures, rebuilt from the structure managers when they change.
-    bool _is_dynamic_structure_gids_dirty = true;
-    std::unordered_set<RIndex> _dynamic_structure_gids;
+    bool _is_dynamic_structure_wids_dirty = true;
+    std::unordered_set<RIndex> _dynamic_structure_wids;
 
-    /// Kernel data managers — singletons.
+    /// Singleton kernel data managers.
+    RS_KernelIdManager _kernel_id_manager;
     RS_KernelSpatialManager _kernel_spatial_manager;
     RS_KernelTextureManager _kernel_texture_manager;
     RS_KernelMaterialManager _kernel_material_manager;
     std::unique_ptr<RS_KernelCosmicBackgroundManager> _kernel_cosmic_background_manager;
     std::unique_ptr<RS_KernelFloorManager> _kernel_floor_manager;
 
-    /// Kernel data managers — name-keyed.
+    /// Name-keyed kernel data managers.
     std::unordered_map<std::string, std::unique_ptr<RS_KernelStructureVoxelManager>>
         _kernel_structure_voxel_managers;
     std::unordered_map<std::string, std::unique_ptr<RS_KernelCameraPerspectiveManager>>
@@ -619,9 +626,9 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     void _closeReportQueue();
 
     /**
-     * @brief End the world because the kernel context is corrupted.
+     * @brief Stop because the kernel context is corrupted, keeping the reason.
      */
-    void _terminateOnBrokenKernelData();
+    void _stopOnBrokenKernelData(const std::string &reason);
 
     /**
      * @brief Raise and drop the command execution depth, which readers wait on.
@@ -630,41 +637,7 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     void _releaseCommandExecution();
 
     /*****************************************************************
-     * Name registration
-     *****************************************************************/
-    /**
-     * @brief Take the next gid for a name.
-     * @throws RS_InvalidCharacterizationException if the name is already registered.
-     */
-    RIndex _registerByName(
-        std::unordered_map<std::string, RIndex> &map,
-        RIndex &counter,
-        const std::string &name,
-        const char *kind
-    );
-
-    /**
-     * @brief Give up the gid a name holds, logging a name that holds none.
-     */
-    void _deregisterByName(
-        std::unordered_map<std::string, RIndex> &map,
-        const std::string &name,
-        const char *kind
-    );
-
-    /**
-     * @brief Register a name again at the gid it held.
-     * @throws RS_InvalidCharacterizationException if the name is already registered.
-     */
-    void _restoreByName(
-        std::unordered_map<std::string, RIndex> &map,
-        const std::string &name,
-        RIndex gid,
-        const char *kind
-    );
-
-    /*****************************************************************
-     * Command bodies, run by the commit thread
+     * Command bodies
      *****************************************************************/
     /**
      * @brief Terminate the kernel.
@@ -677,7 +650,8 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     void _configureLayoutGrowthPolicies(RS_KernelContextHostData *host_data);
 
     /**
-     * @brief Run one singular command against the staging and answer for it.
+     * @brief Run one singular command against the staging and answer for it, on the commit
+     *        thread.
      * @throws RS_BaseException from the command, which fails the whole transaction.
      */
     RS_WorldCommandReport _runCommand(const RS_WorldCommand &command, StagingTransaction &staging);
@@ -697,10 +671,11 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
      * @brief Add, update and remove a resource.
      */
     RS_WorldCommandReport
-    _addResource(const rsc::RSC_ResourceVariant &resource, StagingTransaction &staging);
+    _addResource(const rsc::RSC_ResourceVariant &resource, RGid gid, StagingTransaction &staging);
     RS_WorldCommandReport _updateResource(
         const std::string &name,
         const rsc::RSC_ResourceVariant &resource,
+        RGid gid,
         StagingTransaction &staging
     );
     RS_WorldCommandReport _removeResource(const std::string &name, StagingTransaction &staging);
@@ -711,10 +686,11 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
      * other than the one named is refused.
      */
     RS_WorldCommandReport
-    _addEssence(const rsc::RSC_EssenceVariant &essence, StagingTransaction &staging);
+    _addEssence(const rsc::RSC_EssenceVariant &essence, RGid gid, StagingTransaction &staging);
     RS_WorldCommandReport _updateEssence(
         const std::string &name,
         const rsc::RSC_EssenceVariant &essence,
+        RGid gid,
         StagingTransaction &staging
     );
     RS_WorldCommandReport _removeEssence(const std::string &name, StagingTransaction &staging);
@@ -723,7 +699,7 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
      * @brief Add, remove, freeze and unfreeze an entity.
      */
     RS_WorldCommandReport
-    _addEntity(const rsc::RSC_EntityVariant &entity, StagingTransaction &staging);
+    _addEntity(const rsc::RSC_EntityVariant &entity, RGid gid, StagingTransaction &staging);
     RS_WorldCommandReport _removeEntity(const std::string &name, StagingTransaction &staging);
     RS_WorldCommandReport _freezeEntity(const std::string &name, StagingTransaction &staging);
     RS_WorldCommandReport _unfreezeEntity(const std::string &name, StagingTransaction &staging);
@@ -732,15 +708,31 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
      * @brief Add and remove a record.
      */
     RS_WorldCommandReport
-    _addRecord(const rsc::RSC_RecordVariant &record, StagingTransaction &staging);
+    _addRecord(const rsc::RSC_RecordVariant &record, RGid gid, StagingTransaction &staging);
     RS_WorldCommandReport _removeRecord(const std::string &name, StagingTransaction &staging);
 
     /**
      * @brief Add and remove a signal.
      */
     RS_WorldCommandReport
-    _addSignal(const rsc::RSC_SignalVariant &signal, StagingTransaction &staging);
+    _addSignal(const rsc::RSC_SignalVariant &signal, RGid gid, StagingTransaction &staging);
     RS_WorldCommandReport _removeSignal(const std::string &name, StagingTransaction &staging);
+
+    //----------------------------------------------------------------
+    // Purge
+    //----------------------------------------------------------------
+    /**
+     * @brief Remove a characterization of any kind by name.
+     * @throws RS_InvalidArgumentException when the kind is not one this manager holds.
+     */
+    RS_WorldCommandReport
+    _removeByName(const RS_WorldCharacterizationName &name, StagingTransaction &staging);
+
+    /**
+     * @brief Every signal, camera, ray sensor and intersect region record built on a structure.
+     * @details Requires the caller to hold command execution.
+     */
+    std::vector<RS_WorldCharacterizationName> _findLocalDependents(RIndex structure_wid);
 
     /*****************************************************************
      * Staging, flush and rollback
@@ -809,19 +801,53 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
 };
 
 /**
- * @brief RAII guard that pauses command execution for its lifetime.
+ * @brief RAII guard that pauses command execution for its lifetime. Movable, so the pause can be
+ *        handed to a caller; an empty guard pauses nothing.
  */
 class RS_KernelManagerCommandExecutionGuard {
    public:
+    RS_KernelManagerCommandExecutionGuard() = default;
+
     RS_KernelManagerCommandExecutionGuard(RS_KernelManager *kernel_manager)
         : _kernel_manager(kernel_manager) {
         kernel_manager->pauseCommandExecution();
     }
 
-    ~RS_KernelManagerCommandExecutionGuard() { _kernel_manager->resumeCommandExecution(); }
+    RS_KernelManagerCommandExecutionGuard(RS_KernelManagerCommandExecutionGuard &&other) noexcept
+        : _kernel_manager(other._kernel_manager) {
+        other._kernel_manager = nullptr;
+    }
+
+    RS_KernelManagerCommandExecutionGuard &operator=(
+        RS_KernelManagerCommandExecutionGuard &&other
+    ) noexcept {
+        if (this != &other) {
+            if (_kernel_manager) _kernel_manager->resumeCommandExecution();
+            _kernel_manager = other._kernel_manager;
+            other._kernel_manager = nullptr;
+        }
+        return *this;
+    }
+
+    RS_KernelManagerCommandExecutionGuard(const RS_KernelManagerCommandExecutionGuard &) = delete;
+    RS_KernelManagerCommandExecutionGuard &operator=(
+        const RS_KernelManagerCommandExecutionGuard &
+    ) = delete;
+
+    ~RS_KernelManagerCommandExecutionGuard() {
+        if (_kernel_manager) _kernel_manager->resumeCommandExecution();
+    }
+
+    /**
+     * @brief Resume command execution now, leaving the guard empty.
+     */
+    void release() {
+        if (_kernel_manager) _kernel_manager->resumeCommandExecution();
+        _kernel_manager = nullptr;
+    }
 
    private:
-    RS_KernelManager *_kernel_manager;
+    RS_KernelManager *_kernel_manager = nullptr;
 };
 
 /**

@@ -4,11 +4,11 @@
 #ifndef RS_RIGID_BODY_M_H
 #define RS_RIGID_BODY_M_H
 
-#include "rise_origin/utils/rs_def.h"
 #include "rise_origin/utils/math/rs_float.h"
 #include "rise_origin/utils/math/rs_mat.h"
 #include "rise_origin/utils/math/rs_quat.h"
 #include "rise_origin/utils/math/rs_vec.h"
+#include "rise_origin/utils/rs_def.h"
 
 namespace rise {
 
@@ -44,7 +44,7 @@ class RS_RigidBodyMem {
      * Pre-set attributes
      *****************************************************************/
     /// Structure gid of this rigid body
-    RIndex structure_gid = RS_NULL_INDEX;
+    RIndex structure_wid = RS_NULL_INDEX;
 
     /// Structure (internal) ID
     RIndex sid = RS_NULL_INDEX;
@@ -120,7 +120,7 @@ class RS_RigidBodyMem {
 #define REFLECT_RIGID_BODY_MEM(rigid_body_mem_type) \
     REFL_AUTO(                                      \
         type(rigid_body_mem_type),                  \
-        field(structure_gid),                       \
+        field(structure_wid),                       \
         field(sid),                                 \
         field(body_sid),                            \
         field(segment_bid),                         \

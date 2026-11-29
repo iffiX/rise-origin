@@ -17,7 +17,7 @@
 #include "rise_origin/utils/memory/rs_memory.h"
 #include "rise_origin/utils/rs_def.h"
 #include "rs_kernel_data_manager.h"
-#include "rs_kernel_gid_registration.h"
+#include "rs_kernel_id_registration.h"
 #include "rs_kernel_structure_voxel_manager.h"
 
 namespace rise {
@@ -44,7 +44,8 @@ class RS_KernelIntersectRegionManager : public RS_KernelDataManager {
      */
     RS_KernelIntersectRegionManager(
         RS_KernelManager *kernel_manager,
-        const SupportedRSC &region_rsc
+        const SupportedRSC &region_rsc,
+        RGid gid
     );
 
     /**
@@ -56,16 +57,6 @@ class RS_KernelIntersectRegionManager : public RS_KernelDataManager {
      * @brief Decommit the region source mem from the kernel context.
      */
     void decommit() override;
-
-    /**
-     * @brief Retire the region's name and structure reference.
-     */
-    void retire() override;
-
-    /**
-     * @brief Unretire the region's name and structure reference.
-     */
-    void unretire() override;
 
     /**
      * @brief Copy the current membership record into the next recorder frame slot. A full
@@ -141,7 +132,12 @@ class RS_KernelIntersectRegionManager : public RS_KernelDataManager {
     /**
      * @brief Global id of the record entry.
      */
-    RIndex getRecordGid() const;
+    RIndex getWid() const;
+
+    /**
+     * @brief Gid of this characterization.
+     */
+    RGid getGid() const;
 
     /**
      * @brief Linked structure name for the rigid-body-linked variant; empty otherwise.
@@ -151,21 +147,22 @@ class RS_KernelIntersectRegionManager : public RS_KernelDataManager {
     /**
      * @brief Linked structure gid for the rigid-body-linked variant; RS_NULL_INDEX otherwise.
      */
-    RIndex getStructureGid() const;
+    RIndex getStructureWid() const;
 
     /**
-     * @brief Read-only access to the active region characterization.
+     * @brief Gid of the structure this is built on.
      */
-    [[nodiscard]] const SupportedRSC &getRSC() const;
+    RGid getStructureGid() const;
 
    private:
     RS_KernelManager *_kernel_manager = nullptr;
     std::unique_ptr<RS_MemoryScopedProvider> _scoped_device_provider;
 
-    RS_KernelGidRegistration _record_registration;
+    RS_KernelIdRegistration _record_registration;
 
     /// Gid of the structure the region is linked to, RS_NULL_INDEX for a free region.
-    RIndex _structure_gid = RS_NULL_INDEX;
+    RIndex _structure_wid = RS_NULL_INDEX;
+    RGid _structure_gid = RS_NULL_GID;
 
     bool _is_kernel_data_inited = false;
 

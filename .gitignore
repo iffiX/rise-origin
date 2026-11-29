@@ -4,6 +4,7 @@ __pycache__/
 
 # Python build and environment
 venv/
+.env
 *.egg-info/
 build/
 dist/

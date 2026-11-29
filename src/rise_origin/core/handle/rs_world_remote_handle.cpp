@@ -36,7 +36,7 @@ bool RS_WorldRemoteHandle::isLocal() { return false; }
  *****************************************************************/
 bool RS_WorldRemoteHandle::isPending() {
     RSE_WorldStatus status = _client->getWorldStatus();
-    return status == RSE_WORLD_UNINITIALIZED || status == RSE_WORLD_INITIALIZING;
+    return status == RSE_WORLD_PENDING;
 }
 
 bool RS_WorldRemoteHandle::isRunning() { return _client->getWorldStatus() == RSE_WORLD_RUNNING; }
@@ -181,15 +181,13 @@ rsc::RSC_ResourceVariant RS_WorldRemoteHandle::findResource(const std::string &n
     return _callFind<rsc::RSC_ResourceVariant>("findResource", name);
 }
 
-RIndex RS_WorldRemoteHandle::findResourceGID(const std::string &name) {
+RGid RS_WorldRemoteHandle::findResourceGID(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return RIndex(
-        _getResult<RS_WorldRemoteHandleIndexResult>(_call("findResourceGID", argument)).value
-    );
+    return _getResult<RS_WorldRemoteHandleIndexResult>(_call("findResourceGID", argument)).value;
 }
 
-std::string RS_WorldRemoteHandle::findResourceName(RIndex gid) {
+std::string RS_WorldRemoteHandle::findResourceName(RGid gid) {
     RS_WorldRemoteHandleGidArgument argument;
     argument.gid = gid;
     return _getResult<RS_WorldRemoteHandleStringResult>(_call("findResourceName", argument)).value;
@@ -222,15 +220,13 @@ rsc::RSC_EssenceVariant RS_WorldRemoteHandle::findEssence(const std::string &nam
     return _callFind<rsc::RSC_EssenceVariant>("findEssence", name);
 }
 
-RIndex RS_WorldRemoteHandle::findEssenceGID(const std::string &name) {
+RGid RS_WorldRemoteHandle::findEssenceGID(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return RIndex(
-        _getResult<RS_WorldRemoteHandleIndexResult>(_call("findEssenceGID", argument)).value
-    );
+    return _getResult<RS_WorldRemoteHandleIndexResult>(_call("findEssenceGID", argument)).value;
 }
 
-std::string RS_WorldRemoteHandle::findEssenceName(RIndex gid) {
+std::string RS_WorldRemoteHandle::findEssenceName(RGid gid) {
     RS_WorldRemoteHandleGidArgument argument;
     argument.gid = gid;
     return _getResult<RS_WorldRemoteHandleStringResult>(_call("findEssenceName", argument)).value;
@@ -271,15 +267,13 @@ rsc::RSC_EntityVariant RS_WorldRemoteHandle::findEntity(const std::string &name)
     return _callFind<rsc::RSC_EntityVariant>("findEntity", name);
 }
 
-RIndex RS_WorldRemoteHandle::findEntityGID(const std::string &name) {
+RGid RS_WorldRemoteHandle::findEntityGID(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return RIndex(
-        _getResult<RS_WorldRemoteHandleIndexResult>(_call("findEntityGID", argument)).value
-    );
+    return _getResult<RS_WorldRemoteHandleIndexResult>(_call("findEntityGID", argument)).value;
 }
 
-std::string RS_WorldRemoteHandle::findEntityName(RIndex gid) {
+std::string RS_WorldRemoteHandle::findEntityName(RGid gid) {
     RS_WorldRemoteHandleGidArgument argument;
     argument.gid = gid;
     return _getResult<RS_WorldRemoteHandleStringResult>(_call("findEntityName", argument)).value;
@@ -302,15 +296,13 @@ rsc::RSC_RecordVariant RS_WorldRemoteHandle::findRecord(const std::string &name)
     return _callFind<rsc::RSC_RecordVariant>("findRecord", name);
 }
 
-RIndex RS_WorldRemoteHandle::findRecordGID(const std::string &name) {
+RGid RS_WorldRemoteHandle::findRecordGID(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return RIndex(
-        _getResult<RS_WorldRemoteHandleIndexResult>(_call("findRecordGID", argument)).value
-    );
+    return _getResult<RS_WorldRemoteHandleIndexResult>(_call("findRecordGID", argument)).value;
 }
 
-std::string RS_WorldRemoteHandle::findRecordName(RIndex gid) {
+std::string RS_WorldRemoteHandle::findRecordName(RGid gid) {
     RS_WorldRemoteHandleGidArgument argument;
     argument.gid = gid;
     return _getResult<RS_WorldRemoteHandleStringResult>(_call("findRecordName", argument)).value;
@@ -333,15 +325,13 @@ rsc::RSC_SignalVariant RS_WorldRemoteHandle::findSignal(const std::string &name)
     return _callFind<rsc::RSC_SignalVariant>("findSignal", name);
 }
 
-RIndex RS_WorldRemoteHandle::findSignalGID(const std::string &name) {
+RGid RS_WorldRemoteHandle::findSignalGID(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return RIndex(
-        _getResult<RS_WorldRemoteHandleIndexResult>(_call("findSignalGID", argument)).value
-    );
+    return _getResult<RS_WorldRemoteHandleIndexResult>(_call("findSignalGID", argument)).value;
 }
 
-std::string RS_WorldRemoteHandle::findSignalName(RIndex gid) {
+std::string RS_WorldRemoteHandle::findSignalName(RGid gid) {
     RS_WorldRemoteHandleGidArgument argument;
     argument.gid = gid;
     return _getResult<RS_WorldRemoteHandleStringResult>(_call("findSignalName", argument)).value;
@@ -364,15 +354,13 @@ rsc::RSC_RecorderVariant RS_WorldRemoteHandle::findRecorder(const std::string &n
     return _callFind<rsc::RSC_RecorderVariant>("findRecorder", name);
 }
 
-RIndex RS_WorldRemoteHandle::findRecorderGID(const std::string &name) {
+RGid RS_WorldRemoteHandle::findRecorderGID(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return RIndex(
-        _getResult<RS_WorldRemoteHandleIndexResult>(_call("findRecorderGID", argument)).value
-    );
+    return _getResult<RS_WorldRemoteHandleIndexResult>(_call("findRecorderGID", argument)).value;
 }
 
-std::string RS_WorldRemoteHandle::findRecorderName(RIndex gid) {
+std::string RS_WorldRemoteHandle::findRecorderName(RGid gid) {
     RS_WorldRemoteHandleGidArgument argument;
     argument.gid = gid;
     return _getResult<RS_WorldRemoteHandleStringResult>(_call("findRecorderName", argument)).value;
@@ -395,15 +383,13 @@ rsc::RSC_ControllerVariant RS_WorldRemoteHandle::findController(const std::strin
     return _callFind<rsc::RSC_ControllerVariant>("findController", name);
 }
 
-RIndex RS_WorldRemoteHandle::findControllerGID(const std::string &name) {
+RGid RS_WorldRemoteHandle::findControllerGID(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return RIndex(
-        _getResult<RS_WorldRemoteHandleIndexResult>(_call("findControllerGID", argument)).value
-    );
+    return _getResult<RS_WorldRemoteHandleIndexResult>(_call("findControllerGID", argument)).value;
 }
 
-std::string RS_WorldRemoteHandle::findControllerName(RIndex gid) {
+std::string RS_WorldRemoteHandle::findControllerName(RGid gid) {
     RS_WorldRemoteHandleGidArgument argument;
     argument.gid = gid;
     return _getResult<RS_WorldRemoteHandleStringResult>(_call("findControllerName", argument))

@@ -9,7 +9,8 @@ using namespace std;
 namespace rise {
 RS_KernelTorqueManager::RS_KernelTorqueManager(
     RS_KernelManager *kernel_manager,
-    const SupportedRSC &torque_rsc
+    const SupportedRSC &torque_rsc,
+    RGid gid
 )
     : _kernel_manager(kernel_manager), _rsc(torque_rsc) {
     const auto &torque = _rsc.as<rsc::RSC_Torque>();
@@ -49,7 +50,9 @@ RS_KernelTorqueManager::RS_KernelTorqueManager(
         ));
     }
 
-    _structure_gid = structure_manager.getEntityGid();
+    _structure_wid = structure_manager.getWid();
+
+    _structure_gid = structure_manager.getGid();
 
     // Allocate per-manager host and device buffers backing one unified torque
     // signal entry (one 3D vector).
@@ -65,7 +68,7 @@ RS_KernelTorqueManager::RS_KernelTorqueManager(
     _device_signal.structure_gid = _structure_gid;
 
     _signal_registration =
-        RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_SIGNAL, torque.name);
+        RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_SIGNAL, torque.name, gid);
 }
 
 void RS_KernelTorqueManager::commit() {
@@ -82,14 +85,6 @@ void RS_KernelTorqueManager::decommit() {
         _kernel_manager->exitKernelDataCriticalZone();
         _is_kernel_data_inited = false;
     }
-}
-
-void RS_KernelTorqueManager::retire() {
-    _signal_registration.retire();
-}
-
-void RS_KernelTorqueManager::unretire() {
-    _signal_registration.unretire();
 }
 
 bool RS_KernelTorqueManager::hasControllerSignal() { return _is_kernel_data_inited; }
@@ -112,8 +107,6 @@ RS_WorldTorqueSignal RS_KernelTorqueManager::getControllerSignal(RS_DeviceLocati
     return {};
 }
 
-const RS_KernelTorqueManager::SupportedRSC &RS_KernelTorqueManager::getRSC() const { return _rsc; }
-
 std::string RS_KernelTorqueManager::getSignalName() const {
     return _rsc.as<rsc::RSC_Torque>().name;
 }
@@ -126,33 +119,35 @@ std::string RS_KernelTorqueManager::getStructureName() const {
     return _rsc.as<rsc::RSC_Torque>().structure_name;
 }
 
-RIndex RS_KernelTorqueManager::getSignalGid() const { return _signal_registration.gid(); }
+RIndex RS_KernelTorqueManager::getWid() const { return _signal_registration.wid(); }
+RGid RS_KernelTorqueManager::getGid() const { return _signal_registration.gid(); }
 
-RIndex RS_KernelTorqueManager::getStructureGid() const { return _structure_gid; }
+RIndex RS_KernelTorqueManager::getStructureWid() const { return _structure_wid; }
+RGid RS_KernelTorqueManager::getStructureGid() const { return _structure_gid; }
 
 void RS_KernelTorqueManager::_initKernelData() {
     castKernelPtrAndCall(&_kernel_manager->kernel, [&](auto k_ptr) {
         auto &ctx = k_ptr->ctx;
 
         // Update host + device layout
-        ctx.host_data->torque_signal_layout.add(1, _structure_gid);
+        ctx.host_data->torque_signal_layout.add(1, _structure_wid);
         ctx.host_data->torque_signal_layout.syncDeviceLayout(ctx.torque_signal_layout);
 
         // Resize device signal vector and publish this manager's unified entry
         ctx.torque_signals.resize({ctx.host_data->torque_signal_layout.capacity()});
         _torque_signal = ctx.host_data->torque_signal_layout.segmentOffset(
-            ctx.host_data->torque_signal_layout.find(_structure_gid)
+            ctx.host_data->torque_signal_layout.find(_structure_wid)
         );
         ctx.torque_signals.writeSlice(&_device_signal, 1, _torque_signal);
 
         // Create rigid torque memory object and add to context vector
         RHandle torque_signal_handle = _torque_signal;
         logic::RS_RigidTorqueMem rigid_torque_mem(
-            torque_signal_handle, _structure_gid, _rigid_body_sid
+            torque_signal_handle, _structure_wid, _rigid_body_sid
         );
 
         // Add to host layout to track position in vector
-        ctx.host_data->torque_rigid_layout.add(1, _structure_gid);
+        ctx.host_data->torque_rigid_layout.add(1, _structure_wid);
         ctx.torque_rigid.append(rigid_torque_mem);
 
         // Context data is modified, needs to update kernel
@@ -166,13 +161,13 @@ void RS_KernelTorqueManager::_freeKernelData() {
             auto &ctx = k_ptr->ctx;
 
             // Remove torque memory from vector and layout
-            RIndex torque_mem_index = ctx.host_data->torque_rigid_layout.find(_structure_gid);
+            RIndex torque_mem_index = ctx.host_data->torque_rigid_layout.find(_structure_wid);
             ctx.torque_rigid.erase(torque_mem_index);
             ctx.host_data->torque_rigid_layout.remove(torque_mem_index);
 
             // Update torque signal layout
             ctx.host_data->torque_signal_layout.remove(
-                ctx.host_data->torque_signal_layout.find(_structure_gid)
+                ctx.host_data->torque_signal_layout.find(_structure_wid)
             );
 
             // Update device layout

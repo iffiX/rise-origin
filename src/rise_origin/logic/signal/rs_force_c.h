@@ -72,7 +72,7 @@ class RS_ForceCompute {
      * @brief Compute function to apply force signals to rigid bodies.
      *
      * Iterates through all rigid force memory entries and applies impulses
-     * to matching rigid bodies based on structure_gid and rigid_body_sid filters.
+     * to matching rigid bodies based on structure_wid and rigid_body_sid filters.
      */
     class RSCF_ApplyRigidForceSignal
         : public device::RS_ComputeFunction<RSCF_ApplyRigidForceSignal> {
@@ -90,7 +90,7 @@ class RS_ForceCompute {
                 RBigFloat current_time = k->getDeviceTime();
 
                 // Get rigid body structure gid and sid
-                RIndex rb_structure_gid = RB_G(structure_gid);
+                RIndex rb_structure_wid = RB_G(structure_wid);
                 RIndex rb_sid = RB_G(sid);
 
                 // Iterate through all rigid force memories
@@ -99,7 +99,7 @@ class RS_ForceCompute {
                     auto &force_mem = ctx.force_rigid[i];
 
                     // Check if this force applies to this rigid body
-                    if (force_mem.structure_gid == rb_structure_gid &&
+                    if (force_mem.structure_wid == rb_structure_wid &&
                         force_mem.rigid_body_sid == rb_sid) {
                         // Calculate time delta since last application
                         RBigFloat dt = current_time - force_mem.last_force_signal_apply_time;
@@ -129,7 +129,7 @@ class RS_ForceCompute {
      * @brief Compute function to apply force signals to soft voxels.
      *
      * Iterates through all soft force memory entries and applies impulses
-     * to matching voxels based on structure_gid, voxel_range, body_sid, and segment_bid filters.
+     * to matching voxels based on structure_wid, voxel_range, body_sid, and segment_bid filters.
      */
     class RSCF_ApplySoftForceSignal : public device::RS_ComputeFunction<RSCF_ApplySoftForceSignal> {
        public:
@@ -143,7 +143,7 @@ class RS_ForceCompute {
                 RBigFloat current_time = k->getDeviceTime();
 
                 // Get voxel attributes
-                RIndex v_structure_gid = V_G(structure_gid);
+                RIndex v_structure_wid = V_G(structure_wid);
                 RIndex v_body_sid = V_G(body_sid);
                 RIndex v_segment_bid = V_G(segment_bid);
                 RSignedIndex v_index_x = V_G(index_x);
@@ -165,7 +165,7 @@ class RS_ForceCompute {
                     auto &force_mem = ctx.force_soft[i];
 
                     // Check if this force applies to this voxel
-                    if (force_mem.structure_gid != v_structure_gid) continue;
+                    if (force_mem.structure_wid != v_structure_wid) continue;
                     if (force_mem.body_sid != v_body_sid) continue;
                     if (force_mem.segment_bid != v_segment_bid) continue;
 

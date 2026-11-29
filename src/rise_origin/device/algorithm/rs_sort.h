@@ -202,13 +202,9 @@ class RS_SortPairs {
             std::vector<RIndex> indices(in_len);
             std::iota(indices.begin(), indices.end(), 0);
 
-            tbb::parallel_sort(
-                indices.begin(),
-                indices.end(),
-                [&](RIndex lhs, RIndex rhs) {
-                    return compare_op(in_ptr_keys[lhs], in_ptr_keys[rhs]);
-                }
-            );
+            tbb::parallel_sort(indices.begin(), indices.end(), [&](RIndex lhs, RIndex rhs) {
+                return compare_op(in_ptr_keys[lhs], in_ptr_keys[rhs]);
+            });
 
             for (RIndex i = 0; i < in_len; i++) {
                 RIndex src_idx = indices[i];
@@ -461,17 +457,13 @@ class RS_RadixSortPairs {
             std::iota(indices.begin(), indices.end(), 0);
 
             if (is_ascending) {
-                tbb::parallel_sort(
-                    indices.begin(),
-                    indices.end(),
-                    [&](RIndex lhs, RIndex rhs) { return in_ptr_keys[lhs] < in_ptr_keys[rhs]; }
-                );
+                tbb::parallel_sort(indices.begin(), indices.end(), [&](RIndex lhs, RIndex rhs) {
+                    return in_ptr_keys[lhs] < in_ptr_keys[rhs];
+                });
             } else {
-                tbb::parallel_sort(
-                    indices.begin(),
-                    indices.end(),
-                    [&](RIndex lhs, RIndex rhs) { return in_ptr_keys[lhs] > in_ptr_keys[rhs]; }
-                );
+                tbb::parallel_sort(indices.begin(), indices.end(), [&](RIndex lhs, RIndex rhs) {
+                    return in_ptr_keys[lhs] > in_ptr_keys[rhs];
+                });
             }
 
             for (RIndex i = 0; i < in_len; i++) {

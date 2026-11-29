@@ -279,9 +279,9 @@ def test_connection_finds_an_entity_by_name_and_gid():
         handle, _ = client.connect(URL.format(port), "watcher", "secret")
         try:
             gid = handle.find_entity_gid("cube")
-            assert gid != rs.RS_NULL_INDEX
+            assert gid != rs.RS_NULL_GID
             assert handle.find_entity_name(gid) == "cube"
-            assert handle.find_entity_gid("absent") == rs.RS_NULL_INDEX
+            assert handle.find_entity_gid("absent") == rs.RS_NULL_GID
         finally:
             client.stop()
     finally:
@@ -364,33 +364,6 @@ def test_administrator_holds_only_what_it_made():
         server.stop()
 
 
-def test_account_gets_back_what_it_left():
-    port = 5949
-    server = rs.RiseOrigin("cpu")
-    server.hello(_make_world("return", port, [_account("watcher", "secret")]))
-    try:
-        first = rs.RiseOrigin("cpu")
-        handle, _ = first.connect(URL.format(port), "watcher", "secret")
-        handle.add_entity(
-            rsc.entity.StructureVoxel(
-                "left",
-                origin_position=(0.1, 0.0, 0.2),
-                material_references=["m"],
-                bodies=[rsc.entity.StructureVoxelBody.box(1, 1, 1, voxel_size=0.01)],
-            )
-        ).wait()
-        first.stop()
-
-        second = rs.RiseOrigin("cpu")
-        handle, _ = second.connect(URL.format(port), "watcher", "secret")
-        try:
-            assert list(handle.get_owned_characterization_names().entities) == ["left"]
-        finally:
-            second.stop()
-    finally:
-        server.stop()
-
-
 def test_account_holds_every_kind_it_made():
     port = 5958
     server = rs.RiseOrigin("cpu")
@@ -429,102 +402,100 @@ def test_account_holds_every_kind_it_made():
         server.stop()
 
 
-def test_leaving_freezes_what_the_account_held():
+def test_leaving_removes_what_the_account_held():
     port = 5959
     server = rs.RiseOrigin("cpu")
     server_handle, _ = server.hello(
-        _make_world("freeze_on_leave", port, [_account("watcher", "secret")])
+        _make_world("remove_on_leave", port, [_account("watcher", "secret")])
     )
     try:
         client = rs.RiseOrigin("cpu")
         handle, _ = client.connect(URL.format(port), "watcher", "secret")
         handle.add_entity(_make_voxel("left", 0.1)).wait()
-        assert server_handle.is_entity_frozen("left") is False
+        assert server_handle.find_entity_gid("left") != rs.RS_NULL_GID
 
         client.stop()
-        assert _waitFor(lambda: server_handle.is_entity_frozen("left"))
+        assert _waitFor(lambda: server_handle.find_entity_gid("left") == rs.RS_NULL_GID)
+        assert "cube" in list(server_handle.get_world_characterization_names().entities)
     finally:
         server.stop()
 
 
-def test_returning_unfreezes_what_the_account_left():
+def test_leaving_removes_every_kind_the_account_held():
     port = 5960
     server = rs.RiseOrigin("cpu")
     server_handle, _ = server.hello(
-        _make_world("unfreeze_on_return", port, [_account("watcher", "secret")])
+        _make_world("remove_kinds_on_leave", port, [_account("watcher", "secret")])
+    )
+    try:
+        client = rs.RiseOrigin("cpu")
+        handle, _ = client.connect(URL.format(port), "watcher", "secret")
+        handle.add_essence(rsc.essence.Material("mine_m")).wait()
+        handle.add_entity(_make_voxel("mine", 0.1)).wait()
+        handle.add_controller(rsc.controller.ControllerLocal("mine_c")).wait()
+        handle.add_record(
+            rsc.record.IntersectRegionSphere(
+                "mine_r", radius=0.1, target_controller_reference="mine_c"
+            )
+        ).wait()
+        handle.add_signal(
+            rsc.signal.Force(
+                "mine_s",
+                structure_name="mine",
+                source_controller_reference="mine_c",
+                body_sid=0,
+                segment_bid=0,
+            )
+        ).wait()
+        client.stop()
+
+        def is_gone():
+            names = server_handle.get_world_characterization_names()
+            return (
+                "mine_m" not in list(names.essences)
+                and "mine" not in list(names.entities)
+                and "mine_c" not in list(names.controllers)
+                and "mine_r" not in list(names.records)
+                and "mine_s" not in list(names.signals)
+            )
+
+        assert _waitFor(is_gone)
+    finally:
+        server.stop()
+
+
+def test_a_returning_account_starts_empty():
+    port = 5949
+    server = rs.RiseOrigin("cpu")
+    server_handle, _ = server.hello(
+        _make_world("return_empty", port, [_account("watcher", "secret")])
     )
     try:
         first = rs.RiseOrigin("cpu")
         handle, _ = first.connect(URL.format(port), "watcher", "secret")
         handle.add_entity(_make_voxel("left", 0.1)).wait()
         first.stop()
-        assert _waitFor(lambda: server_handle.is_entity_frozen("left"))
-
-        second = rs.RiseOrigin("cpu")
-        second.connect(URL.format(port), "watcher", "secret")
-        try:
-            assert _waitFor(lambda: not server_handle.is_entity_frozen("left"))
-        finally:
-            second.stop()
-    finally:
-        server.stop()
-
-
-def test_a_returning_account_can_remove_what_it_left():
-    port = 5961
-    server = rs.RiseOrigin("cpu")
-    server.hello(_make_world("remove_on_return", port, [_account("watcher", "secret")]))
-    try:
-        first = rs.RiseOrigin("cpu")
-        handle, _ = first.connect(URL.format(port), "watcher", "secret")
-        handle.add_entity(_make_voxel("left", 0.1)).wait()
-        first.stop()
+        assert _waitFor(lambda: server_handle.find_entity_gid("left") == rs.RS_NULL_GID)
 
         second = rs.RiseOrigin("cpu")
         handle, _ = second.connect(URL.format(port), "watcher", "secret")
         try:
-            task = handle.remove_entity("left")
+            assert list(handle.get_owned_characterization_names().entities) == []
+            task = handle.add_entity(_make_voxel("left", 0.1))
             task.wait()
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-            assert list(handle.get_owned_characterization_names().entities) == []
         finally:
             second.stop()
     finally:
         server.stop()
 
 
-def test_what_the_account_removed_is_not_given_back():
-    port = 5962
+def test_another_account_can_take_a_left_name():
+    port = 5961
     server = rs.RiseOrigin("cpu")
-    server.hello(
-        _make_world("removed_stays_gone", port, [_account("watcher", "secret")])
-    )
-    try:
-        first = rs.RiseOrigin("cpu")
-        handle, _ = first.connect(URL.format(port), "watcher", "secret")
-        handle.add_entity(_make_voxel("left", 0.1)).wait()
-        handle.remove_entity("left").wait()
-        first.stop()
-
-        second = rs.RiseOrigin("cpu")
-        handle, _ = second.connect(URL.format(port), "watcher", "secret")
-        try:
-            assert list(handle.get_owned_characterization_names().entities) == []
-            assert "left" not in list(
-                handle.get_world_characterization_names().entities
-            )
-        finally:
-            second.stop()
-    finally:
-        server.stop()
-
-
-def test_another_account_cannot_remove_what_an_absent_one_left():
-    port = 5963
-    server = rs.RiseOrigin("cpu")
-    server.hello(
+    server_handle, _ = server.hello(
         _make_world(
-            "absent",
+            "take_left_name",
             port,
             [_account("watcher", "secret"), _account("walker", "secret")],
         )
@@ -534,44 +505,86 @@ def test_another_account_cannot_remove_what_an_absent_one_left():
         handle, _ = first.connect(URL.format(port), "watcher", "secret")
         handle.add_entity(_make_voxel("left", 0.1)).wait()
         first.stop()
+        assert _waitFor(lambda: server_handle.find_entity_gid("left") == rs.RS_NULL_GID)
 
         rival = rs.RiseOrigin("cpu")
         handle, _ = rival.connect(URL.format(port), "walker", "secret")
         try:
-            task = handle.remove_entity("left")
+            task = handle.add_entity(_make_voxel("left", 0.1))
             task.wait()
-            assert task.state() == rs.RSE_WORLD_TASK_FAIL
+            assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+            assert list(handle.get_owned_characterization_names().entities) == ["left"]
         finally:
             rival.stop()
     finally:
         server.stop()
 
 
-def test_a_returning_administrator_keeps_what_it_made():
+def test_a_leaving_administrator_is_removed_too():
     port = 5964
     server = rs.RiseOrigin("cpu")
-    server.hello(
+    server_handle, _ = server.hello(
         _make_world(
-            "administrator_return",
+            "administrator_leaves",
             port,
-            [_account("keeper", "root", rs.RSE_SIMULATION_USER_TYPE_ADMINISTRATOR)],
+            [_account("keeper", "secret", rs.RSE_SIMULATION_USER_TYPE_ADMINISTRATOR)],
         )
     )
     try:
-        first = rs.RiseOrigin("cpu")
-        handle, _ = first.connect(URL.format(port), "keeper", "root")
+        client = rs.RiseOrigin("cpu")
+        handle, _ = client.connect(URL.format(port), "keeper", "secret")
         handle.add_entity(_make_voxel("left", 0.1)).wait()
-        first.stop()
+        client.stop()
+        assert _waitFor(lambda: server_handle.find_entity_gid("left") == rs.RS_NULL_GID)
+        assert "cube" in list(server_handle.get_world_characterization_names().entities)
+    finally:
+        server.stop()
 
-        second = rs.RiseOrigin("cpu")
-        handle, _ = second.connect(URL.format(port), "keeper", "root")
+
+def test_building_on_another_account_is_refused():
+    port = 5962
+    server = rs.RiseOrigin("cpu")
+    server.hello(
+        _make_world(
+            "build_on_other",
+            port,
+            [_account("watcher", "secret"), _account("walker", "secret")],
+        )
+    )
+    try:
+        holder = rs.RiseOrigin("cpu")
+        holder_handle, _ = holder.connect(URL.format(port), "watcher", "secret")
         try:
-            assert list(handle.get_owned_characterization_names().entities) == ["left"]
-            assert "cube" in list(
-                handle.get_modifiable_characterization_names().entities
-            )
+            holder_handle.add_controller(rsc.controller.ControllerLocal("mine_c")).wait()
+
+            builder = rs.RiseOrigin("cpu")
+            builder_handle, _ = builder.connect(URL.format(port), "walker", "secret")
+            try:
+                refused = builder_handle.add_record(
+                    rsc.record.IntersectRegionSphere(
+                        "on_other", radius=0.1, target_controller_reference="mine_c"
+                    )
+                )
+                refused.wait()
+                assert refused.state() == rs.RSE_WORLD_TASK_FAIL
+                assert "held by user 'watcher'" in refused.get().value.error
+            finally:
+                builder.stop()
         finally:
-            second.stop()
+            holder.stop()
+    finally:
+        server.stop()
+
+
+def test_root_cannot_be_connected_as():
+    port = 5963
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("root_name", port, [_account("watcher", "secret")]))
+    try:
+        client = rs.RiseOrigin("cpu")
+        with pytest.raises(Exception) as refusal:
+            client.connect(URL.format(port), "root", "")
+        assert "root" in str(refusal.value)
     finally:
         server.stop()
 
@@ -710,59 +723,6 @@ def test_removing_with_dependents_takes_what_is_built_on_it():
                 handle.find_direct_dependents(base)
         finally:
             client.stop()
-    finally:
-        server.stop()
-
-
-def test_removing_with_dependents_stops_at_another_accounts_object():
-    port = 5999
-    server = rs.RiseOrigin("cpu")
-    server.hello(
-        _make_world(
-            "dependents_held",
-            port,
-            [_account("watcher", "secret"), _account("walker", "secret")],
-        )
-    )
-    try:
-        holder = rs.RiseOrigin("cpu")
-        holder_handle, _ = holder.connect(URL.format(port), "watcher", "secret")
-        holder_handle.add_entity(_make_voxel("base", 0.1)).wait()
-        try:
-            rival = rs.RiseOrigin("cpu")
-            rival_handle, _ = rival.connect(URL.format(port), "walker", "secret")
-            try:
-                rival_handle.add_entity(
-                    rsc.entity.CameraPerspectiveRigidBodyLinked(
-                        "cam",
-                        structure_name="base",
-                        image_width=8,
-                        image_height=8,
-                        samples_per_pixel=1,
-                    )
-                ).wait()
-                base = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "base")
-                cam = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "cam")
-
-                # The camera's holder may ask about the camera, not about the voxel it stands on.
-                assert rival_handle.find_direct_dependencies(cam) == [base]
-                with pytest.raises(rs.RS_InvalidAccessException):
-                    rival_handle.find_direct_dependents(base)
-
-                # The voxel's holder sees the camera on it, and a removal that would take the
-                # camera is refused naming who holds it.
-                assert holder_handle.find_direct_dependents(base) == [cam]
-                task = holder_handle.remove_with_dependents(base)
-                task.wait()
-                assert task.state() == rs.RSE_WORLD_TASK_FAIL
-                assert "walker" in task.get().value.error
-                assert list(
-                    rival_handle.get_owned_characterization_names().entities
-                ) == ["cam"]
-            finally:
-                rival.stop()
-        finally:
-            holder.stop()
     finally:
         server.stop()
 
@@ -986,7 +946,7 @@ def test_a_transaction_past_its_size_refuses_the_next_call():
 
             handle.end_modification_transaction()
             handle.add_entity(_make_voxel("after_end", 0.3)).wait()
-            assert handle.find_entity_gid("after_end") != rs.RS_NULL_INDEX
+            assert handle.find_entity_gid("after_end") != rs.RS_NULL_GID
         finally:
             client.stop()
     finally:
@@ -1009,12 +969,12 @@ def test_a_transaction_lets_a_read_through_and_hides_what_it_changes():
 
             # A read of what the transaction is not touching is answered at once, and a read of
             # what it is changing answers as if the name were not there.
-            assert handle.find_entity_gid("kept") != rs.RS_NULL_INDEX
-            assert handle.find_entity_gid("going") == rs.RS_NULL_INDEX
+            assert handle.find_entity_gid("kept") != rs.RS_NULL_GID
+            assert handle.find_entity_gid("going") == rs.RS_NULL_GID
             handle.end_modification_transaction()
 
-            assert handle.find_entity_gid("kept") != rs.RS_NULL_INDEX
-            assert handle.find_entity_gid("going") == rs.RS_NULL_INDEX
+            assert handle.find_entity_gid("kept") != rs.RS_NULL_GID
+            assert handle.find_entity_gid("going") == rs.RS_NULL_GID
         finally:
             client.stop()
     finally:
@@ -1066,7 +1026,7 @@ def test_a_client_notices_a_server_that_went_away():
         client.stop()
 
 
-def test_a_port_already_taken_ends_the_world():
+def test_a_port_already_taken_fails_hello():
     port = 5957
     # A plain socket holds the port, since a process runs one world and cannot spare a second
     # engine to hold it.
@@ -1076,11 +1036,15 @@ def test_a_port_already_taken_ends_the_world():
     holder.listen(1)
     try:
         server = rs.RiseOrigin("cpu")
+        with pytest.raises(rs.RS_InvalidArgumentException) as refusal:
+            server.hello(_make_world("taken", port, [_account("watcher", "secret")]))
+        assert "Cannot serve" in str(refusal.value)
+        # The failed hello holds no session, so the engine serves the next world.
         handle, _ = server.hello(
-            _make_world("taken", port, [_account("watcher", "secret")])
+            _make_world("after_taken", port + 1, [_account("watcher", "secret")])
         )
         try:
-            assert handle.is_end() is True
+            assert handle.wait_for_running() is True
         finally:
             server.stop()
     finally:

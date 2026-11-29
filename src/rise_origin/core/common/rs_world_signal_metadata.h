@@ -57,7 +57,7 @@ struct RS_WorldStructureSignalMetaDataBase : RS_WorldObjectGroupMetaDataBase,
  */
 struct RS_WorldStructureVoxelSignalMetaData : RS_WorldStructureSignalMetaDataBase {
     /// Structure global id.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Structure of the expansion sub-signal.
     Expansion expansion_signals;
@@ -145,7 +145,7 @@ struct RS_WorldCameraSignalMetaDataBase : RS_WorldObjectGroupMetaDataBase,
  */
 struct RS_WorldCameraPerspectiveSignalMetaData : RS_WorldCameraSignalMetaDataBase {
     /// Camera global id.
-    RIndex camera_gid = RS_NULL_INDEX;
+    RGid camera_gid = RS_NULL_GID;
 
     /// Structure of the position sub-signal.
     Position position_signals;
@@ -196,7 +196,7 @@ struct RS_WorldCameraPerspectiveSignalMetaData : RS_WorldCameraSignalMetaDataBas
  */
 struct RS_WorldCameraStereoSignalMetaData : RS_WorldCameraSignalMetaDataBase {
     /// Camera global id.
-    RIndex camera_gid = RS_NULL_INDEX;
+    RGid camera_gid = RS_NULL_GID;
 
     /// Structure of the left eye position sub-signal.
     Position left_position_signals;
@@ -290,7 +290,7 @@ struct RS_WorldRaySensorSignalMetaDataBase : RS_WorldObjectGroupMetaDataBase,
  */
 struct RS_WorldRaySensorSignalMetaData : RS_WorldRaySensorSignalMetaDataBase {
     /// Sensor global id.
-    RIndex sensor_gid = RS_NULL_INDEX;
+    RGid sensor_gid = RS_NULL_GID;
 
     /// Structure of the position sub-signal.
     Position position_signals;
@@ -348,7 +348,7 @@ struct RS_WorldForceSignalMetaDataBase : RS_WorldObjectGroupMetaDataBase,
  */
 struct RS_WorldForceSignalMetaData : RS_WorldForceSignalMetaDataBase {
     /// Structure global id.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Structure of the force sub-signal.
     Force force_signals;
@@ -399,7 +399,7 @@ struct RS_WorldTorqueSignalMetaDataBase : RS_WorldObjectGroupMetaDataBase,
  */
 struct RS_WorldTorqueSignalMetaData : RS_WorldTorqueSignalMetaDataBase {
     /// Structure global id.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Structure of the torque sub-signal.
     Torque torque_signals;
@@ -459,7 +459,7 @@ struct RS_WorldTransformSignalMetaDataBase : RS_WorldObjectGroupMetaDataBase,
  */
 struct RS_WorldTransformSignalMetaData : RS_WorldTransformSignalMetaDataBase {
     /// Structure global id.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Structure of the translation sub-signal.
     Translation translation_signals;

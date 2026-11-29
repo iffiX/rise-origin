@@ -505,7 +505,7 @@ class RS_MCPImpl {
      * @brief One structure sensed by the body's proximity region this step.
      */
     struct CubeSurroundingEntry {
-        RIndex gid;
+        RGid gid;
         RVec3rf closest_offset;
     };
 
@@ -533,7 +533,7 @@ class RS_MCPImpl {
      */
     struct CubeAutoMotion {
         CubeAutoMotionMode mode = CubeAutoMotionMode::NONE;
-        RIndex target_gid = RS_NULL_INDEX;
+        RGid target_gid = RS_NULL_GID;
         std::string target_name;
         RFloat distance = 0.0f;
         RVec3rf point;
@@ -1024,7 +1024,7 @@ class RS_MCPImpl {
 
     static std::string _getName(const RS_JSON &args) { return args.value("name", std::string()); }
 
-    static RIndex _getGID(const RS_JSON &args) { return args.value("gid", RIndex(RS_NULL_INDEX)); }
+    static RGid _getGID(const RS_JSON &args) { return args.value("gid", RGid(RS_NULL_GID)); }
 
     static std::string _getString(const RS_JSON &args, const std::string &key) {
         return args.value(key, std::string());
@@ -1582,7 +1582,7 @@ class RS_MCPImpl {
         _cube_glides[_body_name] = std::move(plan);
     }
 
-    void _setCubeTrack(RIndex gid, std::string name, RFloat distance) {
+    void _setCubeTrack(RGid gid, std::string name, RFloat distance) {
         std::scoped_lock lock(_control_mutex);
         _cube_glides.clear();
         _cube_auto = CubeAutoMotion{};
@@ -2157,9 +2157,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            RIndex gid = impl._access.handle()->findResourceGID(_getName(params));
+            RGid gid = impl._access.handle()->findResourceGID(_getName(params));
             return APITask::makeFinished(
-                _makeTextContent(gid == RS_NULL_INDEX ? "-1" : std::to_string(gid))
+                _makeTextContent(gid == RS_NULL_GID ? "-1" : std::to_string(gid))
             );
         }
     };
@@ -2246,9 +2246,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            RIndex gid = impl._access.handle()->findEssenceGID(_getName(params));
+            RGid gid = impl._access.handle()->findEssenceGID(_getName(params));
             return APITask::makeFinished(
-                _makeTextContent(gid == RS_NULL_INDEX ? "-1" : std::to_string(gid))
+                _makeTextContent(gid == RS_NULL_GID ? "-1" : std::to_string(gid))
             );
         }
     };
@@ -2355,9 +2355,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            RIndex gid = impl._access.handle()->findEntityGID(_getName(params));
+            RGid gid = impl._access.handle()->findEntityGID(_getName(params));
             return APITask::makeFinished(
-                _makeTextContent(gid == RS_NULL_INDEX ? "-1" : std::to_string(gid))
+                _makeTextContent(gid == RS_NULL_GID ? "-1" : std::to_string(gid))
             );
         }
     };
@@ -2425,9 +2425,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            RIndex gid = impl._access.handle()->findRecordGID(_getName(params));
+            RGid gid = impl._access.handle()->findRecordGID(_getName(params));
             return APITask::makeFinished(
-                _makeTextContent(gid == RS_NULL_INDEX ? "-1" : std::to_string(gid))
+                _makeTextContent(gid == RS_NULL_GID ? "-1" : std::to_string(gid))
             );
         }
     };
@@ -2495,9 +2495,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            RIndex gid = impl._access.handle()->findSignalGID(_getName(params));
+            RGid gid = impl._access.handle()->findSignalGID(_getName(params));
             return APITask::makeFinished(
-                _makeTextContent(gid == RS_NULL_INDEX ? "-1" : std::to_string(gid))
+                _makeTextContent(gid == RS_NULL_GID ? "-1" : std::to_string(gid))
             );
         }
     };
@@ -2565,9 +2565,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            RIndex gid = impl._access.handle()->findRecorderGID(_getName(params));
+            RGid gid = impl._access.handle()->findRecorderGID(_getName(params));
             return APITask::makeFinished(
-                _makeTextContent(gid == RS_NULL_INDEX ? "-1" : std::to_string(gid))
+                _makeTextContent(gid == RS_NULL_GID ? "-1" : std::to_string(gid))
             );
         }
     };
@@ -2635,9 +2635,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            RIndex gid = impl._access.handle()->findControllerGID(_getName(params));
+            RGid gid = impl._access.handle()->findControllerGID(_getName(params));
             return APITask::makeFinished(
-                _makeTextContent(gid == RS_NULL_INDEX ? "-1" : std::to_string(gid))
+                _makeTextContent(gid == RS_NULL_GID ? "-1" : std::to_string(gid))
             );
         }
     };
@@ -3119,8 +3119,8 @@ class RS_MCPImpl {
         APITask call(const RS_JSON &params) override {
             if (!impl._is_cube_enabled) return _makeCubeNotEnabledErrorTask();
             std::string target = _getString(params, "target");
-            RIndex gid = impl._access.handle()->findEntityGID(target);
-            if (gid == RS_NULL_INDEX)
+            RGid gid = impl._access.handle()->findEntityGID(target);
+            if (gid == RS_NULL_GID)
                 return APITask::makeFinished(_makeErrorContent("unknown target: " + target));
             impl._setCubeTrack(gid, target, params.value("distance", 0.0));
             return APITask::makeFinished(_makeTextContent("tracking"));

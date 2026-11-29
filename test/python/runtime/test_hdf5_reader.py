@@ -114,7 +114,7 @@ def _write_region(file, name):
         "membership_offset", data=np.arange(FRAME_NUM, dtype=np.uint64)
     )
     memberships.create_dataset(
-        "structure_gid", data=np.full(FRAME_NUM, 7, dtype=np.uint32)
+        "structure_gid", data=np.full(FRAME_NUM, 7, dtype=np.uint64)
     )
 
 

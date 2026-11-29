@@ -288,10 +288,10 @@ class RS_WorldSessionComponentVR : public RS_WorldSessionComponent {
     std::atomic<bool> _is_publishing_frame{false};
 
     /**** Manipulation ****/
-    RIndex _highlight_gid[2] = {RS_NULL_INDEX, RS_NULL_INDEX};
+    RGid _highlight_gid[2] = {RS_NULL_GID, RS_NULL_GID};
     ManipulationState _manip_state[2] = {ManipulationState::IDLE, ManipulationState::IDLE};
     bool _is_target_frozen[2] = {false, false};
-    RIndex _target_gid[2] = {RS_NULL_INDEX, RS_NULL_INDEX};
+    RGid _target_gid[2] = {RS_NULL_GID, RS_NULL_GID};
     RIndex _target_body_sid[2] = {RS_NULL_INDEX, RS_NULL_INDEX};
     RIndex _target_segment_bid[2] = {RS_NULL_INDEX, RS_NULL_INDEX};
     std::string _manipulation_controller_name[2];
@@ -312,7 +312,7 @@ class RS_WorldSessionComponentVR : public RS_WorldSessionComponent {
     void _publishUserView();
 
     [[nodiscard]] bool
-    _readRayHit(RIndex hand, RIndex &gid, RFloat &distance, RIndex &body_sid, RIndex &segment_bid);
+    _readRayHit(RIndex hand, RGid &gid, RFloat &distance, RIndex &body_sid, RIndex &segment_bid);
     [[nodiscard]] rsc::RSC_EntityVariant _makeCamera() const;
     [[nodiscard]] rsc::RSC_EntityVariant
     _makeRaySensor(std::string name, std::string controller_name) const;

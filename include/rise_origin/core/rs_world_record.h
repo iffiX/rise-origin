@@ -160,7 +160,7 @@ class RS_WorldStructureRecordBase : public RS_WorldRootRecord {
         bool* is_rigid = nullptr;
 
         /// Material.
-        RIndex* material = nullptr;
+        RGid* material = nullptr;
 
         /// Expansion.
         RFloat* expansion = nullptr;
@@ -200,7 +200,7 @@ class RS_WorldStructureRecordBase : public RS_WorldRootRecord {
                    align(object_num * sizeof(uint8_t)) +           // connectivity
                    align(object_num * sizeof(bool)) +              // is_surface
                    align(object_num * sizeof(bool)) +              // is_rigid
-                   align(object_num * sizeof(RIndex)) +            // material
+                   align(object_num * sizeof(RGid)) +              // material
                    align(object_num * sizeof(RFloat)) +            // expansion
                    align(object_num * sizeof(RQuat3rf)) +          // orientation
                    align(object_num * sizeof(RVec3rf)) +           // position
@@ -230,7 +230,7 @@ class RS_WorldStructureRecordBase : public RS_WorldRootRecord {
             setPtr(is_surface, connectivity, object_num * sizeof(uint8_t));
             setPtr(is_rigid, is_surface, object_num * sizeof(bool));
             setPtr(material, is_rigid, object_num * sizeof(bool));
-            setPtr(expansion, material, object_num * sizeof(RIndex));
+            setPtr(expansion, material, object_num * sizeof(RGid));
             setPtr(orientation, expansion, object_num * sizeof(RFloat));
             setPtr(position, orientation, object_num * sizeof(RQuat3rf));
             setPtr(ppp_offset, position, object_num * sizeof(RVec3rf));
@@ -548,7 +548,7 @@ class RS_WorldStructureRecordBase : public RS_WorldRootRecord {
 class RS_WorldStructureVoxelRecord : public RS_WorldStructureRecordBase {
    public:
     /// Structure global id.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Voxel records, the size of each frame is recorded voxel num.
     Voxel voxels;
@@ -766,7 +766,7 @@ class RS_WorldCameraRecordBase : public RS_WorldRootRecord {
         RSE_WorldEntityType* entity_type = nullptr;
 
         /// Global id of the hit entity at each pixel.
-        RIndex* entity_gid = nullptr;
+        RGid* entity_gid = nullptr;
 
         EntityInfo() = default;
 
@@ -775,7 +775,7 @@ class RS_WorldCameraRecordBase : public RS_WorldRootRecord {
         ) {
             using namespace world_record_helper;
             return align(object_num * sizeof(RSE_WorldEntityType)) +  // entity_type
-                   align(object_num * sizeof(RIndex));                // entity_gid
+                   align(object_num * sizeof(RGid));                  // entity_gid
         }
 
         HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
@@ -834,10 +834,10 @@ class RS_WorldCameraRecordBase : public RS_WorldRootRecord {
 class RS_WorldCameraPerspectiveRecord : public RS_WorldCameraRecordBase {
    public:
     /// Camera global id.
-    RIndex camera_gid = RS_NULL_INDEX;
+    RGid camera_gid = RS_NULL_GID;
 
     /// Linked structure gid.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Linked rigid body sid.
     RIndex rigid_body_sid = RS_NULL_INDEX;
@@ -972,10 +972,10 @@ class RS_WorldCameraPerspectiveRecord : public RS_WorldCameraRecordBase {
 class RS_WorldCameraStereoRecord : public RS_WorldCameraRecordBase {
    public:
     /// Camera global id.
-    RIndex camera_gid = RS_NULL_INDEX;
+    RGid camera_gid = RS_NULL_GID;
 
     /// Linked structure gid.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Linked rigid body sid.
     RIndex rigid_body_sid = RS_NULL_INDEX;
@@ -1109,7 +1109,7 @@ class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
 
     struct EntityInfo : public RS_WorldObjectRecord {
         /// Global id of the hit entity.
-        RIndex* entity_gid = nullptr;
+        RGid* entity_gid = nullptr;
 
         /// Type of the hit entity.
         RSE_WorldEntityType* entity_type = nullptr;
@@ -1120,7 +1120,7 @@ class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
             RBigSize object_num
         ) {
             using namespace world_record_helper;
-            return align(object_num * sizeof(RIndex)) +              // entity_gid
+            return align(object_num * sizeof(RGid)) +                // entity_gid
                    align(object_num * sizeof(RSE_WorldEntityType));  // entity_type
         }
 
@@ -1131,7 +1131,7 @@ class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
                 memory.slice(0, getRequiredMemorySize(object_num)), object_num
             );
             setPtr(entity_gid, memory.ptr(), 0);
-            setPtr(entity_type, entity_gid, object_num * sizeof(RIndex));
+            setPtr(entity_type, entity_gid, object_num * sizeof(RGid));
             return memory + getRequiredMemorySize(object_num);
         }
     };
@@ -1172,7 +1172,7 @@ class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
 
     struct Material : public RS_WorldObjectRecord {
         /// Material id of the hit surface.
-        RIndex* material_id = nullptr;
+        RGid* material_id = nullptr;
 
         /// Self-emitted radiance of the hit material.
         RFloat* emission = nullptr;
@@ -1183,8 +1183,8 @@ class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
             RBigSize object_num
         ) {
             using namespace world_record_helper;
-            return align(object_num * sizeof(RIndex)) +  // material_id
-                   align(object_num * sizeof(RFloat));   // emission
+            return align(object_num * sizeof(RGid)) +   // material_id
+                   align(object_num * sizeof(RFloat));  // emission
         }
 
         HOST_DEVICE_INLINE_QUALIFIER RS_MemoryPtr
@@ -1194,7 +1194,7 @@ class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
                 memory.slice(0, getRequiredMemorySize(object_num)), object_num
             );
             setPtr(material_id, memory.ptr(), 0);
-            setPtr(emission, material_id, object_num * sizeof(RIndex));
+            setPtr(emission, material_id, object_num * sizeof(RGid));
             return memory + getRequiredMemorySize(object_num);
         }
     };
@@ -1290,10 +1290,10 @@ class RS_WorldRaySensorRecordBase : public RS_WorldRootRecord {
 class RS_WorldRaySensorRecord : public RS_WorldRaySensorRecordBase {
    public:
     /// Ray sensor global id.
-    RIndex sensor_gid = RS_NULL_INDEX;
+    RGid sensor_gid = RS_NULL_GID;
 
     /// Linked structure gid.
-    RIndex structure_gid = RS_NULL_INDEX;
+    RGid structure_gid = RS_NULL_GID;
 
     /// Linked rigid body sid.
     RIndex rigid_body_sid = RS_NULL_INDEX;
@@ -1374,7 +1374,7 @@ class RS_WorldIntersectRegionRecordBase : public RS_WorldRootRecord {
      */
     struct Membership : public RS_WorldObjectRecord {
         /// Global id of a structure intersecting the region.
-        RIndex* structure_gid = nullptr;
+        RGid* structure_gid = nullptr;
 
         /// The intersecting structure's closest voxel to the region center, as a world coord
         /// offset.
@@ -1383,14 +1383,14 @@ class RS_WorldIntersectRegionRecordBase : public RS_WorldRootRecord {
         Membership() = default;
 
         HOST_DEVICE_INLINE_QUALIFIER
-        Membership(RIndex* structure_gid, RVec3rf* closest_relative_position)
+        Membership(RGid* structure_gid, RVec3rf* closest_relative_position)
             : structure_gid(structure_gid), closest_relative_position(closest_relative_position) {}
 
         [[nodiscard]] HOST_DEVICE_INLINE_QUALIFIER static RBigSize getRequiredMemorySize(
             RBigSize object_num
         ) {
             using namespace world_record_helper;
-            return align(object_num * sizeof(RIndex)) +  // structure_gid
+            return align(object_num * sizeof(RGid)) +    // structure_gid
                    align(object_num * sizeof(RVec3rf));  // closest_relative_position
         }
 
@@ -1404,7 +1404,7 @@ class RS_WorldIntersectRegionRecordBase : public RS_WorldRootRecord {
 
             // Allocate memory for each pointer.
             setPtr(structure_gid, memory.ptr(), 0);
-            setPtr(closest_relative_position, structure_gid, object_num * sizeof(RIndex));
+            setPtr(closest_relative_position, structure_gid, object_num * sizeof(RGid));
 
             return memory + getRequiredMemorySize(object_num);
         }
@@ -1414,7 +1414,7 @@ class RS_WorldIntersectRegionRecordBase : public RS_WorldRootRecord {
 class RS_WorldIntersectRegionRecord : public RS_WorldIntersectRegionRecordBase {
    public:
     /// Region record global id.
-    RIndex record_gid = RS_NULL_INDEX;
+    RGid record_gid = RS_NULL_GID;
 
     /// Membership records, the size of each frame is the number of intersecting structures.
     Membership memberships;

@@ -16,8 +16,8 @@ namespace logic {
  */
 class RS_VoxelFaceNormalMem {
    public:
-    /// Structure gid of this face normal set.
-    RIndex structure_gid = RS_NULL_INDEX;
+    /// Structure wid of this face normal set.
+    RIndex structure_wid = RS_NULL_INDEX;
 
     /// Structure scope id of this face normal set.
     RIndex sid = RS_NULL_INDEX;
@@ -30,12 +30,9 @@ class RS_VoxelFaceNormalMem {
 
 }  // namespace rise
 
-#define REFLECT_VOXEL_FACE_NORMAL_MEM(voxel_face_normal_mem_type) \
-    REFL_AUTO(                                                    \
-        type(voxel_face_normal_mem_type),                         \
-        field(structure_gid),                                     \
-        field(sid),                                               \
-        field(face_normal)                                        \
+#define REFLECT_VOXEL_FACE_NORMAL_MEM(voxel_face_normal_mem_type)                              \
+    REFL_AUTO(                                                                                 \
+        type(voxel_face_normal_mem_type), field(structure_wid), field(sid), field(face_normal) \
     )
 
 REFLECT_VOXEL_FACE_NORMAL_MEM(rise::logic::RS_VoxelFaceNormalMem)

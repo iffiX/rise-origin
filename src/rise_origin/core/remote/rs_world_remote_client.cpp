@@ -475,7 +475,7 @@ void RS_WorldRemoteClient::_ioDispatchFrame() {
                 RS_WorldTaskData data;
                 if (!response.is_ok) {
                     data = RS_WorldTaskDataFailed{response.error};
-                } else if (response.created_gid != RS_NULL_INDEX) {
+                } else if (response.created_gid != RS_NULL_GID) {
                     data = RS_WorldTaskDataCreated{response.created_gid, response.created_name};
                 } else {
                     data = RS_WorldTaskDataSuccess{};

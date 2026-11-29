@@ -16,6 +16,7 @@
 #include <chrono>
 #include <utility>
 
+#include "rise_origin/core/worker/rs_world_worker.h"
 #include "rise_origin/rsc/rs_rsc_archive.h"
 #include "rise_origin/utils/serialization/rs_fast_serialization.h"
 #include "rise_origin/utils/string/rs_format.h"
@@ -26,13 +27,12 @@ namespace rise {
 /// Time the check thread sleeps between two sweeps.
 inline constexpr RBigIndex RS_WORLD_REMOTE_CHECK_INTERVAL_MS = 100;
 
-RS_WorldRemoteServer::RS_WorldRemoteServer(
+void RS_WorldRemoteServer::init(
     const rsc::RSC_SimulationRemote &config,
     RS_MemoryProvider *host_provider
-)
-    : _config(config), _host_provider(host_provider) {}
-
-void RS_WorldRemoteServer::init() {
+) {
+    _config = config;
+    _host_provider = host_provider;
     if (logging::get("root")) {
         _logger = logging::get("root")->clone("world remote server");
     }
@@ -74,11 +74,7 @@ void RS_WorldRemoteServer::init() {
     _session_cleanup_queue = std::make_unique<RS_ThreadQueue>();
 }
 
-void RS_WorldRemoteServer::start(
-    std::shared_ptr<RS_World> world,
-    std::shared_ptr<RS_WorldSupervisor> supervisor
-) {
-    _world = std::move(world);
+void RS_WorldRemoteServer::start(RS_WorldModuleWeakReference<RS_WorldSupervisor> supervisor) {
     _supervisor = std::move(supervisor);
 
     boost::system::error_code error;
@@ -104,27 +100,18 @@ void RS_WorldRemoteServer::start(
         ));
     }
 
+    _server_id = RS_MODULE_SYNC(_supervisor, registerRemoteServer, self());
     _is_running = true;
     _ioAcceptOneClient();
     for (RIndex i = 0; i < RIndex(_io_loops.size()); i++) {
         _io_loops[i]->thread = std::thread(&RS_WorldRemoteServer::_ioLoopThreadFunc, this, i);
     }
     _session_check_thread = std::thread(&RS_WorldRemoteServer::_sessionCheckThreadFunc, this);
-    _world_watcher_status_thread =
-        std::thread(&RS_WorldRemoteServer::_worldWatcherStatusThreadFunc, this);
-    _world_watcher_message_thread =
-        std::thread(&RS_WorldRemoteServer::_worldWatcherMessageThreadFunc, this);
     RS_LOG(_logger, info, "Serving on {}:{}.", _config.bind_address, RIndex(_config.port));
 }
 
 void RS_WorldRemoteServer::stop() {
     _is_running = false;
-
-    // Both watchers wait on the world, so they are woken through the world they wait on.
-    if (_world) {
-        _world->status_cv.notify_all();
-        _world->message_log.notifyWaiters();
-    }
 
     // Every socket is closed by the thread that owns it, and that thread ends its loop right after.
     for (RIndex i = 0; i < RIndex(_io_loops.size()); i++) {
@@ -145,8 +132,11 @@ void RS_WorldRemoteServer::stop() {
         });
     }
 
-    std::lock_guard lock(_session_mutex);
-    for (SessionEntry &entry : _sessions) entry.session->stop();
+    {
+        std::lock_guard lock(_session_mutex);
+        for (SessionEntry &entry : _sessions) entry.session->stop();
+    }
+    _supervisor.reset();
 }
 
 void RS_WorldRemoteServer::free() {
@@ -154,8 +144,6 @@ void RS_WorldRemoteServer::free() {
         if (loop->thread.joinable()) loop->thread.join();
     }
     if (_session_check_thread.joinable()) _session_check_thread.join();
-    if (_world_watcher_status_thread.joinable()) _world_watcher_status_thread.join();
-    if (_world_watcher_message_thread.joinable()) _world_watcher_message_thread.join();
 
     // The queues are stopped before the sessions they hand work to, so nothing is still writing
     // into a session while it is freed. The control pool goes first, since a session waits for its
@@ -180,8 +168,6 @@ void RS_WorldRemoteServer::free() {
     _io_acceptor.reset();
     _io_loops.clear();
     _io_tls_context.reset();
-    _supervisor.reset();
-    _world.reset();
 }
 
 RSize RS_WorldRemoteServer::getClientNum() const {
@@ -189,7 +175,132 @@ RSize RS_WorldRemoteServer::getClientNum() const {
     return RSize(_sessions.size());
 }
 
-void RS_WorldRemoteServer::exchange(RBigFloat time, std::vector<RS_WorldController> &controllers) {
+RIndex RS_WorldRemoteServer::getServerId() const { return _server_id; }
+
+void RS_WorldRemoteServer::submitControlTask(std::function<void()> task) {
+    if (_control_pool) _control_pool->detachTask(std::move(task));
+}
+
+void RS_WorldRemoteServer::submitHandleRequest(
+    RBigIndex session_id,
+    RBigIndex request_id,
+    const RS_WorldRemoteHandleParsedRequest &request
+) {
+    if (!_handle_execution_queue) return;
+    _handle_execution_queue->detachTask([this, session_id, request_id, request] {
+        std::shared_ptr<RS_WorldRemoteServerSession> session = _sessionFind(session_id);
+        if (!session) return;
+        RS_LOG(_logger, debug, "Serving handle call {} [{}].", request_id, request.method);
+        _handleRunRequest(session, request_id, request);
+    });
+}
+
+void RS_WorldRemoteServer::submitHandleTransaction(
+    RBigIndex session_id,
+    RBigIndex request_id,
+    std::deque<std::pair<RBigIndex, RS_WorldRemoteHandleParsedRequest>> transaction_requests
+) {
+    if (!_handle_execution_queue) return;
+    _handle_execution_queue->detachTask(
+        [this, session_id, request_id, transaction_requests = std::move(transaction_requests)] {
+            std::shared_ptr<RS_WorldRemoteServerSession> session = _sessionFind(session_id);
+            if (!session) return;
+            _handleRunTransaction(session, request_id, transaction_requests);
+        }
+    );
+}
+
+void RS_WorldRemoteServer::answerHandleRequest(
+    RBigIndex session_id,
+    RBigIndex request_id,
+    const std::string &error
+) {
+    RS_WorldRemoteHandleResponse response;
+    response.is_ok = error.empty();
+    response.error = error;
+    _handleQueueResponse(session_id, request_id, response);
+}
+
+void RS_WorldRemoteServer::answerHandleRequestAbsent(
+    RBigIndex session_id,
+    RBigIndex request_id,
+    const RS_WorldRemoteHandleParsedRequest &request
+) {
+    const std::string &method = request.method;
+    const std::string &name = request.argument->as<std::string>();
+
+    RS_WorldRemoteHandleResponse response;
+    response.is_ok = true;
+    if (method == "findResourceGID" || method == "findEssenceGID" || method == "findEntityGID" ||
+        method == "findRecordGID" || method == "findSignalGID" || method == "findRecorderGID" ||
+        method == "findControllerGID") {
+        RS_WorldRemoteHandleIndexResult result;
+        result.value = RS_NULL_GID;
+        response.result = _getResultBytes(result);
+    } else if (method == "isEntityFrozen") {
+        RS_WorldRemoteHandleBoolResult result;
+        result.value = false;
+        response.result = _getResultBytes(result);
+    } else {
+        // Every other read that names one answers with the characterization itself, so the one
+        // answer left is the exception the world itself raises for a name that is not there.
+        RS_NotFoundException failure("Name [{}] is not there", name);
+        response.is_ok = false;
+        response.error = failure.what();
+        response.error_kind = failure.name();
+    }
+    _handleQueueResponse(session_id, request_id, response);
+}
+
+void RS_WorldRemoteServer::notifySendPackReady(RBigIndex session_id) {
+    _ioPostToSession(session_id, [this](const std::shared_ptr<IOConnection> &connection) {
+        _ioWriteOneFrame(connection);
+    });
+}
+
+bool RS_WorldRemoteServer::isHandleRequestWorldChangingCommand(const std::string &method) {
+    return method == "removeWithDependents" || method == "setSimulation" ||
+           method == "addResource" || method == "removeResource" || method == "addEssence" ||
+           method == "updateEssence" || method == "removeEssence" || method == "addEntity" ||
+           method == "removeEntity" || method == "freezeEntity" || method == "unfreezeEntity" ||
+           method == "addRecord" || method == "removeRecord" || method == "addSignal" ||
+           method == "removeSignal" || method == "addRecorder" || method == "removeRecorder" ||
+           method == "addController" || method == "removeController";
+}
+
+std::string RS_WorldRemoteServer::getHandleRequestRSCName(
+    const RS_WorldRemoteHandleParsedRequest &request
+) {
+    const std::string &method = request.method;
+    if (!request.argument) return {};
+
+    if (method == "addResource")
+        return _getRSCName(request.argument->as<rsc::RSC_ResourceVariant>());
+    if (method == "addEssence") return _getRSCName(request.argument->as<rsc::RSC_EssenceVariant>());
+    if (method == "addEntity") return _getRSCName(request.argument->as<rsc::RSC_EntityVariant>());
+    if (method == "addRecord") return _getRSCName(request.argument->as<rsc::RSC_RecordVariant>());
+    if (method == "addSignal") return _getRSCName(request.argument->as<rsc::RSC_SignalVariant>());
+    if (method == "addRecorder")
+        return _getRSCName(request.argument->as<rsc::RSC_RecorderVariant>());
+    if (method == "addController")
+        return _getRSCName(request.argument->as<rsc::RSC_ControllerVariant>());
+    if (method == "updateEssence")
+        return request.argument->as<std::pair<std::string, rsc::RSC_EssenceVariant>>().first;
+
+    if (request.argument->is<RS_WorldCharacterizationName>())
+        return request.argument->as<RS_WorldCharacterizationName>().name;
+
+    // What is left either names a characterization or names none, and getInfo names a piece of
+    // information rather than a characterization.
+    if (method == "getInfo" || !request.argument->is<std::string>()) return {};
+    return request.argument->as<std::string>();
+}
+
+void RS_WorldRemoteServer::reportControllers(
+    RBigFloat time,
+    std::vector<RS_WorldController> controllers,
+    RS_WorldModuleWeakReference<RS_WorldWorker> worker
+) {
     std::vector<std::shared_ptr<RS_WorldRemoteServerSession>> sessions;
     // Note: the snapshot holds every session alive for the whole step. One of them going while the
     // step runs costs nothing, since every call below on the session class refuses a session that
@@ -211,8 +322,7 @@ void RS_WorldRemoteServer::exchange(RBigFloat time, std::vector<RS_WorldControll
     // transaction finishes here and nothing records an owner while this loop reads them.
     std::vector<std::vector<RS_WorldController>> owned_controllers(sessions.size());
     for (RSize i = 0; i < sessions.size(); i++) {
-        RS_WorldCharacterizationNames owned_names =
-            sessions[i]->getHandle()->getOwnedCharacterizationNames();
+        RS_WorldCharacterizationNames owned_names = sessions[i]->getOwnedCharacterizationNames();
         std::unordered_set<std::string> owned_controller_names(
             owned_names.controllers.begin(), owned_names.controllers.end()
         );
@@ -284,125 +394,93 @@ void RS_WorldRemoteServer::exchange(RBigFloat time, std::vector<RS_WorldControll
             RS_LOG(_logger, warn, "A client could not read its control: {}.", error.what());
         }
     }
-}
 
-void RS_WorldRemoteServer::submitControlTask(std::function<void()> task) {
-    if (_control_pool) _control_pool->detachTask(std::move(task));
-}
-
-void RS_WorldRemoteServer::submitHandleRequest(
-    RBigIndex session_id,
-    RBigIndex request_id,
-    const RS_WorldRemoteHandleParsedRequest &request
-) {
-    if (!_handle_execution_queue) return;
-    _handle_execution_queue->detachTask([this, session_id, request_id, request] {
-        std::shared_ptr<RS_WorldRemoteServerSession> session = _sessionFind(session_id);
-        if (!session) return;
-        RS_LOG(_logger, debug, "Serving handle call {} [{}].", request_id, request.method);
-        _handleRunRequest(session, request_id, request);
-    });
-}
-
-void RS_WorldRemoteServer::submitHandleTransaction(
-    RBigIndex session_id,
-    RBigIndex request_id,
-    std::deque<std::pair<RBigIndex, RS_WorldRemoteHandleParsedRequest>> transaction_requests
-) {
-    if (!_handle_execution_queue) return;
-    _handle_execution_queue->detachTask(
-        [this, session_id, request_id, transaction_requests = std::move(transaction_requests)] {
-            std::shared_ptr<RS_WorldRemoteServerSession> session = _sessionFind(session_id);
-            if (!session) return;
-            _handleRunTransaction(session, request_id, transaction_requests);
-        }
-    );
-}
-
-void RS_WorldRemoteServer::answerHandleRequest(
-    RBigIndex session_id,
-    RBigIndex request_id,
-    const std::string &error
-) {
-    RS_WorldRemoteHandleResponse response;
-    response.is_ok = error.empty();
-    response.error = error;
-    _handleQueueResponse(session_id, request_id, response);
-}
-
-void RS_WorldRemoteServer::answerHandleRequestAbsent(
-    RBigIndex session_id,
-    RBigIndex request_id,
-    const RS_WorldRemoteHandleParsedRequest &request
-) {
-    const std::string &method = request.method;
-    const std::string &name = request.argument->as<std::string>();
-
-    RS_WorldRemoteHandleResponse response;
-    response.is_ok = true;
-    if (method == "findResourceGID" || method == "findEssenceGID" || method == "findEntityGID" ||
-        method == "findRecordGID" || method == "findSignalGID" || method == "findRecorderGID" ||
-        method == "findControllerGID") {
-        RS_WorldRemoteHandleIndexResult result;
-        result.value = RS_NULL_INDEX;
-        response.result = _getResultBytes(result);
-    } else if (method == "isEntityFrozen") {
-        RS_WorldRemoteHandleBoolResult result;
-        result.value = false;
-        response.result = _getResultBytes(result);
-    } else {
-        // Every other read that names one answers with the characterization itself, so the one
-        // answer left is the exception the world itself raises for a name that is not there.
-        RS_NotFoundException failure("Name [{}] is not there", name);
-        response.is_ok = false;
-        response.error = failure.what();
-        response.error_kind = failure.name();
+    std::vector<RS_WorldControllerSignals> signals;
+    signals.reserve(controllers.size());
+    for (RS_WorldController &controller : controllers) {
+        RS_WorldControllerSignals controller_signals;
+        controller_signals.name = controller.name;
+        controller_signals.signals = std::move(controller.signals);
+        signals.push_back(std::move(controller_signals));
     }
-    _handleQueueResponse(session_id, request_id, response);
+    try {
+        RS_MODULE_SYNC(worker, deliverControllerSignals, time, signals);
+    } catch (const RS_CommunicationException &) {
+    }
 }
 
-void RS_WorldRemoteServer::notifySendPackReady(RBigIndex session_id) {
-    _ioPostToSession(session_id, [this](const std::shared_ptr<IOConnection> &connection) {
-        _ioWriteOneFrame(connection);
-    });
+void RS_WorldRemoteServer::deliverMessages(const std::vector<RS_WorldMessage> &messages) {
+    if (messages.empty()) return;
+
+    RS_WorldRemoteHandleMessageResult data;
+    for (const RS_WorldMessage &message : messages) {
+        data.message.push_back(_getMessageData(message));
+    }
+    RS_Bytes payload;
+    RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
+    serializer("message", data);
+
+    std::vector<SessionEntry> sessions;
+    {
+        std::lock_guard lock(_session_mutex);
+        sessions = _sessions;
+    }
+    for (SessionEntry &entry : sessions) {
+        if (!entry.session->isConnected()) continue;
+        entry.session->deliverMessages(messages);
+        _ioPostToSession(
+            entry.session->getId(),
+            [this, payload](const std::shared_ptr<IOConnection> &connection) {
+                _ioQueueFrame(connection, RSE_WORLD_REMOTE_MESSAGE_TYPE_MESSAGE, 0, payload);
+            }
+        );
+    }
 }
 
-bool RS_WorldRemoteServer::isHandleRequestWorldChangingCommand(const std::string &method) {
-    return method == "removeWithDependents" || method == "setSimulation" ||
-           method == "addResource" || method == "removeResource" || method == "addEssence" ||
-           method == "updateEssence" || method == "removeEssence" || method == "addEntity" ||
-           method == "removeEntity" || method == "freezeEntity" || method == "unfreezeEntity" ||
-           method == "addRecord" || method == "removeRecord" || method == "addSignal" ||
-           method == "removeSignal" || method == "addRecorder" || method == "removeRecorder" ||
-           method == "addController" || method == "removeController";
-}
-
-std::string RS_WorldRemoteServer::getHandleRequestRSCName(
-    const RS_WorldRemoteHandleParsedRequest &request
+void RS_WorldRemoteServer::deliverWorldStatus(
+    RSE_WorldStatus status,
+    const std::string &status_info
 ) {
-    const std::string &method = request.method;
-    if (!request.argument) return {};
+    RS_LOG(_logger, info, "World reached status {}.", enumToString(status));
 
-    if (method == "addResource")
-        return _getRSCName(request.argument->as<rsc::RSC_ResourceVariant>());
-    if (method == "addEssence") return _getRSCName(request.argument->as<rsc::RSC_EssenceVariant>());
-    if (method == "addEntity") return _getRSCName(request.argument->as<rsc::RSC_EntityVariant>());
-    if (method == "addRecord") return _getRSCName(request.argument->as<rsc::RSC_RecordVariant>());
-    if (method == "addSignal") return _getRSCName(request.argument->as<rsc::RSC_SignalVariant>());
-    if (method == "addRecorder")
-        return _getRSCName(request.argument->as<rsc::RSC_RecorderVariant>());
-    if (method == "addController")
-        return _getRSCName(request.argument->as<rsc::RSC_ControllerVariant>());
-    if (method == "updateEssence")
-        return request.argument->as<std::pair<std::string, rsc::RSC_EssenceVariant>>().first;
+    RS_WorldRemoteStatus data;
+    data.status = RIndex(status);
+    RS_Bytes payload;
+    RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
+    serializer("status", data);
 
-    if (request.argument->is<RS_WorldCharacterizationName>())
-        return request.argument->as<RS_WorldCharacterizationName>().name;
+    std::vector<SessionEntry> sessions;
+    {
+        std::lock_guard lock(_session_mutex);
+        sessions = _sessions;
+    }
+    for (SessionEntry &entry : sessions) {
+        if (!entry.session->isConnected()) continue;
+        entry.session->deliverWorldStatus(status, status_info);
+        _ioPostToSession(
+            entry.session->getId(),
+            [this, payload](const std::shared_ptr<IOConnection> &connection) {
+                _ioQueueFrame(connection, RSE_WORLD_REMOTE_MESSAGE_TYPE_STATUS, 0, payload);
+            }
+        );
+    }
+}
 
-    // What is left either names a characterization or names none, and getInfo names a piece of
-    // information rather than a characterization.
-    if (method == "getInfo" || !request.argument->is<std::string>()) return {};
-    return request.argument->as<std::string>();
+void RS_WorldRemoteServer::deliverTransactionResult(
+    const std::string &user_name,
+    const RS_WorldTransactionResult &result
+) {
+    std::shared_ptr<RS_WorldRemoteServerSession> session;
+    {
+        std::lock_guard lock(_session_mutex);
+        for (SessionEntry &entry : _sessions) {
+            if (entry.session->isConnected() && entry.session->getUserName() == user_name) {
+                session = entry.session;
+                break;
+            }
+        }
+    }
+    if (session) session->deliverTransactionResult(result);
 }
 
 void RS_WorldRemoteServer::_ioLoopThreadFunc(RIndex io_index) {
@@ -882,261 +960,246 @@ void RS_WorldRemoteServer::_handleRunRequest(
         // Identity and info.
         if (method == "name") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = session->getHandle()->name();
+            result.value = session->name();
             response.result = _getResultBytes(result);
         } else if (method == "getInfo") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = session->getHandle()->getInfo(request.argument->as<std::string>());
+            result.value = session->getInfo(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
 
             // State.
         } else if (method == "pause") {
-            session->getHandle()->pause();
+            session->pause();
         } else if (method == "resume") {
-            session->getHandle()->resume();
+            session->resume();
         } else if (method == "terminate") {
-            session->getHandle()->terminate();
+            session->terminate();
 
             // Root.
         } else if (method == "getWorld") {
             RS_WorldRemoteHandleRSCResult result;
-            result.rsc = rsc::RS_RSCArchive::toBytesAny(session->getHandle()->getWorld());
+            result.rsc = rsc::RS_RSCArchive::toBytesAny(session->getWorld());
             response.result = _getResultBytes(result);
         } else if (method == "getWorldCharacterizationNames") {
-            RS_WorldCharacterizationNames result =
-                session->getHandle()->getWorldCharacterizationNames();
+            RS_WorldCharacterizationNames result = session->getWorldCharacterizationNames();
             response.result = _getResultBytes(result);
         } else if (method == "getModifiableCharacterizationNames") {
-            RS_WorldCharacterizationNames result =
-                session->getHandle()->getModifiableCharacterizationNames();
+            RS_WorldCharacterizationNames result = session->getModifiableCharacterizationNames();
             response.result = _getResultBytes(result);
         } else if (method == "getOwnedCharacterizationNames") {
-            RS_WorldCharacterizationNames result =
-                session->getHandle()->getOwnedCharacterizationNames();
+            RS_WorldCharacterizationNames result = session->getOwnedCharacterizationNames();
             response.result = _getResultBytes(result);
         } else if (method == "findDirectDependencies") {
             RS_WorldRemoteHandleCharacterizationNameListResult result;
-            result.names = session->getHandle()->findDirectDependencies(
+            result.names = session->findDirectDependencies(
                 request.argument->as<RS_WorldCharacterizationName>()
             );
             response.result = _getResultBytes(result);
         } else if (method == "findDirectDependents") {
             RS_WorldRemoteHandleCharacterizationNameListResult result;
-            result.names = session->getHandle()->findDirectDependents(
-                request.argument->as<RS_WorldCharacterizationName>()
-            );
+            result.names =
+                session->findDirectDependents(request.argument->as<RS_WorldCharacterizationName>());
             response.result = _getResultBytes(result);
         } else if (method == "removeWithDependents") {
             _handleQueueWorldTask(
                 session,
                 request_id,
-                session->getHandle()->removeWithDependents(
-                    request.argument->as<RS_WorldCharacterizationName>()
-                )
+                session->removeWithDependents(request.argument->as<RS_WorldCharacterizationName>())
             );
             return;
         } else if (method == "setSimulation") {
             _handleQueueWorldTask(
                 session,
                 request_id,
-                session->getHandle()->setSimulation(request.argument->as<rsc::RSC_Simulation>())
+                session->setSimulation(request.argument->as<rsc::RSC_Simulation>())
             );
             return;
 
             // Resource.
         } else if (method == "addResource") {
             const auto &value = request.argument->as<rsc::RSC_ResourceVariant>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->addResource(value));
+            _handleQueueWorldTask(session, request_id, session->addResource(value));
             return;
         } else if (method == "removeResource") {
             std::string name = request.argument->as<std::string>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->removeResource(name));
+            _handleQueueWorldTask(session, request_id, session->removeResource(name));
             return;
         } else if (method == "findResource") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                session->getHandle()->findResource(request.argument->as<std::string>())
+                session->findResource(request.argument->as<std::string>())
             );
             response.result = _getResultBytes(result);
         } else if (method == "findResourceGID") {
             RS_WorldRemoteHandleIndexResult result;
-            result.value =
-                session->getHandle()->findResourceGID(request.argument->as<std::string>());
+            result.value = session->findResourceGID(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findResourceName") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = session->getHandle()->findResourceName(request.argument->as<RIndex>());
+            result.value = session->findResourceName(request.argument->as<RGid>());
             response.result = _getResultBytes(result);
 
             // Essence.
         } else if (method == "addEssence") {
             const auto &value = request.argument->as<rsc::RSC_EssenceVariant>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->addEssence(value));
+            _handleQueueWorldTask(session, request_id, session->addEssence(value));
             return;
         } else if (method == "updateEssence") {
             const auto &argument =
                 request.argument->as<std::pair<std::string, rsc::RSC_EssenceVariant>>();
             _handleQueueWorldTask(
-                session,
-                request_id,
-                session->getHandle()->updateEssence(argument.first, argument.second)
+                session, request_id, session->updateEssence(argument.first, argument.second)
             );
             return;
         } else if (method == "removeEssence") {
             std::string name = request.argument->as<std::string>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->removeEssence(name));
+            _handleQueueWorldTask(session, request_id, session->removeEssence(name));
             return;
         } else if (method == "findEssence") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                session->getHandle()->findEssence(request.argument->as<std::string>())
+                session->findEssence(request.argument->as<std::string>())
             );
             response.result = _getResultBytes(result);
         } else if (method == "findEssenceGID") {
             RS_WorldRemoteHandleIndexResult result;
-            result.value =
-                session->getHandle()->findEssenceGID(request.argument->as<std::string>());
+            result.value = session->findEssenceGID(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findEssenceName") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = session->getHandle()->findEssenceName(request.argument->as<RIndex>());
+            result.value = session->findEssenceName(request.argument->as<RGid>());
             response.result = _getResultBytes(result);
 
             // Entity.
         } else if (method == "addEntity") {
             const auto &value = request.argument->as<rsc::RSC_EntityVariant>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->addEntity(value));
+            _handleQueueWorldTask(session, request_id, session->addEntity(value));
             return;
         } else if (method == "removeEntity") {
             std::string name = request.argument->as<std::string>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->removeEntity(name));
+            _handleQueueWorldTask(session, request_id, session->removeEntity(name));
             return;
         } else if (method == "freezeEntity") {
             std::string name = request.argument->as<std::string>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->freezeEntity(name));
+            _handleQueueWorldTask(session, request_id, session->freezeEntity(name));
             return;
         } else if (method == "unfreezeEntity") {
             std::string name = request.argument->as<std::string>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->unfreezeEntity(name));
+            _handleQueueWorldTask(session, request_id, session->unfreezeEntity(name));
             return;
         } else if (method == "findEntity") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                session->getHandle()->findEntity(request.argument->as<std::string>())
+                session->findEntity(request.argument->as<std::string>())
             );
             response.result = _getResultBytes(result);
         } else if (method == "isEntityFrozen") {
             RS_WorldRemoteHandleBoolResult result;
-            result.value =
-                session->getHandle()->isEntityFrozen(request.argument->as<std::string>());
+            result.value = session->isEntityFrozen(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findEntityGID") {
             RS_WorldRemoteHandleIndexResult result;
-            result.value = session->getHandle()->findEntityGID(request.argument->as<std::string>());
+            result.value = session->findEntityGID(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findEntityName") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = session->getHandle()->findEntityName(request.argument->as<RIndex>());
+            result.value = session->findEntityName(request.argument->as<RGid>());
             response.result = _getResultBytes(result);
 
             // Record.
         } else if (method == "addRecord") {
             const auto &value = request.argument->as<rsc::RSC_RecordVariant>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->addRecord(value));
+            _handleQueueWorldTask(session, request_id, session->addRecord(value));
             return;
         } else if (method == "removeRecord") {
             std::string name = request.argument->as<std::string>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->removeRecord(name));
+            _handleQueueWorldTask(session, request_id, session->removeRecord(name));
             return;
         } else if (method == "findRecord") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                session->getHandle()->findRecord(request.argument->as<std::string>())
+                session->findRecord(request.argument->as<std::string>())
             );
             response.result = _getResultBytes(result);
         } else if (method == "findRecordGID") {
             RS_WorldRemoteHandleIndexResult result;
-            result.value = session->getHandle()->findRecordGID(request.argument->as<std::string>());
+            result.value = session->findRecordGID(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findRecordName") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = session->getHandle()->findRecordName(request.argument->as<RIndex>());
+            result.value = session->findRecordName(request.argument->as<RGid>());
             response.result = _getResultBytes(result);
 
             // Signal.
         } else if (method == "addSignal") {
             const auto &value = request.argument->as<rsc::RSC_SignalVariant>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->addSignal(value));
+            _handleQueueWorldTask(session, request_id, session->addSignal(value));
             return;
         } else if (method == "removeSignal") {
             std::string name = request.argument->as<std::string>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->removeSignal(name));
+            _handleQueueWorldTask(session, request_id, session->removeSignal(name));
             return;
         } else if (method == "findSignal") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                session->getHandle()->findSignal(request.argument->as<std::string>())
+                session->findSignal(request.argument->as<std::string>())
             );
             response.result = _getResultBytes(result);
         } else if (method == "findSignalGID") {
             RS_WorldRemoteHandleIndexResult result;
-            result.value = session->getHandle()->findSignalGID(request.argument->as<std::string>());
+            result.value = session->findSignalGID(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findSignalName") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = session->getHandle()->findSignalName(request.argument->as<RIndex>());
+            result.value = session->findSignalName(request.argument->as<RGid>());
             response.result = _getResultBytes(result);
 
             // Recorder.
         } else if (method == "addRecorder") {
             const auto &value = request.argument->as<rsc::RSC_RecorderVariant>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->addRecorder(value));
+            _handleQueueWorldTask(session, request_id, session->addRecorder(value));
             return;
         } else if (method == "removeRecorder") {
             std::string name = request.argument->as<std::string>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->removeRecorder(name));
+            _handleQueueWorldTask(session, request_id, session->removeRecorder(name));
             return;
         } else if (method == "findRecorder") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                session->getHandle()->findRecorder(request.argument->as<std::string>())
+                session->findRecorder(request.argument->as<std::string>())
             );
             response.result = _getResultBytes(result);
         } else if (method == "findRecorderGID") {
             RS_WorldRemoteHandleIndexResult result;
-            result.value =
-                session->getHandle()->findRecorderGID(request.argument->as<std::string>());
+            result.value = session->findRecorderGID(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findRecorderName") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = session->getHandle()->findRecorderName(request.argument->as<RIndex>());
+            result.value = session->findRecorderName(request.argument->as<RGid>());
             response.result = _getResultBytes(result);
 
             // Controller.
         } else if (method == "addController") {
             const auto &value = request.argument->as<rsc::RSC_ControllerVariant>();
-            _handleQueueWorldTask(session, request_id, session->getHandle()->addController(value));
+            _handleQueueWorldTask(session, request_id, session->addController(value));
             return;
         } else if (method == "removeController") {
             std::string name = request.argument->as<std::string>();
-            _handleQueueWorldTask(
-                session, request_id, session->getHandle()->removeController(name)
-            );
+            _handleQueueWorldTask(session, request_id, session->removeController(name));
             return;
         } else if (method == "findController") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesVariant(
-                session->getHandle()->findController(request.argument->as<std::string>())
+                session->findController(request.argument->as<std::string>())
             );
             response.result = _getResultBytes(result);
         } else if (method == "findControllerGID") {
             RS_WorldRemoteHandleIndexResult result;
-            result.value =
-                session->getHandle()->findControllerGID(request.argument->as<std::string>());
+            result.value = session->findControllerGID(request.argument->as<std::string>());
             response.result = _getResultBytes(result);
         } else if (method == "findControllerName") {
             RS_WorldRemoteHandleStringResult result;
-            result.value = session->getHandle()->findControllerName(request.argument->as<RIndex>());
+            result.value = session->findControllerName(request.argument->as<RGid>());
             response.result = _getResultBytes(result);
         } else {
             RS_THROW(RS_CommunicationException("Handle method [{}] is unknown", method));
@@ -1168,11 +1231,11 @@ void RS_WorldRemoteServer::_handleRunTransaction(
         // The world's api lock is taken here and given up at the end of this call, so it is held
         // for the dispatch and never for as long as a client takes to send its next word.
         try {
-            session->getHandle()->beginModificationTransaction();
+            session->beginModificationTransaction();
             for (const auto &[held_request_id, request] : transaction_requests) {
                 _handleRunRequest(session, held_request_id, request);
             }
-            session->getHandle()->endModificationTransaction();
+            session->endModificationTransaction();
         } catch (const std::exception &error) {
             RS_LOG(
                 _logger,
@@ -1331,14 +1394,6 @@ void RS_WorldRemoteServer::_sessionAdmit(
         return;
     }
 
-    std::shared_ptr<RS_WorldSupervisorUser> user;
-    try {
-        user = _supervisor->admitUser(hello.username, hello.password);
-    } catch (const std::exception &error) {
-        _sessionRefuse(connection, error.what());
-        return;
-    }
-
     RBigIndex session_id = 0;
     {
         std::lock_guard lock(_session_mutex);
@@ -1348,18 +1403,11 @@ void RS_WorldRemoteServer::_sessionAdmit(
     auto session =
         std::make_shared<RS_WorldRemoteServerSession>(session_id, _config, _host_provider, this);
     session->init();
-    session->start(user);
-
-    // The client starts owning what it left behind, so coming back lands it on its own things
-    // rather than on a name it can no longer make. The unfreezes are one transaction.
-    RS_WorldCharacterizationNames owned_names =
-        session->getHandle()->getOwnedCharacterizationNames();
-    if (!owned_names.entities.empty()) {
-        session->getHandle()->beginModificationTransaction();
-        for (const std::string &name : owned_names.entities) {
-            session->getHandle()->unfreezeEntity(name);
-        }
-        session->getHandle()->endModificationTransaction();
+    try {
+        session->start(hello.username, hello.password, _supervisor);
+    } catch (const std::exception &error) {
+        _sessionRefuse(connection, error.what());
+        return;
     }
 
     RS_WorldRemoteServerHello answer;
@@ -1373,8 +1421,10 @@ void RS_WorldRemoteServer::_sessionAdmit(
             .thread_num;
     answer.heartbeat_interval_seconds = _config.heartbeat_interval_seconds;
     answer.heartbeat_timeout_seconds = _config.heartbeat_timeout_seconds;
-    answer.status = RIndex(session->getHandle()->getStatus());
-    for (const RS_WorldMessage &message : _world->message_log.getMessagesMatching()) {
+    answer.status = RIndex(session->getStatus());
+    std::vector<RS_WorldMessage> messages =
+        session->getMessagesMatching(RS_MAX_SIZE, 0, RS_NULL_BIG_INDEX, RSE_WORLD_MESSAGE_INFO);
+    for (const RS_WorldMessage &message : messages) {
         answer.message.push_back(_getMessageData(message));
     }
 
@@ -1450,28 +1500,10 @@ void RS_WorldRemoteServer::_sessionStop(RBigIndex session_id) {
 void RS_WorldRemoteServer::_sessionFree(
     const std::shared_ptr<RS_WorldRemoteServerSession> &session
 ) {
-    // What the user made stands untouched until it is back, so the world keeps it and stops
-    // stepping it. The freezes are one transaction.
-    RS_WorldCharacterizationNames owned_names =
-        session->getHandle()->getOwnedCharacterizationNames();
-    if (!owned_names.entities.empty()) {
-        session->getHandle()->beginModificationTransaction();
-        for (const std::string &name : owned_names.entities) {
-            session->getHandle()->freezeEntity(name);
-        }
-        session->getHandle()->endModificationTransaction();
-        RS_LOG(
-            _logger,
-            info,
-            "Freezing {} entities of '{}'.",
-            owned_names.entities.size(),
-            session->getUserName()
-        );
-    }
+    // The session releases its user in free, so the account can reconnect once it is gone from
+    // the list.
     session->free();
 
-    // At this point, the account owned entities are frozen and session has been safely freed, now
-    // it can be removed from the list and the user can reconnect and start a new session.
     std::lock_guard lock(_session_mutex);
     for (auto it = _sessions.begin(); it != _sessions.end(); ++it) {
         if (it->session->getId() == session->getId()) {
@@ -1489,84 +1521,6 @@ std::shared_ptr<RS_WorldRemoteServerSession> RS_WorldRemoteServer::_sessionFind(
         if (entry.session->getId() == session_id) return entry.session;
     }
     return {};
-}
-
-void RS_WorldRemoteServer::_worldWatcherStatusThreadFunc() {
-    // Note: The world's own waitForStatusChange cannot see this endpoint stopping, so the wait is
-    // written here over the world's condition with _is_running added to it, and the thread leaves
-    // on its own.
-    RSE_WorldStatus status = _world->getStatusAndStatusInfo().first;
-    while (_is_running) {
-        {
-            std::unique_lock lock(_world->status_mutex);
-            _world->status_cv.wait(lock, [this, status] {
-                return _world->status != status || !_is_running;
-            });
-            if (!_is_running) break;
-            status = _world->status;
-        }
-
-        RS_LOG(_logger, info, "World reached status {}.", enumToString(status));
-
-        RS_WorldRemoteStatus data;
-        data.status = RIndex(status);
-        RS_Bytes payload;
-        RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
-        serializer("status", data);
-
-        std::vector<SessionEntry> sessions;
-        {
-            std::lock_guard lock(_session_mutex);
-            sessions = _sessions;
-        }
-        for (SessionEntry &entry : sessions) {
-            if (!entry.session->isConnected()) continue;
-            _ioPostToSession(
-                entry.session->getId(),
-                [this, payload](const std::shared_ptr<IOConnection> &connection) {
-                    _ioQueueFrame(connection, RSE_WORLD_REMOTE_MESSAGE_TYPE_STATUS, 0, payload);
-                }
-            );
-        }
-
-        // An ended world reports nothing further, so waiting again would never return.
-        if (isWorldEnd(status)) break;
-    }
-}
-
-void RS_WorldRemoteServer::_worldWatcherMessageThreadFunc() {
-    // Note: The log's wait returns on any wake, so stop() wakes it through the log and the thread
-    // leaves on its own.
-    RBigIndex next_index = 0;
-    while (_is_running) {
-        std::vector<RS_WorldMessage> messages = _world->message_log.waitForMessagesFrom(next_index);
-        if (!_is_running || _world->message_log.isClosed()) break;
-        if (messages.empty()) continue;
-        next_index = messages.back().index + 1;
-
-        RS_WorldRemoteHandleMessageResult data;
-        for (const RS_WorldMessage &message : messages) {
-            data.message.push_back(_getMessageData(message));
-        }
-        RS_Bytes payload;
-        RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
-        serializer("message", data);
-
-        std::vector<SessionEntry> sessions;
-        {
-            std::lock_guard lock(_session_mutex);
-            sessions = _sessions;
-        }
-        for (SessionEntry &entry : sessions) {
-            if (!entry.session->isConnected()) continue;
-            _ioPostToSession(
-                entry.session->getId(),
-                [this, payload](const std::shared_ptr<IOConnection> &connection) {
-                    _ioQueueFrame(connection, RSE_WORLD_REMOTE_MESSAGE_TYPE_MESSAGE, 0, payload);
-                }
-            );
-        }
-    }
 }
 
 RS_WorldRemoteHandleMessage RS_WorldRemoteServer::_getMessageData(const RS_WorldMessage &message) {

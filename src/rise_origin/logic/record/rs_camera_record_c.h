@@ -105,11 +105,11 @@ class RSCF_StoreCameraEntityInfoRecord
             auto &ctx = k->ctx;
             auto &r = record.entity_info;
 
-            RIndex gid = ctx.camera_aux_object_key[camera][pixel].entity_gid;
-            r.entity_gid[pixel] = gid;
-            if (gid == RS_WORLD_RSC_COSMIC_BACKGROUND_GID) {
+            RIndex wid = ctx.camera_aux_object_key[camera][pixel].entity_wid;
+            r.entity_gid[pixel] = ctx.entity_gid_of_wid[wid];
+            if (wid == RS_WORLD_RSC_COSMIC_BACKGROUND_WID) {
                 r.entity_type[pixel] = RSE_WORLD_ENTITY_TYPE_COSMIC_BACKGROUND;
-            } else if (gid == RS_WORLD_RSC_FLOOR_GID) {
+            } else if (wid == RS_WORLD_RSC_FLOOR_WID) {
                 r.entity_type[pixel] = RSE_WORLD_ENTITY_TYPE_FLOOR;
             } else {
                 r.entity_type[pixel] = RSE_WORLD_ENTITY_TYPE_STRUCTURE_VOXEL;

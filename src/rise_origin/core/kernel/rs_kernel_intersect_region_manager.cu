@@ -14,14 +14,15 @@ using namespace rise::device;
 namespace rise {
 RS_KernelIntersectRegionManager::RS_KernelIntersectRegionManager(
     RS_KernelManager* kernel_manager,
-    const SupportedRSC& region_rsc
+    const SupportedRSC& region_rsc,
+    RGid gid
 )
     : _kernel_manager(kernel_manager), _rsc(region_rsc) {
     _scoped_device_provider =
         std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
 
     _record_registration =
-        RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_RECORD, getRecordName());
+        RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_RECORD, getRecordName(), gid);
 
     // Resolve the linked structure and rigid body anchor so a bad reference throws during
     // construction without touching the kernel context. A sphere is rotation invariant, so it has
@@ -78,14 +79,6 @@ void RS_KernelIntersectRegionManager::decommit() {
         _kernel_manager->exitKernelDataCriticalZone();
         _is_kernel_data_inited = false;
     }
-}
-
-void RS_KernelIntersectRegionManager::retire() {
-    _record_registration.retire();
-}
-
-void RS_KernelIntersectRegionManager::unretire() {
-    _record_registration.unretire();
 }
 
 void RS_KernelIntersectRegionManager::storeRecorderRecord() {
@@ -170,7 +163,8 @@ void RS_KernelIntersectRegionManager::setIntersectRegionRecord(
     if (_membership_record.step != nullptr) *_membership_record.step = step;
     if (_membership_record.time != nullptr) *_membership_record.time = time;
     for (RSize i = 0; i < size; ++i) {
-        _membership_record.memberships.structure_gid[i] = pairs[offset + i].structure_gid;
+        _membership_record.memberships.structure_gid[i] =
+            _kernel_manager->getKernelIdManager().findEntityGid(pairs[offset + i].structure_wid);
         _membership_record.memberships.closest_relative_position[i] =
             RVec3rf(pairs[offset + i].closest_relative_offset);
     }
@@ -188,7 +182,8 @@ std::string RS_KernelIntersectRegionManager::getRecordRecorderName() const {
     return _rsc.visit([](auto& c) -> std::string { return c.target_recorder_reference; });
 }
 
-RIndex RS_KernelIntersectRegionManager::getRecordGid() const { return _record_registration.gid(); }
+RIndex RS_KernelIntersectRegionManager::getWid() const { return _record_registration.wid(); }
+RGid RS_KernelIntersectRegionManager::getGid() const { return _record_registration.gid(); }
 
 std::string RS_KernelIntersectRegionManager::getStructureName() const {
     if (_rsc.is<RSC_IntersectRegionCuboidRigidBodyLinked>())
@@ -198,21 +193,15 @@ std::string RS_KernelIntersectRegionManager::getStructureName() const {
     return "";
 }
 
-RIndex RS_KernelIntersectRegionManager::getStructureGid() const {
-    return _structure_gid;
-}
-
-const RS_KernelIntersectRegionManager::SupportedRSC&
-RS_KernelIntersectRegionManager::getRSC() const {
-    return _rsc;
-}
+RIndex RS_KernelIntersectRegionManager::getStructureWid() const { return _structure_wid; }
+RGid RS_KernelIntersectRegionManager::getStructureGid() const { return _structure_gid; }
 
 void RS_KernelIntersectRegionManager::_initKernelData() {
     castKernelPtrAndCall(&_kernel_manager->kernel, [&](auto k_ptr) {
         auto& ctx = k_ptr->ctx;
 
         RS_IntersectRegionMem mem;
-        mem.gid = _record_registration.gid();
+        mem.wid = _record_registration.wid();
         _rsc.visit([&](auto& c) {
             using T = std::decay_t<decltype(c)>;
             if constexpr (std::is_same_v<T, RSC_IntersectRegionCuboid>) {
@@ -239,7 +228,7 @@ void RS_KernelIntersectRegionManager::_initKernelData() {
             }
         });
 
-        ctx.host_data->intersect_region_record_layout.add(1, _record_registration.gid());
+        ctx.host_data->intersect_region_record_layout.add(1, _record_registration.wid());
         ctx.intersect_regions.append(mem);
 
         // Context data is modified, needs to update kernel
@@ -256,7 +245,7 @@ void RS_KernelIntersectRegionManager::_initKernelData() {
                     {1},
                     ctx.intersect_regions.size() - 1,
                     ctx.host_data->structure_rigid_body_layout.segmentOffset(
-                        ctx.host_data->structure_rigid_body_layout.find(_structure_gid)
+                        ctx.host_data->structure_rigid_body_layout.find(_structure_wid)
                     )
                 );
             });
@@ -270,7 +259,7 @@ void RS_KernelIntersectRegionManager::_freeKernelData() {
         auto& ctx = k_ptr->ctx;
 
         RIndex index =
-            ctx.host_data->intersect_region_record_layout.find(_record_registration.gid());
+            ctx.host_data->intersect_region_record_layout.find(_record_registration.wid());
         ctx.intersect_regions.erase(index);
         ctx.host_data->intersect_region_record_layout.remove(index);
 
@@ -311,10 +300,12 @@ void RS_KernelIntersectRegionManager::_resolveLinkedRigidBody(
     _rb_anchor = structure_manager.getRigidBodyPositionFromRelativeAnchor(
         body_sid, _rigid_body_sid, relative_anchor
     );
-    auto& body_rsc = structure_manager.getRSC().as<rsc::RSC_StructureVoxel>().bodies[body_sid];
-    _rb_orientation = body_rsc.relative_orientation.inverse() * relative_orientation;
+    _rb_orientation =
+        structure_manager.getBodyRelativeOrientation(body_sid).inverse() * relative_orientation;
 
-    _structure_gid = structure_manager.getEntityGid();
+    _structure_wid = structure_manager.getWid();
+
+    _structure_gid = structure_manager.getGid();
 }
 
 }  // namespace rise

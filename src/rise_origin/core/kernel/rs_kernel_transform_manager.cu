@@ -9,7 +9,8 @@ using namespace std;
 namespace rise {
 RS_KernelTransformManager::RS_KernelTransformManager(
     RS_KernelManager *kernel_manager,
-    const SupportedRSC &transform_rsc
+    const SupportedRSC &transform_rsc,
+    RGid gid
 )
     : _kernel_manager(kernel_manager), _rsc(transform_rsc) {
     const auto &transform = _rsc.as<rsc::RSC_Transform>();
@@ -25,7 +26,9 @@ RS_KernelTransformManager::RS_KernelTransformManager(
             "Structure {} is not registered in the kernel manager", transform.structure_name
         ));
 
-    _structure_gid = it->second->getEntityGid();
+    _structure_wid = it->second->getWid();
+
+    _structure_gid = it->second->getGid();
 
     // Allocate per-manager host and device buffers backing one unified transform
     // signal entry (one translation, rotation, and pivot).
@@ -46,7 +49,7 @@ RS_KernelTransformManager::RS_KernelTransformManager(
     _device_signal_buffer.copyFrom(_host_signal_buffer, _host_signal_buffer.size());
 
     _signal_registration =
-        RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_SIGNAL, transform.name);
+        RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_SIGNAL, transform.name, gid);
 }
 
 void RS_KernelTransformManager::commit() {
@@ -63,14 +66,6 @@ void RS_KernelTransformManager::decommit() {
         _kernel_manager->exitKernelDataCriticalZone();
         _is_kernel_data_inited = false;
     }
-}
-
-void RS_KernelTransformManager::retire() {
-    _signal_registration.retire();
-}
-
-void RS_KernelTransformManager::unretire() {
-    _signal_registration.unretire();
 }
 
 bool RS_KernelTransformManager::hasControllerSignal() { return _is_kernel_data_inited; }
@@ -124,10 +119,6 @@ RS_WorldTransformSignal RS_KernelTransformManager::getControllerSignal(RS_Device
     return {};
 }
 
-const RS_KernelTransformManager::SupportedRSC &RS_KernelTransformManager::getRSC() const {
-    return _rsc;
-}
-
 std::string RS_KernelTransformManager::getSignalName() const {
     return _rsc.as<rsc::RSC_Transform>().name;
 }
@@ -140,31 +131,33 @@ std::string RS_KernelTransformManager::getStructureName() const {
     return _rsc.as<rsc::RSC_Transform>().structure_name;
 }
 
-RIndex RS_KernelTransformManager::getSignalGid() const { return _signal_registration.gid(); }
+RIndex RS_KernelTransformManager::getWid() const { return _signal_registration.wid(); }
+RGid RS_KernelTransformManager::getGid() const { return _signal_registration.gid(); }
 
-RIndex RS_KernelTransformManager::getStructureGid() const { return _structure_gid; }
+RIndex RS_KernelTransformManager::getStructureWid() const { return _structure_wid; }
+RGid RS_KernelTransformManager::getStructureGid() const { return _structure_gid; }
 
 void RS_KernelTransformManager::_initKernelData() {
     castKernelPtrAndCall(&_kernel_manager->kernel, [&](auto k_ptr) {
         auto &ctx = k_ptr->ctx;
 
         // Update host + device layout
-        ctx.host_data->transform_signal_layout.add(1, _structure_gid);
+        ctx.host_data->transform_signal_layout.add(1, _structure_wid);
         ctx.host_data->transform_signal_layout.syncDeviceLayout(ctx.transform_signal_layout);
 
         // Resize device signal vector and publish this manager's unified entry
         ctx.transform_signals.resize({ctx.host_data->transform_signal_layout.capacity()});
         _transform_signal = ctx.host_data->transform_signal_layout.segmentOffset(
-            ctx.host_data->transform_signal_layout.find(_structure_gid)
+            ctx.host_data->transform_signal_layout.find(_structure_wid)
         );
         ctx.transform_signals.writeSlice(&_device_signal, 1, _transform_signal);
 
         // Create transform memory object and add to context vector
         RHandle transform_signal_handle = _transform_signal;
-        logic::RS_TransformMem transform_mem(transform_signal_handle, _structure_gid);
+        logic::RS_TransformMem transform_mem(transform_signal_handle, _structure_wid);
 
         // Add to host layout to track position in vector
-        ctx.host_data->transform_layout.add(1, _structure_gid);
+        ctx.host_data->transform_layout.add(1, _structure_wid);
         ctx.transform_mem.append(transform_mem);
 
         // Context data is modified, needs to update kernel
@@ -178,13 +171,13 @@ void RS_KernelTransformManager::_freeKernelData() {
             auto &ctx = k_ptr->ctx;
 
             // Remove transform memory from vector and layout
-            RIndex transform_mem_index = ctx.host_data->transform_layout.find(_structure_gid);
+            RIndex transform_mem_index = ctx.host_data->transform_layout.find(_structure_wid);
             ctx.transform_mem.erase(transform_mem_index);
             ctx.host_data->transform_layout.remove(transform_mem_index);
 
             // Update transform signal layout
             ctx.host_data->transform_signal_layout.remove(
-                ctx.host_data->transform_signal_layout.find(_structure_gid)
+                ctx.host_data->transform_signal_layout.find(_structure_wid)
             );
 
             // Update device layout

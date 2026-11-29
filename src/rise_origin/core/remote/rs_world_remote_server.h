@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-#include "rise_origin/core/rs_world.h"
+#include "rise_origin/core/common/rs_world_module.h"
 #include "rise_origin/core/rs_world_controller.h"
 #include "rise_origin/core/rs_world_handle.h"
 #include "rise_origin/core/supervisor/rs_world_supervisor.h"
@@ -36,33 +36,37 @@
 namespace rise {
 
 class RS_MemoryProvider;
+class RS_WorldWorker;
 
 /**
  * @brief Serves every connected client the controllers it owns, and reads their control back.
  * @note The server owns every thread of the endpoint. A session owns none, so each member below
  * says which thread runs it.
  */
-class RS_WorldRemoteServer {
+class RS_WorldRemoteServer : public RS_WorldModule<RS_WorldRemoteServer> {
    public:
-    RS_WorldRemoteServer(const rsc::RSC_SimulationRemote &config, RS_MemoryProvider *host_provider);
+    RS_WorldRemoteServer() = default;
 
     RS_WorldRemoteServer(const RS_WorldRemoteServer &) = delete;
     RS_WorldRemoteServer &operator=(const RS_WorldRemoteServer &) = delete;
 
     /*****************************************************************
-     * Life and identity
+     * Life methods
      *****************************************************************/
     /**
-     * @brief Takes the logger, the encryption, the io loops, the pool and the queues.
+     * @brief Takes the settings, the provider, the logger, the encryption, the io loops, the pool
+     *        and the queues.
      * @throws RS_InvalidArgumentException when the certificate or the key cannot be read.
      */
-    void init();
+    void init(const rsc::RSC_SimulationRemote &config, RS_MemoryProvider *host_provider);
 
     /**
-     * @brief Binds the endpoint, takes the world and its supervisor, and starts every thread.
+     * @brief Binds the endpoint, takes the supervisor, registers with it for the world's status
+     *        and messages, and starts every thread.
+     * @param supervisor Admits each client as a user.
      * @throws RS_InvalidArgumentException when the bind address or the port cannot be taken.
      */
-    void start(std::shared_ptr<RS_World> world, std::shared_ptr<RS_WorldSupervisor> supervisor);
+    void start(RS_WorldModuleWeakReference<RS_WorldSupervisor> supervisor);
 
     /**
      * @brief Stops accepting, closes every connection, and ends every session.
@@ -74,23 +78,21 @@ class RS_WorldRemoteServer {
      */
     void free();
 
+    /*****************************************************************
+     * Identity methods
+     *****************************************************************/
     /**
      * @brief Returns how many clients are connected.
      */
     [[nodiscard]] RSize getClientNum() const;
 
-    /*****************************************************************
-     * Control, called by the world thread
-     *****************************************************************/
     /**
-     * @brief Sends this step to every client, then reads their control back.
-     * @details This is the only member the world's own thread calls, and it touches control alone.
-     * No handle call, no answer and no admission runs here.
+     * @brief Returns the id the supervisor knows this server by, once registered.
      */
-    void exchange(RBigFloat time, std::vector<RS_WorldController> &controllers);
+    [[nodiscard]] RIndex getServerId() const;
 
     /*****************************************************************
-     * Called by a session
+     * Session methods
      *****************************************************************/
     /**
      * @brief Runs one task on the control pool.
@@ -144,6 +146,40 @@ class RS_WorldRemoteServer {
      * @brief Returns the characterization a call names, empty when it names none.
      */
     static std::string getHandleRequestRSCName(const RS_WorldRemoteHandleParsedRequest &request);
+
+    /*****************************************************************
+     * Control actions
+     *****************************************************************/
+    /**
+     * @brief Sends this step to every client, reads their control back and delivers the signals
+     *        to the worker.
+     * @details This is the only member a worker reaches, and it touches control alone. No handle
+     * call, no answer and no admission runs here.
+     */
+    void reportControllers(
+        RBigFloat time,
+        std::vector<RS_WorldController> controllers,
+        RS_WorldModuleWeakReference<RS_WorldWorker> worker
+    );
+
+    /*****************************************************************
+     * Delivery actions
+     *****************************************************************/
+    /**
+     * @brief Sends the messages to every client.
+     */
+    void deliverMessages(const std::vector<RS_WorldMessage> &messages);
+
+    /**
+     * @brief Sends the status to every client.
+     */
+    void deliverWorldStatus(RSE_WorldStatus status, const std::string &status_info);
+
+    /**
+     * @brief Answers the tasks of the named user's transaction through its session.
+     */
+    void
+    deliverTransactionResult(const std::string &user_name, const RS_WorldTransactionResult &result);
 
    private:
     /*****************************************************************
@@ -267,11 +303,11 @@ class RS_WorldRemoteServer {
     /// Memory provider every session draws from.
     RS_MemoryProvider *_host_provider = nullptr;
 
-    /// The running world, read directly so a watcher can wait on what it holds.
-    std::shared_ptr<RS_World> _world;
+    /// Admits each client as a user and runs every call a session makes under the user's name.
+    RS_WorldModuleWeakReference<RS_WorldSupervisor> _supervisor;
 
-    /// Admits each client as a user, whose handle its handle calls then run on.
-    std::shared_ptr<RS_WorldSupervisor> _supervisor;
+    /// Id the supervisor gave this server when it registered.
+    RIndex _server_id = RS_NULL_INDEX;
 
     /// Whether the endpoint is serving.
     std::atomic<bool> _is_running{false};
@@ -311,12 +347,6 @@ class RS_WorldRemoteServer {
 
     /// Sends the heartbeats that are due and stops the clients that went silent.
     std::thread _session_check_thread;
-
-    /// Sends every status the world reaches to every client.
-    std::thread _world_watcher_status_thread;
-
-    /// Sends every message the world logs to every client.
-    std::thread _world_watcher_message_thread;
 
     /*****************************************************************
      * IO
@@ -484,19 +514,6 @@ class RS_WorldRemoteServer {
     [[nodiscard]] std::shared_ptr<RS_WorldRemoteServerSession> _sessionFind(
         RBigIndex session_id
     ) const;
-
-    /*****************************************************************
-     * World watcher
-     *****************************************************************/
-    /**
-     * @brief Sends every status the world reaches to every client, until it ends.
-     */
-    void _worldWatcherStatusThreadFunc();
-
-    /**
-     * @brief Sends every message the world logs to every client, until it ends.
-     */
-    void _worldWatcherMessageThreadFunc();
 
     /*****************************************************************
      * Utilities

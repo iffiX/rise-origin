@@ -13,6 +13,15 @@
 namespace rise {
 
 /**
+ * @brief Names a type as itself. A template parameter written through it is not deduced from
+ *        that position.
+ */
+template <typename T>
+struct RS_TypeIdentity {
+    using type = T;
+};
+
+/**
  * @brief Checks if a value is a power of two.
  * @note Can be used at compile time.
  *

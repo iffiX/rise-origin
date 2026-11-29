@@ -48,7 +48,7 @@ class RS_TorqueCompute {
      * @brief Compute function to apply torque signals to rigid bodies.
      *
      * Iterates through all rigid torque memory entries and applies angular
-     * impulses to matching rigid bodies based on structure_gid and
+     * impulses to matching rigid bodies based on structure_wid and
      * rigid_body_sid filters.
      */
     class RSCF_ApplyRigidTorqueSignal
@@ -67,7 +67,7 @@ class RS_TorqueCompute {
                 RBigFloat current_time = k->getDeviceTime();
 
                 // Get rigid body structure gid and sid
-                RIndex rb_structure_gid = RB_G(structure_gid);
+                RIndex rb_structure_wid = RB_G(structure_wid);
                 RIndex rb_sid = RB_G(sid);
 
                 // Iterate through all rigid torque memories
@@ -76,7 +76,7 @@ class RS_TorqueCompute {
                     auto &torque_mem = ctx.torque_rigid[i];
 
                     // Check if this torque applies to this rigid body
-                    if (torque_mem.structure_gid == rb_structure_gid &&
+                    if (torque_mem.structure_wid == rb_structure_wid &&
                         torque_mem.rigid_body_sid == rb_sid) {
                         // Calculate time delta since last application
                         RBigFloat dt = current_time - torque_mem.last_torque_signal_apply_time;

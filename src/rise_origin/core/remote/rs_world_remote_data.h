@@ -214,7 +214,7 @@ struct RS_WorldRemoteHandleResponse {
     RS_Bytes result;
 
     /// Global id of the object a command created, only set by a command that creates one.
-    RIndex created_gid = RS_NULL_INDEX;
+    RGid created_gid = RS_NULL_GID;
 
     /// Name of the object a command created, only set by a command that creates one.
     std::string created_name;
@@ -267,7 +267,7 @@ struct RS_WorldRemoteHandleCharacterizationNameArgument {
  */
 struct RS_WorldRemoteHandleGidArgument {
     /// Global id the call acts on.
-    RIndex gid = RS_NULL_INDEX;
+    RGid gid = RS_NULL_GID;
 
     template <typename Serializer>
     void serialize(Serializer& s) {

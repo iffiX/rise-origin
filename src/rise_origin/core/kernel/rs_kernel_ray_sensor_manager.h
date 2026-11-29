@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "rise_origin/core/kernel/rs_kernel_entity_manager.h"
-#include "rise_origin/core/kernel/rs_kernel_gid_registration.h"
+#include "rise_origin/core/kernel/rs_kernel_id_registration.h"
 #include "rise_origin/core/kernel/rs_kernel_structure_voxel_manager.h"
 #include "rise_origin/core/rs_world_record.h"
 #include "rise_origin/core/rs_world_signal.h"
@@ -35,7 +35,11 @@ class RS_KernelRaySensorManager : public RS_KernelEntityManager {
      *        rigid-body-linked variant, take a reference on the host structure.
      * @throws RS_InvalidCharacterizationException if the characterization does not hold up.
      */
-    RS_KernelRaySensorManager(RS_KernelManager *kernel_manager, const SupportedRSC &ray_sensor_rsc);
+    RS_KernelRaySensorManager(
+        RS_KernelManager *kernel_manager,
+        const SupportedRSC &ray_sensor_rsc,
+        RGid gid
+    );
 
     /**
      * @brief Commit the ray sensor to the kernel context.
@@ -46,16 +50,6 @@ class RS_KernelRaySensorManager : public RS_KernelEntityManager {
      * @brief Decommit the ray sensor from the kernel context.
      */
     void decommit() override;
-
-    /**
-     * @brief Retire the ray sensor's names and structure reference.
-     */
-    void retire() override;
-
-    /**
-     * @brief Unretire the ray sensor's names and structure reference.
-     */
-    void unretire() override;
 
     /**
      * @brief Stop tracing the ray sensor while keeping its last record.
@@ -148,19 +142,14 @@ class RS_KernelRaySensorManager : public RS_KernelEntityManager {
     std::string getSignalControllerName() const;
 
     /**
-     * @brief Global ID of the ray sensor entity.
+     * @brief Worker-local id of the ray sensor entity.
      */
-    RIndex getEntityGid() const;
+    RIndex getWid() const;
 
     /**
-     * @brief Global ID of the recorder record entry.
+     * @brief Gid of the ray sensor entity.
      */
-    RIndex getRecordGid() const;
-
-    /**
-     * @brief Global ID of the controller signal entry.
-     */
-    RIndex getSignalGid() const;
+    RGid getGid() const;
 
     /**
      * @brief Linked structure name for rigid-body-linked ray sensors; empty for free.
@@ -170,23 +159,22 @@ class RS_KernelRaySensorManager : public RS_KernelEntityManager {
     /**
      * @brief Linked structure gid for rigid-body-linked ray sensors; RS_NULL_INDEX for free.
      */
-    RIndex getStructureGid() const;
+    RIndex getStructureWid() const;
 
     /**
-     * @brief Read-only access to the active ray sensor characterization.
+     * @brief Gid of the structure this is built on.
      */
-    [[nodiscard]] const SupportedRSC &getRSC() const;
+    RGid getStructureGid() const;
 
    private:
     RS_KernelManager *_kernel_manager = nullptr;
     std::unique_ptr<RS_MemoryScopedProvider> _scoped_device_provider;
 
-    RS_KernelGidRegistration _entity_registration;
-    RS_KernelGidRegistration _record_registration;
-    RS_KernelGidRegistration _signal_registration;
+    RS_KernelIdRegistration _entity_registration;
 
     /// Gid of the structure the sensor is mounted on, RS_NULL_INDEX for a free sensor.
-    RIndex _structure_gid = RS_NULL_INDEX;
+    RIndex _structure_wid = RS_NULL_INDEX;
+    RGid _structure_gid = RS_NULL_GID;
 
     bool _is_kernel_data_inited = false;
 

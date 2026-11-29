@@ -94,7 +94,7 @@ def test_handle_finds_an_entity_by_name_and_gid():
     engine, handle = _make_handle("finding")
     try:
         gid = handle.find_entity_gid("cube")
-        assert gid != rs.RS_NULL_INDEX
+        assert gid != rs.RS_NULL_GID
         assert handle.find_entity_name(gid) == "cube"
         assert handle.find_entity("cube") is not None
     finally:
@@ -121,7 +121,7 @@ def test_an_added_entity_lands_in_the_world():
         task = handle.add_entity(_make_voxel("added", 0.05))
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-        assert handle.find_entity_gid("added") != rs.RS_NULL_INDEX
+        assert handle.find_entity_gid("added") != rs.RS_NULL_GID
         assert "added" in list(handle.get_world_characterization_names().entities)
     finally:
         engine.stop()
@@ -145,6 +145,40 @@ def test_adding_a_taken_name_fails_its_task():
         task = handle.add_entity(_make_voxel("cube", 0.05))
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_FAIL
+    finally:
+        engine.stop()
+
+
+def test_a_floor_and_a_cosmic_background_get_gids():
+    engine, handle = _make_handle("singletons")
+    try:
+        floor = handle.add_entity(
+            rs.RSC_EntityVariant(rsc.entity.FloorFlat("floor", material_reference="m"))
+        )
+        sky = handle.add_entity(rs.RSC_EntityVariant(rsc.entity.CosmicBackgroundGradient("sky")))
+        for task, name in ((floor, "floor"), (sky, "sky")):
+            task.wait()
+            assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+            created = task.get().value
+            assert isinstance(created, rs.RS_WorldTaskDataCreated)
+            assert created.gid != rs.RS_NULL_GID
+            assert handle.find_entity_gid(name) == created.gid
+            assert handle.find_entity_name(created.gid) == name
+    finally:
+        engine.stop()
+
+
+def test_an_updated_essence_keeps_its_gid():
+    engine, handle = _make_handle("update_keeps_gid")
+    try:
+        handle.add_essence(rs.RSC_EssenceVariant(rsc.essence.Material("m2"))).wait()
+        gid = handle.find_essence_gid("m2")
+        assert gid != rs.RS_NULL_GID
+        task = handle.update_essence("m2", rs.RSC_EssenceVariant(rsc.essence.Material("m2")))
+        task.wait()
+        assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+        assert task.get().value.gid == gid
+        assert handle.find_essence_gid("m2") == gid
     finally:
         engine.stop()
 

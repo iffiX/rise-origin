@@ -16,18 +16,15 @@ using namespace rise::device;
 namespace rise {
 RS_KernelCameraPerspectiveManager::RS_KernelCameraPerspectiveManager(
     RS_KernelManager* kernel_manager,
-    const SupportedRSC& camera_rsc
+    const SupportedRSC& camera_rsc,
+    RGid gid
 )
     : _kernel_manager(kernel_manager), _rsc(camera_rsc) {
     _scoped_device_provider =
         std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
     auto entity_name = _rsc.visit([](auto& c) -> std::string { return c.name; });
     _entity_registration =
-        RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_ENTITY, entity_name);
-    _record_registration =
-        RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_RECORD, entity_name + ":record");
-    _signal_registration =
-        RS_KernelGidRegistration(_kernel_manager, RSE_KERNEL_GID_SIGNAL, entity_name + ":signal");
+        RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_ENTITY, entity_name, gid);
 
     auto memory_provider = _scoped_device_provider.get();
     auto buffer_frame_num = _kernel_manager->getKernelRecordBufferFrameNum();
@@ -58,10 +55,9 @@ RS_KernelCameraPerspectiveManager::RS_KernelCameraPerspectiveManager(
         _camera_rb_position = structure_manager.getRigidBodyPositionFromRelativeAnchor(
             perspective.body_sid, rigid_body_sid, perspective.relative_anchor
         );
-        auto& body_rsc =
-            structure_manager.getRSC().as<rsc::RSC_StructureVoxel>().bodies[perspective.body_sid];
         _camera_rb_orientation =
-            body_rsc.relative_orientation.inverse() * perspective.relative_orientation;
+            structure_manager.getBodyRelativeOrientation(perspective.body_sid).inverse() *
+            perspective.relative_orientation;
         pixel_num = perspective.image_width * perspective.image_height;
         _width = perspective.image_width;
         _height = perspective.image_height;
@@ -73,7 +69,8 @@ RS_KernelCameraPerspectiveManager::RS_KernelCameraPerspectiveManager(
         );
 
         // Reference the structure so it cannot be removed while this camera is alive.
-        _structure_gid = structure_manager.getEntityGid();
+        _structure_wid = structure_manager.getWid();
+        _structure_gid = structure_manager.getGid();
     } else {
         auto& perspective = _rsc.as<RSC_CameraPerspectiveFree>();
         _camera_origin_position = perspective.origin_position;
@@ -208,18 +205,6 @@ void RS_KernelCameraPerspectiveManager::decommit() {
         _kernel_manager->exitKernelDataCriticalZone();
         _is_kernel_data_inited = false;
     }
-}
-
-void RS_KernelCameraPerspectiveManager::retire() {
-    _entity_registration.retire();
-    _record_registration.retire();
-    _signal_registration.retire();
-}
-
-void RS_KernelCameraPerspectiveManager::unretire() {
-    _entity_registration.unretire();
-    _record_registration.unretire();
-    _signal_registration.unretire();
 }
 
 void RS_KernelCameraPerspectiveManager::freeze() {
@@ -357,31 +342,22 @@ std::string RS_KernelCameraPerspectiveManager::getSignalControllerName() const {
     return _rsc.visit([](auto& c) -> std::string { return c.signal->source_controller_reference; });
 }
 
-RIndex RS_KernelCameraPerspectiveManager::getEntityGid() const {
-    return _entity_registration.gid();
-}
-
-RIndex RS_KernelCameraPerspectiveManager::getRecordGid() const {
-    return _record_registration.gid();
-}
-
-RIndex RS_KernelCameraPerspectiveManager::getSignalGid() const {
-    return _signal_registration.gid();
-}
+RIndex RS_KernelCameraPerspectiveManager::getWid() const { return _entity_registration.wid(); }
+RGid RS_KernelCameraPerspectiveManager::getGid() const { return _entity_registration.gid(); }
 
 std::string RS_KernelCameraPerspectiveManager::getStructureName() const {
     if (!_rsc.is<RSC_CameraPerspectiveRigidBodyLinked>()) return "";
     return _rsc.as<RSC_CameraPerspectiveRigidBodyLinked>().structure_name;
 }
 
-RIndex RS_KernelCameraPerspectiveManager::getStructureGid() const {
+RIndex RS_KernelCameraPerspectiveManager::getStructureWid() const {
     if (!_rsc.is<RSC_CameraPerspectiveRigidBodyLinked>()) return RS_NULL_INDEX;
-    return _structure_gid;
+    return _structure_wid;
 }
 
-const RS_KernelCameraPerspectiveManager::SupportedRSC&
-RS_KernelCameraPerspectiveManager::getRSC() const {
-    return _rsc;
+RGid RS_KernelCameraPerspectiveManager::getStructureGid() const {
+    if (!_rsc.is<RSC_CameraPerspectiveRigidBodyLinked>()) return RS_NULL_GID;
+    return _structure_gid;
 }
 
 void RS_KernelCameraPerspectiveManager::_initKernelData() {
@@ -394,7 +370,7 @@ void RS_KernelCameraPerspectiveManager::_initKernelData() {
         using CameraMemType = RS_CameraMem<ContextType::FloatMemAccuracy>;
 
         CameraMemType camera;
-        camera.gid = _entity_registration.gid();
+        camera.wid = _entity_registration.wid();
         RS_CameraStateUnion state{0};
 
         const rsc::RSC_CameraPerspectiveBase* perspective_base = nullptr;
@@ -454,29 +430,29 @@ void RS_KernelCameraPerspectiveManager::_initKernelData() {
         RSize pixel_count = camera.image_width * camera.image_height;
 
         // The mono camera occupies sub-camera index 0 of its entity's segment gid block.
-        RIndex segment_gid = makeCameraSegmentGid(_entity_registration.gid(), 0);
+        RIndex segment_wid = makeCameraSegmentWid(_entity_registration.wid(), 0);
 
         // Update host layout
-        ctx.host_data->camera_layout.add(1, segment_gid);
-        ctx.host_data->camera_info_ray_layout.add(pixel_count, segment_gid);
+        ctx.host_data->camera_layout.add(1, segment_wid);
+        ctx.host_data->camera_info_ray_layout.add(pixel_count, segment_wid);
         ctx.host_data->camera_rgb_ray_layout.add(
-            pixel_count * camera.samples_per_pixel, segment_gid
+            pixel_count * camera.samples_per_pixel, segment_wid
         );
-        ctx.host_data->camera_record_layout.add(1, segment_gid);
-        ctx.host_data->camera_rgb_record_layout.add(pixel_count, segment_gid);
+        ctx.host_data->camera_record_layout.add(1, segment_wid);
+        ctx.host_data->camera_rgb_record_layout.add(pixel_count, segment_wid);
         ctx.host_data->camera_depth_record_layout.add(
-            record_rsc.has_depth ? pixel_count : 0, segment_gid
+            record_rsc.has_depth ? pixel_count : 0, segment_wid
         );
         ctx.host_data->camera_normal_record_layout.add(
-            record_rsc.has_normal ? pixel_count : 0, segment_gid
+            record_rsc.has_normal ? pixel_count : 0, segment_wid
         );
         ctx.host_data->camera_motion_record_layout.add(
-            record_rsc.has_motion ? pixel_count : 0, segment_gid
+            record_rsc.has_motion ? pixel_count : 0, segment_wid
         );
         ctx.host_data->camera_entity_info_record_layout.add(
-            record_rsc.has_entity_info ? pixel_count : 0, segment_gid
+            record_rsc.has_entity_info ? pixel_count : 0, segment_wid
         );
-        ctx.host_data->camera_state_record_layout.add(1, segment_gid);
+        ctx.host_data->camera_state_record_layout.add(1, segment_wid);
 
         // Update device layout
         ctx.host_data->camera_layout.syncDeviceLayout(ctx.camera_layout);
@@ -566,7 +542,7 @@ void RS_KernelCameraPerspectiveManager::_initKernelData() {
                     {1},
                     ctx.cameras.size() - 1,
                     ctx.host_data->structure_rigid_body_layout.segmentOffset(
-                        ctx.host_data->structure_rigid_body_layout.find(_structure_gid)
+                        ctx.host_data->structure_rigid_body_layout.find(_structure_wid)
                     )
                 );
             });
@@ -584,8 +560,8 @@ void RS_KernelCameraPerspectiveManager::_freeKernelData() {
         _kernel_manager->getDeviceProvider()->sync();
 
         // Remove data from device
-        RIndex segment_gid = makeCameraSegmentGid(_entity_registration.gid(), 0);
-        RIndex camera_index = ctx.host_data->camera_layout.find(segment_gid);
+        RIndex segment_wid = makeCameraSegmentWid(_entity_registration.wid(), 0);
+        RIndex camera_index = ctx.host_data->camera_layout.find(segment_wid);
         ctx.cameras.erase(camera_index);
         ctx.camera_records.erase(camera_index);
         ctx.camera_recorder_buffers.erase(camera_index);
@@ -628,33 +604,33 @@ void RS_KernelCameraPerspectiveManager::_freeKernelData() {
         ctx.camera_next_denoiser_variance.erase(camera_index);
 
         // Update host layout
-        ctx.host_data->camera_layout.remove(ctx.host_data->camera_layout.find(segment_gid));
+        ctx.host_data->camera_layout.remove(ctx.host_data->camera_layout.find(segment_wid));
         ctx.host_data->camera_info_ray_layout.remove(
-            ctx.host_data->camera_info_ray_layout.find(segment_gid)
+            ctx.host_data->camera_info_ray_layout.find(segment_wid)
         );
         ctx.host_data->camera_rgb_ray_layout.remove(
-            ctx.host_data->camera_rgb_ray_layout.find(segment_gid)
+            ctx.host_data->camera_rgb_ray_layout.find(segment_wid)
         );
         ctx.host_data->camera_record_layout.remove(
-            ctx.host_data->camera_record_layout.find(segment_gid)
+            ctx.host_data->camera_record_layout.find(segment_wid)
         );
         ctx.host_data->camera_rgb_record_layout.remove(
-            ctx.host_data->camera_rgb_record_layout.find(segment_gid)
+            ctx.host_data->camera_rgb_record_layout.find(segment_wid)
         );
         ctx.host_data->camera_depth_record_layout.remove(
-            ctx.host_data->camera_depth_record_layout.find(segment_gid)
+            ctx.host_data->camera_depth_record_layout.find(segment_wid)
         );
         ctx.host_data->camera_normal_record_layout.remove(
-            ctx.host_data->camera_normal_record_layout.find(segment_gid)
+            ctx.host_data->camera_normal_record_layout.find(segment_wid)
         );
         ctx.host_data->camera_motion_record_layout.remove(
-            ctx.host_data->camera_motion_record_layout.find(segment_gid)
+            ctx.host_data->camera_motion_record_layout.find(segment_wid)
         );
         ctx.host_data->camera_entity_info_record_layout.remove(
-            ctx.host_data->camera_entity_info_record_layout.find(segment_gid)
+            ctx.host_data->camera_entity_info_record_layout.find(segment_wid)
         );
         ctx.host_data->camera_state_record_layout.remove(
-            ctx.host_data->camera_state_record_layout.find(segment_gid)
+            ctx.host_data->camera_state_record_layout.find(segment_wid)
         );
 
         // Update device layout
@@ -699,11 +675,11 @@ void RS_KernelCameraPerspectiveManager::_initKernelSignalData() {
     castKernelPtrAndCall(&_kernel_manager->kernel, [&](auto k_ptr) {
         auto& ctx = k_ptr->ctx;
 
-        ctx.host_data->camera_signal_layout.add(1, _entity_registration.gid());
+        ctx.host_data->camera_signal_layout.add(1, _entity_registration.wid());
         ctx.host_data->camera_signal_layout.syncDeviceLayout(ctx.camera_signal_layout);
         ctx.camera_signals.resize({ctx.host_data->camera_signal_layout.capacity()});
         _camera_signal = ctx.host_data->camera_signal_layout.segmentOffset(
-            ctx.host_data->camera_signal_layout.find(_entity_registration.gid())
+            ctx.host_data->camera_signal_layout.find(_entity_registration.wid())
         );
         RS_CameraSignalMem signal_mem;
         signal_mem.type = RSE_CAMERA_SIGNAL_PERSPECTIVE;
@@ -719,7 +695,7 @@ void RS_KernelCameraPerspectiveManager::_freeKernelSignalData() {
     castKernelPtrAndCall(&_kernel_manager->kernel, [&](auto k_ptr) {
         auto& ctx = k_ptr->ctx;
 
-        RIndex signal_index = ctx.host_data->camera_signal_layout.find(_entity_registration.gid());
+        RIndex signal_index = ctx.host_data->camera_signal_layout.find(_entity_registration.wid());
         ctx.host_data->camera_signal_layout.remove(signal_index);
         ctx.host_data->camera_signal_layout.syncDeviceLayout(ctx.camera_signal_layout);
         ctx.camera_signals.resize({ctx.host_data->camera_signal_layout.capacity()});
@@ -739,35 +715,35 @@ void RS_KernelCameraPerspectiveManager::_freezeKernelData(bool is_freeze) {
         // Toggle every camera layout so render launches skip the camera while frozen; the
         // current canvas is never cleared or retraced, so it holds the last frame.
         bool is_active = !is_freeze;
-        RIndex segment_gid = makeCameraSegmentGid(_entity_registration.gid(), 0);
-        RIndex camera_index = ctx.host_data->camera_layout.find(segment_gid);
+        RIndex segment_wid = makeCameraSegmentWid(_entity_registration.wid(), 0);
+        RIndex camera_index = ctx.host_data->camera_layout.find(segment_wid);
         ctx.host_data->camera_layout.setSegmentIsActive(camera_index, is_active);
         ctx.host_data->camera_info_ray_layout.setSegmentIsActive(
-            ctx.host_data->camera_info_ray_layout.find(segment_gid), is_active
+            ctx.host_data->camera_info_ray_layout.find(segment_wid), is_active
         );
         ctx.host_data->camera_rgb_ray_layout.setSegmentIsActive(
-            ctx.host_data->camera_rgb_ray_layout.find(segment_gid), is_active
+            ctx.host_data->camera_rgb_ray_layout.find(segment_wid), is_active
         );
         ctx.host_data->camera_record_layout.setSegmentIsActive(
-            ctx.host_data->camera_record_layout.find(segment_gid), is_active
+            ctx.host_data->camera_record_layout.find(segment_wid), is_active
         );
         ctx.host_data->camera_rgb_record_layout.setSegmentIsActive(
-            ctx.host_data->camera_rgb_record_layout.find(segment_gid), is_active
+            ctx.host_data->camera_rgb_record_layout.find(segment_wid), is_active
         );
         ctx.host_data->camera_depth_record_layout.setSegmentIsActive(
-            ctx.host_data->camera_depth_record_layout.find(segment_gid), is_active
+            ctx.host_data->camera_depth_record_layout.find(segment_wid), is_active
         );
         ctx.host_data->camera_normal_record_layout.setSegmentIsActive(
-            ctx.host_data->camera_normal_record_layout.find(segment_gid), is_active
+            ctx.host_data->camera_normal_record_layout.find(segment_wid), is_active
         );
         ctx.host_data->camera_motion_record_layout.setSegmentIsActive(
-            ctx.host_data->camera_motion_record_layout.find(segment_gid), is_active
+            ctx.host_data->camera_motion_record_layout.find(segment_wid), is_active
         );
         ctx.host_data->camera_entity_info_record_layout.setSegmentIsActive(
-            ctx.host_data->camera_entity_info_record_layout.find(segment_gid), is_active
+            ctx.host_data->camera_entity_info_record_layout.find(segment_wid), is_active
         );
         ctx.host_data->camera_state_record_layout.setSegmentIsActive(
-            ctx.host_data->camera_state_record_layout.find(segment_gid), is_active
+            ctx.host_data->camera_state_record_layout.find(segment_wid), is_active
         );
 
         ctx.host_data->camera_layout.syncDeviceLayout(ctx.camera_layout);
@@ -789,7 +765,7 @@ void RS_KernelCameraPerspectiveManager::_freezeKernelData(bool is_freeze) {
 
         if (hasControllerSignal()) {
             ctx.host_data->camera_signal_layout.setSegmentIsActive(
-                ctx.host_data->camera_signal_layout.find(_entity_registration.gid()), is_active
+                ctx.host_data->camera_signal_layout.find(_entity_registration.wid()), is_active
             );
             ctx.host_data->camera_signal_layout.syncDeviceLayout(ctx.camera_signal_layout);
         }

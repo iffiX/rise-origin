@@ -5,8 +5,8 @@
 #define RS_MATERIAL_M_H
 
 #include "refl.hpp"
-#include "rise_origin/utils/rs_def.h"
 #include "rise_origin/utils/math/rs_float.h"
+#include "rise_origin/utils/rs_def.h"
 
 namespace rise {
 

@@ -67,11 +67,8 @@ class RS_WorldSessionDatabase {
     /**
      * @brief Set ownership of a characterization.
      */
-    void setOwner(
-        RSE_WorldRSCType type,
-        const std::string &rsc_name,
-        const std::string &component_name
-    );
+    void
+    setOwner(RSE_WorldRSCType type, const std::string &rsc_name, const std::string &component_name);
 
     /**
      * @brief Remove the component's ownership of a characterization.
@@ -81,8 +78,7 @@ class RS_WorldSessionDatabase {
     /**
      * @brief Returns the component owning a characterization, empty when nobody is.
      */
-    [[nodiscard]] std::string
-    findOwner(RSE_WorldRSCType type, const std::string &rsc_name) const;
+    [[nodiscard]] std::string findOwner(RSE_WorldRSCType type, const std::string &rsc_name) const;
 
     /**
      * @brief Returns everything a component owns, empty when it owns nothing.

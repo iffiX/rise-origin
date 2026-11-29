@@ -18,9 +18,10 @@ namespace rise {
 
 RS_KernelCosmicBackgroundManager::RS_KernelCosmicBackgroundManager(
     RS_KernelManager* kernel_manager,
-    const SupportedRSC& cosmic_rsc
+    const SupportedRSC& cosmic_rsc,
+    RGid gid
 )
-    : _kernel_manager(kernel_manager), _rsc(cosmic_rsc) {
+    : _kernel_manager(kernel_manager), _gid(gid), _rsc(cosmic_rsc) {
     // Reference the Uniform background's texture so it cannot be removed while alive.
     if (_rsc.is<RSC_CosmicBackgroundUniform>()) {
         auto& uniform = _rsc.as<RSC_CosmicBackgroundUniform>();
@@ -80,9 +81,10 @@ void RS_KernelCosmicBackgroundManager::unfreeze() { _is_frozen = false; }
 
 bool RS_KernelCosmicBackgroundManager::isFrozen() const { return _is_frozen; }
 
-const RS_KernelCosmicBackgroundManager::SupportedRSC&
-RS_KernelCosmicBackgroundManager::getRSC() const {
-    return _rsc;
+RGid RS_KernelCosmicBackgroundManager::getGid() const { return _gid; }
+
+std::string RS_KernelCosmicBackgroundManager::getEntityName() const {
+    return _rsc.visit([](auto& c) -> std::string { return c.name; });
 }
 
 void RS_KernelCosmicBackgroundManager::_updateKernelData() {

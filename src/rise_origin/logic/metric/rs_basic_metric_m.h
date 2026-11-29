@@ -4,9 +4,9 @@
 #ifndef RS_BASIC_METRIC_M_H
 #define RS_BASIC_METRIC_M_H
 
-#include "rise_origin/utils/rs_def.h"
 #include "rise_origin/utils/math/rs_quat.h"
 #include "rise_origin/utils/math/rs_vec.h"
+#include "rise_origin/utils/rs_def.h"
 
 namespace rise {
 

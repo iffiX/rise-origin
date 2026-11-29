@@ -4,11 +4,17 @@
 #include "rs_world_supervisor.h"
 
 #include <algorithm>
+#include <chrono>
+#include <map>
 #include <set>
+#include <tuple>
 #include <utility>
 
-#include "rise_origin/core/io/rs_io_manager.h"
-#include "rise_origin/core/kernel/rs_kernel_manager.h"
+#include "rise_origin/core/local/rs_world_local_server.h"
+#include "rise_origin/core/remote/rs_world_remote_server.h"
+#include "rise_origin/core/service/rs_world_service_characterization_store.h"
+#include "rise_origin/core/service/rs_world_service_id_generator.h"
+#include "rise_origin/core/worker/rs_world_worker.h"
 #include "rise_origin/utils/rs_conf.h"
 #include "rise_origin/utils/rs_exception.h"
 #include "rise_origin/utils/string/rs_format.h"
@@ -17,83 +23,318 @@ using namespace rise::rsc;
 
 namespace rise {
 
-RS_WorldSupervisor::RS_WorldSupervisor(
-    std::shared_ptr<RS_World> world,
-    const RSC_SimulationUserAuthenticationConstant &authentication
-)
-    : _world(std::move(world)), _database(authentication) {
-    _participants = {_world->kernel_manager.get(), _world->io_manager.get()};
+/*****************************************************************
+ * Life methods
+ *****************************************************************/
+void RS_WorldSupervisor::init(const RSC_SimulationUserAuthenticationConstant &authentication) {
+    if (logging::get("root")) _logger = logging::get("root")->clone("world supervisor");
+    _validator = std::make_unique<RS_RSCValidator>();
+    _database = std::make_unique<RS_WorldSupervisorDatabase>(authentication);
+    _message_log = std::make_unique<RS_WorldMessageLog>();
 }
 
-RS_WorldSupervisor::~RS_WorldSupervisor() { stop(); }
-
-/*****************************************************************
- * Life
- *****************************************************************/
-void RS_WorldSupervisor::start() {
+void RS_WorldSupervisor::start(
+    RS_WorldModuleWeakReference<RS_WorldServiceIdGenerator> id_generator,
+    RS_WorldModuleWeakReference<RS_WorldServiceCharacterizationStore> characterization_store
+) {
     {
         std::lock_guard lock(_transaction_mutex);
-        if (_is_started) return;
+        _id_generator = std::move(id_generator);
+        _characterization_store = std::move(characterization_store);
         _is_started = true;
-        for (RSize i = 0; i < _participants.size(); ++i) {
-            _monitor_threads.push_back(
-                std::make_unique<std::thread>(&RS_WorldSupervisor::_monitorThreadFunc, this, i)
-            );
-        }
     }
     _transaction_cv.notify_all();
 }
 
 void RS_WorldSupervisor::stop() {
-    if (_monitor_threads.empty()) return;
-    // The kernel manager closes itself when the world ends, and its monitor rolls back everything
-    // in flight before leaving, so the other participants are closed only after it.
-    _monitor_threads[0]->join();
-    for (RSize i = 1; i < _monitor_threads.size(); ++i) {
-        _participants[i]->closeTransactions();
-        _monitor_threads[i]->join();
+    // Everything still waiting is refused the way the kernel closing refuses it, so a stop before
+    // the world ended leaves no task unanswered.
+    std::vector<SubmittedTransaction> finished;
+    {
+        std::lock_guard lock(_transaction_mutex);
+        if (!_is_started) return;
+        _is_started = false;
+        _is_stopped = true;
+        for (auto &[id, transaction] : _in_flight_transactions) {
+            _refuseTransaction(transaction, RS_NULL_INDEX, "world has terminated");
+            _lock_table.releaseRows(transaction.id);
+            finished.push_back(std::move(transaction));
+        }
+        _in_flight_transactions.clear();
+        for (auto &transaction : _suspended_transactions) {
+            _refuseTransaction(transaction, RS_NULL_INDEX, "world has terminated");
+            _lock_table.cancelWaitingRows(transaction.id);
+            finished.push_back(std::move(transaction));
+        }
+        _suspended_transactions.clear();
     }
-    _monitor_threads.clear();
+    _transaction_cv.notify_all();
+    for (auto &transaction : finished) _deliverTransactionResult(transaction);
+    if (_message_log) _message_log->close();
+}
+
+void RS_WorldSupervisor::free() {
+    {
+        std::lock_guard lock(_worker_mutex);
+        _workers.clear();
+        _unassigned_world.reset();
+    }
+    {
+        std::lock_guard lock(_server_mutex);
+        _local_server.reset();
+        _remote_servers.clear();
+    }
+    {
+        std::lock_guard lock(_admitted_user_mutex);
+        _admitted_users.clear();
+    }
+    {
+        std::lock_guard lock(_transaction_mutex);
+        _suspended_transactions.clear();
+        _in_flight_transactions.clear();
+        _lock_table = RS_WorldSupervisorLockTable();
+        _id_generator.reset();
+        _characterization_store.reset();
+    }
+    _message_log.reset();
+    _database.reset();
+    _validator.reset();
+}
+
+void RS_WorldSupervisor::loadWorld(const RSC_World &world) {
+    _database->setWorldName(world.name);
+    _database->setSimulation(*world.simulation);
+    std::lock_guard lock(_worker_mutex);
+    _unassigned_world = std::make_unique<RSC_World>(world);
 }
 
 /*****************************************************************
- * Users
+ * Registration actions
  *****************************************************************/
+void RS_WorldSupervisor::registerWorker(
+    RIndex worker_id,
+    RS_WorldModuleWeakReference<RS_WorldWorker> worker,
+    const RS_WorldWorkerConfig &config
+) {
+    std::unique_ptr<RSC_World> world;
+    {
+        std::lock_guard lock(_worker_mutex);
+        Worker &entry = _workers[worker_id];
+        entry.worker = worker;
+        entry.name = config.name;
+        entry.state = RSE_WORLD_WORKER_UNSYNCED;
+        world = std::move(_unassigned_world);
+    }
+
+    // The loaded world goes through the same preparation as a transaction, so its names, gids and
+    // dependencies reach the database the same way.
+    RS_WorldTransaction loaded_transaction;
+    if (world) {
+        auto &commands = loaded_transaction.commands;
+        for (auto &resource : world->resources) {
+            commands.push_back({RSE_WORLD_COMMAND_ADD_RESOURCE, RS_Any(resource)});
+        }
+        for (auto &essence : world->essences) {
+            commands.push_back({RSE_WORLD_COMMAND_ADD_ESSENCE, RS_Any(essence)});
+        }
+        for (auto &entity : world->entities) {
+            commands.push_back({RSE_WORLD_COMMAND_ADD_ENTITY, RS_Any(entity)});
+        }
+        for (auto &record : world->records) {
+            commands.push_back({RSE_WORLD_COMMAND_ADD_RECORD, RS_Any(record)});
+        }
+        for (auto &signal : world->signals) {
+            commands.push_back({RSE_WORLD_COMMAND_ADD_SIGNAL, RS_Any(signal)});
+        }
+        if (world->simulation->runtime.is_save_record) {
+            for (auto &recorder : world->recorders) {
+                commands.push_back({RSE_WORLD_COMMAND_ADD_RECORDER, RS_Any(recorder)});
+            }
+        }
+        for (auto &controller : world->controllers) {
+            commands.push_back({RSE_WORLD_COMMAND_ADD_CONTROLLER, RS_Any(controller)});
+        }
+    }
+    SubmittedTransaction loaded =
+        _prepareTransaction(RS_WORLD_ROOT_USER, std::move(loaded_transaction));
+    try {
+        _assignTransactionCommandGids(loaded);
+    } catch (const RS_CommunicationException &) {
+        _endWorker(worker_id, RSE_WORLD_END_TERMINATED, "id generator is gone");
+        return;
+    }
+
+    RS_WorldWorkerSync sync;
+    sync.time = 0;
+    sync.is_paused = config.simulation.runtime.is_paused_on_start;
+    for (const SubmittedCommand &command : loaded.commands) {
+        sync.commands.push_back(command.command);
+    }
+
+    RS_WorldWorkerSyncResult result;
+    try {
+        result = RS_MODULE_SYNC(worker, sync, sync);
+    } catch (const RS_CommunicationException &) {
+        _endWorker(worker_id, RSE_WORLD_END_TERMINATED, "worker is gone");
+        return;
+    }
+    if (!result.is_success) {
+        _postMessage(RSE_WORLD_MESSAGE_ERROR, result.reason);
+        _endWorker(worker_id, RSE_WORLD_END_FAILED_WITH_INVALID_CONFIG, result.reason);
+        return;
+    }
+
+    // The loaded commands are answered like a committed transaction's, so the database records
+    // their gids the same way.
+    for (RIndex i = 0; i < RIndex(loaded.commands.size()) && i < RIndex(result.reports.size());
+         ++i) {
+        SubmittedCommand &command = loaded.commands[i];
+        const RGid gid = command.command.gid;
+        command.result =
+            gid == RS_NULL_GID
+                ? RS_WorldTaskData(RS_WorldTaskDataSuccess{})
+                : RS_WorldTaskData(RS_WorldTaskDataCreated{gid, result.reports[i].rsc_name.name});
+    }
+    std::vector<SubmittedTransaction> finished;
+    {
+        std::lock_guard lock(_transaction_mutex);
+        _writeTransactionToDatabase(loaded);
+    }
+    {
+        std::lock_guard lock(_worker_mutex);
+        _workers[worker_id].state = RSE_WORLD_WORKER_SYNCED;
+    }
+    _pushRouteOfController();
+    {
+        std::lock_guard lock(_transaction_mutex);
+        _retrySuspendedTransactions(finished);
+    }
+    for (auto &transaction : finished) _deliverTransactionResult(transaction);
+}
+
+void RS_WorldSupervisor::registerLocalServer(
+    RS_WorldModuleWeakReference<RS_WorldLocalServer> server
+) {
+    std::lock_guard lock(_server_mutex);
+    _local_server = std::move(server);
+}
+
+RIndex RS_WorldSupervisor::registerRemoteServer(
+    RS_WorldModuleWeakReference<RS_WorldRemoteServer> server
+) {
+    std::lock_guard lock(_server_mutex);
+    _remote_servers.push_back(std::move(server));
+    return RIndex(_remote_servers.size() - 1);
+}
+
+/*****************************************************************
+ * Admission actions
+ *****************************************************************/
+RS_WorldUserAdmission RS_WorldSupervisor::admitUser(
+    const std::string &user_name,
+    const std::string &password,
+    RSE_WorldServerType server_type,
+    RIndex server_id
+) {
+    RS_WorldUserAdmission admission;
+    if (user_name == RS_WORLD_ROOT_USER) {
+        if (server_type != RSE_WORLD_SERVER_LOCAL) {
+            admission.reason = "The root user is the world's own and cannot be connected as";
+            return admission;
+        }
+        admission.user_type = RSE_WORLD_USER_TYPE_ADMINISTRATOR;
+    } else {
+        try {
+            admission.user_type = _database->authenticate(user_name, password);
+        } catch (const RS_InvalidAccessException &error) {
+            admission.reason = error.what();
+            return admission;
+        }
+    }
+    {
+        std::lock_guard lock(_admitted_user_mutex);
+        if (_admitted_users.count(user_name) > 0) {
+            admission.reason = format("User '{}' is already admitted", user_name);
+            return admission;
+        }
+        _admitted_users[user_name] = AdmittedUser{admission.user_type, server_type, server_id};
+    }
+    admission.is_admitted = true;
+    _pushRouteOfController();
+
+    // What the world logged and reached before the user came goes back with the admission.
+    if (_message_log) admission.messages = _message_log->getMessagesMatching();
+    {
+        std::lock_guard lock(_worker_mutex);
+        auto it = _workers.find(RS_WORLD_LOCAL_WORKER);
+        if (it != _workers.end()) {
+            admission.world_status = it->second.status;
+            admission.status_info = it->second.status_info;
+        }
+    }
+    return admission;
+}
+
+void RS_WorldSupervisor::releaseUser(const std::string &user_name) {
+    {
+        std::lock_guard lock(_admitted_user_mutex);
+        if (_admitted_users.erase(user_name) == 0) return;
+    }
+    _pushRouteOfController();
+    if (user_name == RS_WORLD_ROOT_USER) return;
+
+    // What the user held goes with it, dependents first.
+    RS_WorldCharacterizationNames owned = _database->findObjectsOwnedBy(user_name);
+    std::vector<RS_WorldCharacterizationName> names;
+    for (const std::string &name : owned.resources) {
+        names.push_back({RSE_WORLD_RSC_RESOURCE, name});
+    }
+    for (const std::string &name : owned.essences) {
+        names.push_back({RSE_WORLD_RSC_ESSENCE, name});
+    }
+    for (const std::string &name : owned.entities) {
+        names.push_back({RSE_WORLD_RSC_ENTITY, name});
+    }
+    for (const std::string &name : owned.records) names.push_back({RSE_WORLD_RSC_RECORD, name});
+    for (const std::string &name : owned.signals) names.push_back({RSE_WORLD_RSC_SIGNAL, name});
+    for (const std::string &name : owned.recorders) {
+        names.push_back({RSE_WORLD_RSC_RECORDER, name});
+    }
+    for (const std::string &name : owned.controllers) {
+        names.push_back({RSE_WORLD_RSC_CONTROLLER, name});
+    }
+    if (names.empty()) return;
+
+    RS_WorldTransaction transaction;
+    std::vector<RS_WorldCharacterizationName> order = _database->findDependentsRecursively(names);
+    for (const RS_WorldCharacterizationName &removed : order) {
+        RS_WorldCommand command;
+        command.type = getWorldRemoveCommandType(removed.type);
+        command.argument = RS_Any(removed.name);
+        transaction.commands.push_back(std::move(command));
+    }
+    submitTransaction(user_name, std::move(transaction));
+}
+
 bool RS_WorldSupervisor::isUserAdmitted(const std::string &user_name) {
     std::lock_guard lock(_admitted_user_mutex);
-    auto it = _admitted_users.find(user_name);
-    return it != _admitted_users.end() && !it->second.expired();
-}
-
-std::shared_ptr<RS_WorldSupervisorUser> RS_WorldSupervisor::admitLocalUser() {
-    return _admitUser(RS_WORLD_LOCAL_USER, RSE_WORLD_USER_TYPE_ADMINISTRATOR);
-}
-
-std::shared_ptr<RS_WorldSupervisorUser>
-RS_WorldSupervisor::admitUser(const std::string &user_name, const std::string &password) {
-    return _admitUser(user_name, _database.authenticate(user_name, password));
+    return _admitted_users.count(user_name) > 0;
 }
 
 /*****************************************************************
- * User operations
+ * User actions
  *****************************************************************/
-std::string RS_WorldSupervisor::getWorldName(const std::string &user_name) { return _world->name; }
+std::string RS_WorldSupervisor::getWorldName(const std::string &user_name) {
+    return _database->getWorldName();
+}
 
 std::string
 RS_WorldSupervisor::getWorldInfo(const std::string &user_name, const std::string &info_name) {
-    if (!_world->waitForLive()) return "";
-    return _world->kernel_manager->getInfo(info_name);
-}
-
-RSE_WorldStatus RS_WorldSupervisor::getWorldStatus(const std::string &user_name) {
-    return _world->getStatusAndStatusInfo().first;
-}
-
-RSE_WorldStatus RS_WorldSupervisor::waitForWorldStatusChange(
-    const std::string &user_name,
-    RSE_WorldStatus last_status
-) {
-    return _world->waitForStatusChange(last_status);
+    std::lock_guard lock(_worker_mutex);
+    auto it = _workers.find(RS_WORLD_LOCAL_WORKER);
+    if (it == _workers.end()) return "";
+    auto info = it->second.infos.find(info_name);
+    return info == it->second.infos.end() ? std::string() : info->second;
 }
 
 void RS_WorldSupervisor::controlWorld(
@@ -101,78 +342,118 @@ void RS_WorldSupervisor::controlWorld(
     RSE_WorldSupervisorControlType control_type
 ) {
     _requireAdministrator(user_name, "control the world");
-    if (!_world->waitForLive()) return;
-    switch (control_type) {
-        case RSE_WORLD_SUPERVISOR_CONTROL_PAUSE:
-            _world->kernel_manager->pauseKernel();
-            break;
-        case RSE_WORLD_SUPERVISOR_CONTROL_RESUME:
-            _world->kernel_manager->resumeKernel();
-            break;
-        case RSE_WORLD_SUPERVISOR_CONTROL_TERMINATE:
-            _world->kernel_manager->terminateKernel();
-            break;
+    if (!_isWorldLive()) return;
+    std::vector<RIndex> worker_ids;
+    {
+        std::lock_guard lock(_worker_mutex);
+        for (auto &[id, entry] : _workers) {
+            if (entry.state != RSE_WORLD_WORKER_ENDED) worker_ids.push_back(id);
+        }
     }
-}
-
-RS_WorldMessageLog &RS_WorldSupervisor::getMessageLog(const std::string &user_name) {
-    return _world->message_log;
+    for (RIndex worker_id : worker_ids) {
+        try {
+            switch (control_type) {
+                case RSE_WORLD_SUPERVISOR_CONTROL_PAUSE:
+                    RS_MODULE_SYNC(_findWorker(worker_id), pause);
+                    break;
+                case RSE_WORLD_SUPERVISOR_CONTROL_RESUME:
+                    RS_MODULE_SYNC(_findWorker(worker_id), resume);
+                    break;
+                case RSE_WORLD_SUPERVISOR_CONTROL_TERMINATE:
+                    _endWorker(
+                        worker_id, RSE_WORLD_END_TERMINATED, "terminated by user " + user_name
+                    );
+                    break;
+            }
+        } catch (const RS_CommunicationException &) {
+        }
+    }
 }
 
 void RS_WorldSupervisor::submitTransaction(
     const std::string &user_name,
-    RS_WorldSupervisorTransaction transaction
+    RS_WorldTransaction transaction
 ) {
-    if (transaction.commands.empty()) return;
     SubmittedTransaction submitted = _prepareTransaction(user_name, std::move(transaction));
 
     std::vector<SubmittedTransaction> finished;
     {
         std::unique_lock lock(_transaction_mutex);
-        _transaction_cv.wait(lock, [this]() {
-            return _is_started || _is_kernel_commit_thread_closed;
-        });
+        _transaction_cv.wait(lock, [this]() { return _is_started || _is_stopped; });
         submitted.id = _next_transaction_id++;
-        if (_is_kernel_commit_thread_closed) {
-            _refuseTransaction(submitted, RS_MAX_SIZE, "world has terminated");
+        const RSE_WorldWorkerState state = _getTransactionWorkerState(submitted);
+        if (submitted.commands.empty()) {
             finished.push_back(std::move(submitted));
+        } else if (_is_stopped || state == RSE_WORLD_WORKER_ENDED) {
+            _refuseTransaction(submitted, RS_NULL_INDEX, "world has terminated");
+            finished.push_back(std::move(submitted));
+        } else if (state != RSE_WORLD_WORKER_SYNCED) {
+            // Held until the worker is synced or resumed, then checked against the world it
+            // holds by then.
+            _suspended_transactions.push_back(std::move(submitted));
         } else if (_trySubmitTransaction(std::move(submitted), _suspended_transactions, finished)) {
             _retrySuspendedTransactions(finished);
         }
     }
-    for (auto &one : finished) _answerTransactionPromises(one);
+    for (auto &transaction : finished) _deliverTransactionResult(transaction);
 }
 
 rsc::RSC_World RS_WorldSupervisor::getWorldRSC(const std::string &user_name) {
     _requireAdministrator(user_name, "read the whole world");
-    if (!_world->waitForLive()) return {};
-    rsc::RSC_World world = _world->kernel_manager->getWorld();
-    world.name = _world->name;
-    for (const auto &recorder : _world->io_manager->getRecorderRSCs()) {
-        world.recorders.push_back(recorder);
+    rsc::RSC_World world;
+    world.name = _database->getWorldName();
+    world.simulation = _database->getSimulation();
+    const RS_WorldCharacterizationNames names = _database->getObjectNames();
+    for (const auto &name : names.resources) {
+        RS_Any found = _getCharacterization({RSE_WORLD_RSC_RESOURCE, name});
+        if (found) world.resources.emplace_back(found.as<RSC_ResourceVariant>());
     }
-    for (const auto &controller : _world->io_manager->getControllerRSCs()) {
-        world.controllers.push_back(controller);
+    for (const auto &name : names.essences) {
+        RS_Any found = _getCharacterization({RSE_WORLD_RSC_ESSENCE, name});
+        if (found) world.essences.emplace_back(found.as<RSC_EssenceVariant>());
+    }
+    for (const auto &name : names.entities) {
+        RS_Any found = _getCharacterization({RSE_WORLD_RSC_ENTITY, name});
+        if (found) world.entities.emplace_back(found.as<RSC_EntityVariant>());
+    }
+    for (const auto &name : names.records) {
+        RS_Any found = _getCharacterization({RSE_WORLD_RSC_RECORD, name});
+        if (found) world.records.emplace_back(found.as<RSC_RecordVariant>());
+    }
+    for (const auto &name : names.signals) {
+        RS_Any found = _getCharacterization({RSE_WORLD_RSC_SIGNAL, name});
+        if (found) world.signals.emplace_back(found.as<RSC_SignalVariant>());
+    }
+    for (const auto &name : names.recorders) {
+        RS_Any found = _getCharacterization({RSE_WORLD_RSC_RECORDER, name});
+        if (found) world.recorders.emplace_back(found.as<RSC_RecorderVariant>());
+    }
+    for (const auto &name : names.controllers) {
+        RS_Any found = _getCharacterization({RSE_WORLD_RSC_CONTROLLER, name});
+        if (found) world.controllers.emplace_back(found.as<RSC_ControllerVariant>());
     }
     return world;
 }
 
-RS_WorldCharacterizationNames RS_WorldSupervisor::getCharacterizationNames(
-    const std::string &user_name,
-    RSE_WorldSupervisorNameScope name_scope
+RS_WorldCharacterizationNames RS_WorldSupervisor::getWorldCharacterizationNames(
+    const std::string &user_name
 ) {
-    const bool is_administrator =
-        _database.findUserType(user_name) == RSE_WORLD_USER_TYPE_ADMINISTRATOR;
-    const bool is_whole_world =
-        name_scope == RSE_WORLD_SUPERVISOR_NAME_SCOPE_WORLD ||
-        (name_scope == RSE_WORLD_SUPERVISOR_NAME_SCOPE_MODIFIABLE && is_administrator);
-    if (!is_whole_world) return _database.findObjectsOwnedBy(user_name);
+    return _database->getObjectNames();
+}
 
-    if (!_world->waitForLive()) return {};
-    RS_WorldCharacterizationNames names = _world->kernel_manager->getWorldCharacterizationNames();
-    names.recorders = _world->io_manager->getRecorderNames();
-    names.controllers = _world->io_manager->getControllerNames();
-    return names;
+RS_WorldCharacterizationNames RS_WorldSupervisor::getModifiableCharacterizationNames(
+    const std::string &user_name
+) {
+    if (_database->findUserType(user_name) == RSE_WORLD_USER_TYPE_ADMINISTRATOR) {
+        return getWorldCharacterizationNames(user_name);
+    }
+    return _database->findObjectsOwnedBy(user_name);
+}
+
+RS_WorldCharacterizationNames RS_WorldSupervisor::getOwnedCharacterizationNames(
+    const std::string &user_name
+) {
+    return _database->findObjectsOwnedBy(user_name);
 }
 
 std::vector<RS_WorldCharacterizationName> RS_WorldSupervisor::findDirectDependencies(
@@ -180,7 +461,7 @@ std::vector<RS_WorldCharacterizationName> RS_WorldSupervisor::findDirectDependen
     const RS_WorldCharacterizationName &characterization_name
 ) {
     _checkCharacterizationAccess(user_name, characterization_name);
-    return _database.findDependencies(characterization_name);
+    return _database->findDependencies(characterization_name);
 }
 
 std::vector<RS_WorldCharacterizationName> RS_WorldSupervisor::findDirectDependents(
@@ -188,7 +469,7 @@ std::vector<RS_WorldCharacterizationName> RS_WorldSupervisor::findDirectDependen
     const RS_WorldCharacterizationName &characterization_name
 ) {
     _checkCharacterizationAccess(user_name, characterization_name);
-    return _database.findDependents(characterization_name);
+    return _database->findDependents(characterization_name);
 }
 
 std::vector<RS_WorldCharacterizationName> RS_WorldSupervisor::findRemovalOrder(
@@ -196,160 +477,335 @@ std::vector<RS_WorldCharacterizationName> RS_WorldSupervisor::findRemovalOrder(
     const RS_WorldCharacterizationName &characterization_name
 ) {
     _checkCharacterizationAccess(user_name, characterization_name);
-    return _database.findDependentsRecursively({characterization_name});
+    return _database->findDependentsRecursively({characterization_name});
 }
 
 RS_Any RS_WorldSupervisor::findCharacterization(
     const std::string &user_name,
     const RS_WorldCharacterizationName &characterization_name
 ) {
-    if (!_world->waitForLive()) return {};
-    const std::string &name = characterization_name.name;
-    switch (characterization_name.type) {
-        case RSE_WORLD_RSC_RESOURCE:
-            return RS_Any(_world->kernel_manager->findResource(name));
-        case RSE_WORLD_RSC_ESSENCE:
-            return RS_Any(_world->kernel_manager->findEssence(name));
-        case RSE_WORLD_RSC_ENTITY:
-            return RS_Any(_world->kernel_manager->findEntity(name));
-        case RSE_WORLD_RSC_RECORD:
-            return RS_Any(_world->kernel_manager->findRecord(name));
-        case RSE_WORLD_RSC_SIGNAL:
-            return RS_Any(_world->kernel_manager->findSignal(name));
-        case RSE_WORLD_RSC_RECORDER:
-            return RS_Any(_world->io_manager->findRecorder(name));
-        case RSE_WORLD_RSC_CONTROLLER:
-            return RS_Any(_world->io_manager->findController(name));
-    }
-    return {};
+    RS_Any found = _getCharacterization(characterization_name);
+    if (!found) RS_THROW(RS_NotFoundException("Name [{}] not found", characterization_name.name));
+    return found;
 }
 
-RIndex RS_WorldSupervisor::findCharacterizationGID(
+RGid RS_WorldSupervisor::findCharacterizationGID(
     const std::string &user_name,
     const RS_WorldCharacterizationName &characterization_name
 ) {
-    if (!_world->waitForLive()) return RS_NULL_INDEX;
-    const std::string &name = characterization_name.name;
-    switch (characterization_name.type) {
-        case RSE_WORLD_RSC_RESOURCE:
-            return _world->kernel_manager->findResourceGID(name);
-        case RSE_WORLD_RSC_ESSENCE:
-            return _world->kernel_manager->findEssenceGID(name);
-        case RSE_WORLD_RSC_ENTITY:
-            return _world->kernel_manager->findEntityGID(name);
-        case RSE_WORLD_RSC_RECORD:
-            return _world->kernel_manager->findRecordGID(name);
-        case RSE_WORLD_RSC_SIGNAL:
-            return _world->kernel_manager->findSignalGID(name);
-        case RSE_WORLD_RSC_RECORDER:
-            return _world->io_manager->findRecorderGID(name);
-        case RSE_WORLD_RSC_CONTROLLER:
-            return _world->io_manager->findControllerGID(name);
-    }
-    return RS_NULL_INDEX;
+    return _database->findObjectGID(characterization_name);
 }
 
 std::string RS_WorldSupervisor::findCharacterizationName(
     const std::string &user_name,
     RSE_WorldRSCType rsc_type,
-    RIndex gid
+    RGid gid
 ) {
-    if (!_world->waitForLive()) return "";
-    switch (rsc_type) {
-        case RSE_WORLD_RSC_RESOURCE:
-            return _world->kernel_manager->findResourceName(gid);
-        case RSE_WORLD_RSC_ESSENCE:
-            return _world->kernel_manager->findEssenceName(gid);
-        case RSE_WORLD_RSC_ENTITY:
-            return _world->kernel_manager->findEntityName(gid);
-        case RSE_WORLD_RSC_RECORD:
-            return _world->kernel_manager->findRecordName(gid);
-        case RSE_WORLD_RSC_SIGNAL:
-            return _world->kernel_manager->findSignalName(gid);
-        case RSE_WORLD_RSC_RECORDER:
-            return _world->io_manager->findRecorderName(gid);
-        case RSE_WORLD_RSC_CONTROLLER:
-            return _world->io_manager->findControllerName(gid);
-    }
-    return "";
+    return _database->findObjectName(rsc_type, gid);
 }
 
 bool RS_WorldSupervisor::isEntityFrozen(const std::string &user_name, const std::string &name) {
-    if (!_world->waitForLive()) return false;
-    return _world->kernel_manager->isEntityFrozen(name);
+    return _database->isObjectFrozen({RSE_WORLD_RSC_ENTITY, name});
 }
 
-void RS_WorldSupervisor::_monitorThreadFunc(RSize participant_index) {
-    RS_WorldTransactionReport report;
-    while (_participants[participant_index]->takeTransactionReport(report)) {
-        std::vector<SubmittedTransaction> finished;
-        {
-            std::lock_guard lock(_transaction_mutex);
-            auto it = _in_flight_transactions.find(report.id);
-            if (it == _in_flight_transactions.end()) continue;
-            bool is_every_part_reported = true;
-            for (auto &part : it->second.parts) {
-                if (part.participant_index == participant_index) {
-                    part.report = std::move(report);
-                    part.has_reported = true;
-                }
-                is_every_part_reported = is_every_part_reported && part.has_reported;
-            }
-            if (!is_every_part_reported) continue;
-
-            SubmittedTransaction transaction = std::move(it->second);
-            _in_flight_transactions.erase(it);
-            _decideTransaction(transaction);
-            finished.push_back(std::move(transaction));
-            _retrySuspendedTransactions(finished);
-        }
-        for (auto &one : finished) _answerTransactionPromises(one);
-    }
-
-    // Only the kernel manager closes on its own, and its closing is the world ending, so nothing
-    // waiting is ever run or reported. Every other participant is closed by stop() after this.
-    if (participant_index != 0) return;
+/*****************************************************************
+ * Sentinel actions
+ *****************************************************************/
+void RS_WorldSupervisor::interruptWorkers(
+    const std::vector<RIndex> &worker_ids,
+    const std::string &reason
+) {
     std::vector<SubmittedTransaction> finished;
+
+    // Every participant that was handed a part, and the ids it has to let go of.
+    std::map<std::pair<RIndex, RSE_WorldTransactionParticipantType>, std::vector<RBigIndex>>
+        cancels;
+    // The state flips before the sweep, so a submit that comes after it is suspended, and one
+    // that came before is in flight and swept.
+    {
+        std::lock_guard lock(_worker_mutex);
+        for (RIndex worker_id : worker_ids) {
+            auto it = _workers.find(worker_id);
+            if (it != _workers.end() && it->second.state == RSE_WORLD_WORKER_SYNCED) {
+                it->second.state = RSE_WORLD_WORKER_INTERRUPTED;
+            }
+        }
+    }
     {
         std::lock_guard lock(_transaction_mutex);
-        _is_kernel_commit_thread_closed = true;
-        for (auto &[id, transaction] : _in_flight_transactions) {
-            for (const auto &part : transaction.parts) {
-                if (part.has_reported && part.report.is_prepared) {
-                    _participants[part.participant_index]->rollbackTransaction(id);
-                }
+        const std::string refused = format("interrupted by a world fault: {}", reason);
+        for (auto it = _in_flight_transactions.begin(); it != _in_flight_transactions.end();) {
+            if (_getTransactionWorkerState(it->second) != RSE_WORLD_WORKER_INTERRUPTED) {
+                ++it;
+                continue;
             }
-            _refuseTransaction(transaction, RS_MAX_SIZE, "world has terminated");
+            SubmittedTransaction transaction = std::move(it->second);
+            it = _in_flight_transactions.erase(it);
+            for (const TransactionPart &part : transaction.parts) {
+                cancels[{part.worker_id, part.participant_type}].push_back(transaction.id);
+            }
+            _refuseTransaction(transaction, RS_NULL_INDEX, refused);
             _lock_table.releaseRows(transaction.id);
             finished.push_back(std::move(transaction));
         }
-        _in_flight_transactions.clear();
-        for (auto &transaction : _suspended_transactions) {
-            _refuseTransaction(transaction, RS_MAX_SIZE, "world has terminated");
-            _lock_table.cancelWaitingRows(transaction.id);
+    }
+
+    // A late vote on one of these finds nothing in flight and is dropped, so the order between
+    // the refusal above and the cancel here does not matter.
+    for (auto &[participant, ids] : cancels) {
+        try {
+            RS_MODULE_SYNC(
+                _findWorker(participant.first), cancelTransactions, participant.second, ids
+            );
+        } catch (const RS_CommunicationException &) {
+        }
+    }
+    for (auto &transaction : finished) _deliverTransactionResult(transaction);
+}
+
+std::vector<RS_WorldCharacterizationName> RS_WorldSupervisor::purge(
+    RIndex worker_id,
+    const std::vector<RS_WorldCharacterizationName> &names,
+    const std::string &reason
+) {
+    RS_WorldModuleWeakReference<RS_WorldWorker> worker = _findWorker(worker_id);
+
+    // The database knows everything built on the names, dependents first; each participant gets
+    // the kinds it holds.
+    std::vector<RS_WorldCharacterizationName> kernel_names;
+    std::vector<RS_WorldCharacterizationName> io_names;
+    {
+        std::lock_guard lock(_transaction_mutex);
+        for (const auto &name : _database->findDependentsRecursively(names)) {
+            if (name.type == RSE_WORLD_RSC_RECORDER || name.type == RSE_WORLD_RSC_CONTROLLER) {
+                io_names.push_back(name);
+            } else {
+                kernel_names.push_back(name);
+            }
+        }
+    }
+
+    std::vector<RS_WorldCharacterizationName> removed;
+    try {
+        removed = RS_MODULE_SYNC(
+            worker, purge, RSE_WORLD_TRANSACTION_PARTICIPANT_KERNEL_MANAGER, kernel_names
+        );
+    } catch (const RS_CommunicationException &) {
+        return removed;
+    }
+    std::vector<RS_WorldCharacterizationName> io_removed;
+    if (!io_names.empty()) {
+        try {
+            io_removed = RS_MODULE_SYNC(
+                worker, purge, RSE_WORLD_TRANSACTION_PARTICIPANT_IO_MANAGER, io_names
+            );
+        } catch (const RS_CommunicationException &) {
+        }
+    }
+
+    {
+        std::lock_guard lock(_transaction_mutex);
+        for (const auto &name : removed) _database->removeObject(name);
+        for (const auto &name : io_removed) _database->removeObject(name);
+    }
+    for (const auto &name : removed) _removeCharacterization(name);
+    for (const auto &name : io_removed) _removeCharacterization(name);
+    for (const auto &name : names) {
+        if (std::find(removed.begin(), removed.end(), name) == removed.end()) continue;
+        _postMessage(
+            RSE_WORLD_MESSAGE_WARNING, format("structure {} purged: {}", name.name, reason)
+        );
+    }
+    removed.insert(removed.end(), io_removed.begin(), io_removed.end());
+    return removed;
+}
+
+void RS_WorldSupervisor::terminateWorld(RSE_WorldStatus end_status, const std::string &reason) {
+    _postMessage(
+        end_status == RSE_WORLD_END_TERMINATED ? RSE_WORLD_MESSAGE_INFO : RSE_WORLD_MESSAGE_ERROR,
+        reason
+    );
+    std::vector<RIndex> worker_ids;
+    {
+        std::lock_guard lock(_worker_mutex);
+        for (auto &[id, entry] : _workers) {
+            if (entry.state != RSE_WORLD_WORKER_ENDED) worker_ids.push_back(id);
+        }
+    }
+    for (RIndex worker_id : worker_ids) _endWorker(worker_id, end_status, reason);
+}
+
+void RS_WorldSupervisor::resumeWorkers(const std::vector<RIndex> &worker_ids) {
+    std::vector<SubmittedTransaction> finished;
+    {
+        std::lock_guard lock(_worker_mutex);
+        for (RIndex worker_id : worker_ids) {
+            auto it = _workers.find(worker_id);
+            if (it != _workers.end() && it->second.state == RSE_WORLD_WORKER_INTERRUPTED) {
+                it->second.state = RSE_WORLD_WORKER_SYNCED;
+            }
+        }
+    }
+    {
+        std::lock_guard lock(_transaction_mutex);
+        _retrySuspendedTransactions(finished);
+    }
+    for (auto &transaction : finished) _deliverTransactionResult(transaction);
+}
+
+/*****************************************************************
+ * Worker actions
+ *****************************************************************/
+void RS_WorldSupervisor::reportTransactionPart(
+    RIndex worker_id,
+    RSE_WorldTransactionParticipantType participant_type,
+    RS_WorldTransactionReport report
+) {
+    std::vector<SubmittedTransaction> finished;
+    {
+        std::lock_guard lock(_transaction_mutex);
+        auto it = _in_flight_transactions.find(report.id);
+        if (it == _in_flight_transactions.end()) return;
+        bool is_every_part_reported = true;
+        for (auto &part : it->second.parts) {
+            if (part.worker_id == worker_id && part.participant_type == participant_type) {
+                part.report = std::move(report);
+                part.has_reported = true;
+            }
+            is_every_part_reported = is_every_part_reported && part.has_reported;
+        }
+        if (!is_every_part_reported) return;
+
+        SubmittedTransaction transaction = std::move(it->second);
+        _in_flight_transactions.erase(it);
+        _decideTransaction(transaction);
+        finished.push_back(std::move(transaction));
+        _retrySuspendedTransactions(finished);
+    }
+    for (auto &transaction : finished) _deliverTransactionResult(transaction);
+}
+
+void RS_WorldSupervisor::reportParticipantClosed(
+    RIndex worker_id,
+    RSE_WorldTransactionParticipantType participant_type
+) {
+    // Only the kernel manager's closing ends its worker; nothing waiting on that worker is ever
+    // run or reported after it.
+    if (participant_type != RSE_WORLD_TRANSACTION_PARTICIPANT_KERNEL_MANAGER) return;
+    {
+        std::lock_guard lock(_worker_mutex);
+        auto it = _workers.find(worker_id);
+        if (it != _workers.end()) it->second.state = RSE_WORLD_WORKER_ENDED;
+    }
+
+    std::vector<SubmittedTransaction> finished;
+    std::vector<std::tuple<RIndex, RSE_WorldTransactionParticipantType, RBigIndex>> rollbacks;
+    {
+        std::lock_guard lock(_transaction_mutex);
+        for (auto it = _in_flight_transactions.begin(); it != _in_flight_transactions.end();) {
+            if (_getTransactionWorkerState(it->second) != RSE_WORLD_WORKER_ENDED) {
+                ++it;
+                continue;
+            }
+            SubmittedTransaction transaction = std::move(it->second);
+            it = _in_flight_transactions.erase(it);
+            for (const auto &part : transaction.parts) {
+                if (part.has_reported && part.report.is_prepared) {
+                    rollbacks.emplace_back(part.worker_id, part.participant_type, transaction.id);
+                }
+            }
+            _refuseTransaction(transaction, RS_NULL_INDEX, "world has terminated");
+            _lock_table.releaseRows(transaction.id);
             finished.push_back(std::move(transaction));
         }
-        _suspended_transactions.clear();
+        _retrySuspendedTransactions(finished);
     }
-    _transaction_cv.notify_all();
-    for (auto &one : finished) _answerTransactionPromises(one);
+    for (const auto &[rollback_worker_id, rollback_participant_type, id] : rollbacks) {
+        try {
+            RS_MODULE_SYNC(
+                _findWorker(rollback_worker_id), rollbackTransaction, rollback_participant_type, id
+            );
+        } catch (const RS_CommunicationException &) {
+        }
+    }
+    for (auto &transaction : finished) _deliverTransactionResult(transaction);
 }
 
-std::shared_ptr<RS_WorldSupervisorUser>
-RS_WorldSupervisor::_admitUser(const std::string &user_name, RSE_WorldUserType user_type) {
-    std::lock_guard lock(_admitted_user_mutex);
-    auto it = _admitted_users.find(user_name);
-    if (it != _admitted_users.end() && !it->second.expired()) {
-        RS_THROW(RS_InvalidAccessException("User '{}' is already admitted", user_name));
+void RS_WorldSupervisor::requestExit(RIndex worker_id) {
+    std::vector<RIndex> permitted_ids;
+    {
+        std::lock_guard lock(_worker_mutex);
+        auto it = _workers.find(worker_id);
+        if (it == _workers.end()) return;
+        it->second.has_requested_exit = true;
+        for (auto &[id, entry] : _workers) {
+            if (entry.state != RSE_WORLD_WORKER_ENDED && !entry.has_requested_exit) return;
+        }
+        for (auto &[id, entry] : _workers) {
+            if (entry.state != RSE_WORLD_WORKER_ENDED) permitted_ids.push_back(id);
+        }
     }
-    auto user = std::make_shared<RS_WorldSupervisorUser>(shared_from_this(), user_name, user_type);
-    _admitted_users[user_name] = user;
-    return user;
+    for (RIndex permitted_id : permitted_ids) {
+        try {
+            RS_MODULE_SYNC(_findWorker(permitted_id), permitExit);
+        } catch (const RS_CommunicationException &) {
+        }
+    }
 }
 
-void RS_WorldSupervisor::_requireAdministrator(const std::string &user_name, const char *what)
-    const {
-    if (_database.findUserType(user_name) == RSE_WORLD_USER_TYPE_ADMINISTRATOR) return;
+void RS_WorldSupervisor::reportMessages(
+    RIndex worker_id,
+    const std::vector<RS_WorldMessage> &messages
+) {
+    if (_message_log) {
+        for (const RS_WorldMessage &message : messages) _message_log->postMessage(message);
+    }
+    _deliverMessages(messages);
+}
+
+void RS_WorldSupervisor::reportWorldStatus(
+    RIndex worker_id,
+    RSE_WorldStatus status,
+    const std::string &status_info
+) {
+    {
+        std::lock_guard lock(_worker_mutex);
+        auto it = _workers.find(worker_id);
+        if (it == _workers.end()) return;
+        it->second.status = status;
+        it->second.status_info = status_info;
+        if (isWorldEnd(status)) it->second.state = RSE_WORLD_WORKER_ENDED;
+    }
+    Servers servers = _getServers();
+    try {
+        RS_MODULE_POST(servers.local, deliverWorldStatus, status, status_info);
+    } catch (const RS_CommunicationException &) {
+    }
+    for (auto &server : servers.remotes) {
+        try {
+            RS_MODULE_POST(server, deliverWorldStatus, status, status_info);
+        } catch (const RS_CommunicationException &) {
+        }
+    }
+
+    // An ended world logs nothing further, so every waiter on the message log is let go.
+    if (isWorldEnd(status) && _message_log) _message_log->close();
+}
+
+void RS_WorldSupervisor::reportWorldInfo(
+    RIndex worker_id,
+    const std::unordered_map<std::string, std::string> &infos
+) {
+    std::lock_guard lock(_worker_mutex);
+    auto it = _workers.find(worker_id);
+    if (it != _workers.end()) it->second.infos = infos;
+}
+
+void RS_WorldSupervisor::_requireAdministrator(
+    const std::string &user_name,
+    const char *what
+) const {
+    if (_database->findUserType(user_name) == RSE_WORLD_USER_TYPE_ADMINISTRATOR) return;
     RS_THROW(RS_InvalidAccessException("User '{}' may not {}", user_name, what));
 }
 
@@ -357,51 +813,158 @@ void RS_WorldSupervisor::_checkCharacterizationAccess(
     const std::string &user_name,
     const RS_WorldCharacterizationName &characterization_name
 ) const {
-    const std::string owner = _database.findObjectOwner(characterization_name);
+    const std::string owner = _database->findObjectOwner(characterization_name);
     if (owner.empty()) {
         RS_THROW(RS_NotFoundException("Name [{}] not found", characterization_name.name));
     }
     if (owner == user_name) return;
-    if (_database.findUserType(user_name) == RSE_WORLD_USER_TYPE_ADMINISTRATOR) return;
+    if (_database->findUserType(user_name) == RSE_WORLD_USER_TYPE_ADMINISTRATOR) return;
     RS_THROW(RS_InvalidAccessException(
         "Name [{}] is held by user '{}'", characterization_name.name, owner
     ));
 }
 
+RS_WorldModuleWeakReference<RS_WorldWorker> RS_WorldSupervisor::_findWorker(RIndex worker_id) {
+    std::lock_guard lock(_worker_mutex);
+    auto it = _workers.find(worker_id);
+    if (it == _workers.end()) return {};
+    return it->second.worker;
+}
+
+bool RS_WorldSupervisor::_isWorldLive() {
+    std::lock_guard lock(_worker_mutex);
+    auto it = _workers.find(RS_WORLD_LOCAL_WORKER);
+    if (it == _workers.end()) return false;
+    return it->second.status == RSE_WORLD_RUNNING || it->second.status == RSE_WORLD_PAUSED;
+}
+
+void RS_WorldSupervisor::_endWorker(
+    RIndex worker_id,
+    RSE_WorldStatus end_status,
+    const std::string &reason
+) {
+    {
+        std::lock_guard lock(_worker_mutex);
+        auto it = _workers.find(worker_id);
+        if (it == _workers.end()) return;
+        it->second.state = RSE_WORLD_WORKER_ENDED;
+    }
+    try {
+        RS_MODULE_SYNC(_findWorker(worker_id), terminate, end_status, reason);
+    } catch (const RS_CommunicationException &) {
+    }
+    std::vector<SubmittedTransaction> finished;
+    {
+        std::lock_guard lock(_transaction_mutex);
+        _retrySuspendedTransactions(finished);
+    }
+    for (auto &transaction : finished) _deliverTransactionResult(transaction);
+}
+
+RS_WorldSupervisor::Servers RS_WorldSupervisor::_getServers() {
+    std::lock_guard lock(_server_mutex);
+    return Servers{_local_server, _remote_servers};
+}
+
+void RS_WorldSupervisor::_pushRouteOfController() {
+    std::unordered_map<std::string, AdmittedUser> admitted_users;
+    {
+        std::lock_guard lock(_admitted_user_mutex);
+        admitted_users = _admitted_users;
+    }
+    Servers servers = _getServers();
+
+    RS_WorldRouteOfController route;
+    route.local_server = servers.local;
+    route.remote_servers = servers.remotes;
+    for (const auto &[user_name, user] : admitted_users) {
+        RS_WorldCharacterizationNames owned = _database->findObjectsOwnedBy(user_name);
+        for (const std::string &name : owned.controllers) {
+            if (user.server_type == RSE_WORLD_SERVER_LOCAL) {
+                route.local_controller_names.insert(name);
+            } else if (user.server_id < RIndex(route.remote_servers.size())) {
+                route.remote_server_of_controller[name] = user.server_id;
+            }
+        }
+    }
+
+    std::vector<RS_WorldModuleWeakReference<RS_WorldWorker>> workers;
+    {
+        std::lock_guard lock(_worker_mutex);
+        for (auto &[id, entry] : _workers) {
+            if (entry.state != RSE_WORLD_WORKER_ENDED) workers.push_back(entry.worker);
+        }
+    }
+    for (auto &worker : workers) {
+        try {
+            RS_MODULE_SYNC(worker, deliverRouteOfController, route);
+        } catch (const RS_CommunicationException &) {
+        }
+    }
+}
+
 RS_WorldSupervisor::SubmittedTransaction RS_WorldSupervisor::_prepareTransaction(
     const std::string &user_name,
-    RS_WorldSupervisorTransaction &&transaction
+    RS_WorldTransaction &&transaction
 ) {
     SubmittedTransaction submitted;
+    submitted.user_transaction_id = transaction.id;
     submitted.user_name = user_name;
     submitted.commands.reserve(transaction.commands.size());
     std::set<RS_WorldCharacterizationName> rows;
-    for (RSize i = 0; i < transaction.commands.size(); ++i) {
+    for (RIndex i = 0; i < transaction.commands.size(); ++i) {
         SubmittedCommand command;
         command.command = std::move(transaction.commands[i]);
         command.name = _getCommandName(command.command);
         command.dependencies = _getCommandDependencies(command.command);
-        command.promise = std::move(transaction.promises[i]);
         if (!command.name.name.empty()) rows.insert(command.name);
         for (const auto &dependency : command.dependencies) rows.insert(dependency);
         submitted.commands.push_back(std::move(command));
     }
     submitted.rows.assign(rows.begin(), rows.end());
 
-    // One part per participant that runs any of the commands, in participant order.
-    for (RSize participant_index = 0; participant_index < _participants.size();
-         ++participant_index) {
+    // One part per participant that runs any of the commands, the kernel manager's first.
+    for (RSE_WorldTransactionParticipantType participant_type :
+         {RSE_WORLD_TRANSACTION_PARTICIPANT_KERNEL_MANAGER,
+          RSE_WORLD_TRANSACTION_PARTICIPANT_IO_MANAGER}) {
         TransactionPart part;
-        part.participant_index = participant_index;
-        for (RSize i = 0; i < submitted.commands.size(); ++i) {
-            if (_getCommandParticipantIndex(submitted.commands[i].command.type) ==
-                participant_index) {
+        part.worker_id = RS_WORLD_LOCAL_WORKER;
+        part.participant_type = participant_type;
+        for (RIndex i = 0; i < submitted.commands.size(); ++i) {
+            if (_getCommandParticipantType(submitted.commands[i].command.type) ==
+                participant_type) {
                 part.command_indices.push_back(i);
             }
         }
         if (!part.command_indices.empty()) submitted.parts.push_back(std::move(part));
     }
     return submitted;
+}
+
+void RS_WorldSupervisor::_assignTransactionCommandGids(SubmittedTransaction &transaction) {
+    for (SubmittedCommand &command : transaction.commands) {
+        const RSE_WorldCommandType type = command.command.type;
+        if (type == RSE_WORLD_COMMAND_UPDATE_RESOURCE || type == RSE_WORLD_COMMAND_UPDATE_ESSENCE) {
+            command.command.gid = _database->findObjectGID(command.name);
+        } else if (_isAddCommand(type)) {
+            command.command.gid = RS_MODULE_SYNC(_id_generator, getNext);
+        }
+    }
+}
+
+RSE_WorldWorkerState RS_WorldSupervisor::_getTransactionWorkerState(
+    const SubmittedTransaction &transaction
+) {
+    RSE_WorldWorkerState state = RSE_WORLD_WORKER_SYNCED;
+    std::lock_guard lock(_worker_mutex);
+    for (const TransactionPart &part : transaction.parts) {
+        auto it = _workers.find(part.worker_id);
+        const RSE_WorldWorkerState part_state = it == _workers.end() ? RSE_WORLD_WORKER_ENDED
+                                                                     : it->second.state;
+        if (part_state == RSE_WORLD_WORKER_ENDED) return RSE_WORLD_WORKER_ENDED;
+        if (part_state != RSE_WORLD_WORKER_SYNCED) state = part_state;
+    }
+    return state;
 }
 
 bool RS_WorldSupervisor::_trySubmitTransaction(
@@ -414,7 +977,7 @@ bool RS_WorldSupervisor::_trySubmitTransaction(
         return false;
     }
 
-    RSize failed_index = RS_MAX_SIZE;
+    RIndex failed_index = RS_NULL_INDEX;
     std::string reason = _checkTransactionUnderLocks(transaction, failed_index);
     if (!reason.empty()) {
         _lock_table.releaseRows(transaction.id);
@@ -423,39 +986,67 @@ bool RS_WorldSupervisor::_trySubmitTransaction(
         return true;
     }
 
+    _assignTransactionCommandGids(transaction);
+
     // Every part is handed down before any vote is read, so the transaction is in flight first.
+    const RBigIndex id = transaction.id;
     std::vector<RS_WorldTransaction> part_transactions;
-    for (const TransactionPart &part : transaction.parts) {
+    std::vector<TransactionPart> parts = transaction.parts;
+    for (const TransactionPart &part : parts) {
         RS_WorldTransaction part_transaction;
-        part_transaction.id = transaction.id;
-        for (RSize index : part.command_indices) {
+        part_transaction.id = id;
+        for (RIndex index : part.command_indices) {
             part_transaction.commands.push_back(transaction.commands[index].command);
         }
         part_transactions.push_back(std::move(part_transaction));
     }
-    std::vector<RSize> participant_indices;
-    for (const TransactionPart &part : transaction.parts) {
-        participant_indices.push_back(part.participant_index);
-    }
-    _in_flight_transactions.emplace(transaction.id, std::move(transaction));
-    for (RSize i = 0; i < part_transactions.size(); ++i) {
-        _participants[participant_indices[i]]->submitTransaction(std::move(part_transactions[i]));
+    _in_flight_transactions.emplace(id, std::move(transaction));
+    for (RIndex i = 0; i < parts.size(); ++i) {
+        try {
+            RS_MODULE_SYNC(
+                _findWorker(parts[i].worker_id),
+                submitTransaction,
+                parts[i].participant_type,
+                std::move(part_transactions[i])
+            );
+        } catch (const RS_CommunicationException &) {
+            // The worker is gone, so the parts already handed down are taken back and the
+            // transaction is refused as the world ending refuses it.
+            for (RIndex j = 0; j < i; ++j) {
+                try {
+                    RS_MODULE_SYNC(
+                        _findWorker(parts[j].worker_id),
+                        cancelTransactions,
+                        parts[j].participant_type,
+                        std::vector<RBigIndex>{id}
+                    );
+                } catch (const RS_CommunicationException &) {
+                }
+            }
+            auto it = _in_flight_transactions.find(id);
+            SubmittedTransaction refused = std::move(it->second);
+            _in_flight_transactions.erase(it);
+            _lock_table.releaseRows(id);
+            _refuseTransaction(refused, RS_NULL_INDEX, "world has terminated");
+            finished.push_back(std::move(refused));
+            return true;
+        }
     }
     return false;
 }
 
 std::string RS_WorldSupervisor::_checkTransactionUnderLocks(
     const SubmittedTransaction &transaction,
-    RSize &failed_index
+    RIndex &failed_index
 ) {
     const bool is_administrator =
-        _database.findUserType(transaction.user_name) == RSE_WORLD_USER_TYPE_ADMINISTRATOR;
+        _database->findUserType(transaction.user_name) == RSE_WORLD_USER_TYPE_ADMINISTRATOR;
 
     // Names this transaction has added or removed so far, so a later command sees an earlier one.
     std::set<RS_WorldCharacterizationName> added_names;
     std::set<RS_WorldCharacterizationName> removed_names;
 
-    for (RSize i = 0; i < transaction.commands.size(); ++i) {
+    for (RIndex i = 0; i < transaction.commands.size(); ++i) {
         failed_index = i;
         const SubmittedCommand &command = transaction.commands[i];
         const RSE_WorldCommandType type = command.command.type;
@@ -466,14 +1057,14 @@ std::string RS_WorldSupervisor::_checkTransactionUnderLocks(
             continue;
         }
 
-        const bool is_in_database = _database.hasObject(name) && removed_names.count(name) == 0;
+        const bool is_in_database = _database->hasObject(name) && removed_names.count(name) == 0;
         const bool is_held_by_user =
-            (is_in_database && _database.findObjectOwner(name) == transaction.user_name) ||
+            (is_in_database && _database->findObjectOwner(name) == transaction.user_name) ||
             added_names.count(name) > 0;
 
         if (_isAddCommand(type)) {
             try {
-                _validateCommandRSC(_validator, command.command);
+                _validateCommandRSC(*_validator, command.command);
             } catch (const std::exception &failure) {
                 return failure.what();
             }
@@ -482,7 +1073,9 @@ std::string RS_WorldSupervisor::_checkTransactionUnderLocks(
             if (is_update) {
                 if (is_in_database && !is_held_by_user && !is_administrator) {
                     return format(
-                        "Name [{}] is held by user '{}'", name.name, _database.findObjectOwner(name)
+                        "Name [{}] is held by user '{}'",
+                        name.name,
+                        _database->findObjectOwner(name)
                     );
                 }
             } else if (is_in_database || added_names.count(name) > 0) {
@@ -490,22 +1083,19 @@ std::string RS_WorldSupervisor::_checkTransactionUnderLocks(
             }
             for (const auto &dependency : command.dependencies) {
                 if (added_names.count(dependency) > 0) continue;
-                if (!_database.hasObject(dependency) || removed_names.count(dependency) > 0) {
+                if (!_database->hasObject(dependency) || removed_names.count(dependency) > 0) {
                     continue;
                 }
-                if (!_database.isObjectEphemeral(dependency)) continue;
-                if (_database.findObjectOwner(dependency) != transaction.user_name) {
-                    return format(
-                        "Name [{}] is built on [{}], an ephemeral object of user '{}'",
-                        name.name,
-                        dependency.name,
-                        _database.findObjectOwner(dependency)
-                    );
+                const std::string dependency_owner = _database->findObjectOwner(dependency);
+                if (dependency_owner == transaction.user_name ||
+                    dependency_owner == RS_WORLD_ROOT_USER) {
+                    continue;
                 }
                 return format(
-                    "Name [{}] is not ephemeral and cannot be built on the ephemeral [{}]",
+                    "Name [{}] is built on [{}], held by user '{}'",
                     name.name,
-                    dependency.name
+                    dependency.name,
+                    dependency_owner
                 );
             }
             added_names.insert(name);
@@ -520,7 +1110,7 @@ std::string RS_WorldSupervisor::_checkTransactionUnderLocks(
         }
         if (!is_held_by_user && !is_administrator) {
             return format(
-                "Name [{}] is held by user '{}'", name.name, _database.findObjectOwner(name)
+                "Name [{}] is held by user '{}'", name.name, _database->findObjectOwner(name)
             );
         }
         const bool is_remove =
@@ -530,19 +1120,21 @@ std::string RS_WorldSupervisor::_checkTransactionUnderLocks(
             type == RSE_WORLD_COMMAND_REMOVE_CONTROLLER;
         if (!is_remove) continue;
         std::vector<std::string> dependent_names;
-        for (const auto &dependent : _database.findDependents(name)) {
+        for (const auto &dependent : _database->findDependents(name)) {
             if (removed_names.count(dependent) > 0) continue;
             dependent_names.push_back(dependent.name);
         }
         if (!dependent_names.empty()) {
             std::string joined;
-            for (const auto &one : dependent_names) joined += (joined.empty() ? "" : ", ") + one;
+            for (const auto &dependent_name : dependent_names) {
+                joined += (joined.empty() ? "" : ", ") + dependent_name;
+            }
             return format("Name [{}] cannot be removed, it is built on by: {}", name.name, joined);
         }
         removed_names.insert(name);
         added_names.erase(name);
     }
-    failed_index = RS_MAX_SIZE;
+    failed_index = RS_NULL_INDEX;
     return {};
 }
 
@@ -554,6 +1146,18 @@ void RS_WorldSupervisor::_retrySuspendedTransactions(std::vector<SubmittedTransa
         while (!_suspended_transactions.empty()) {
             SubmittedTransaction transaction = std::move(_suspended_transactions.front());
             _suspended_transactions.pop_front();
+            const RSE_WorldWorkerState state = _getTransactionWorkerState(transaction);
+            if (state == RSE_WORLD_WORKER_ENDED) {
+                _lock_table.cancelWaitingRows(transaction.id);
+                _refuseTransaction(transaction, RS_NULL_INDEX, "world has terminated");
+                finished.push_back(std::move(transaction));
+                continue;
+            }
+            // One touching a worker that is not synced waits for the sync or the resume.
+            if (state != RSE_WORLD_WORKER_SYNCED) {
+                still_suspended.push_back(std::move(transaction));
+                continue;
+            }
             if (_trySubmitTransaction(std::move(transaction), still_suspended, finished)) {
                 is_any_released = true;
             }
@@ -568,19 +1172,33 @@ void RS_WorldSupervisor::_decideTransaction(SubmittedTransaction &transaction) {
         transaction.is_committed = transaction.is_committed && part.report.is_prepared;
     }
 
-    // The database is written before the rows are released, so whoever takes them next reads the
-    // world with this transaction in it. A participant that voted no has already rolled back and
-    // waits for nothing.
-    if (transaction.is_committed) _writeTransactionToDatabase(transaction);
+    // A participant that voted no has already rolled back and waits for nothing. A participant
+    // whose worker is gone waits for nothing either.
     for (const TransactionPart &part : transaction.parts) {
         if (!part.report.is_prepared) continue;
-        if (transaction.is_committed) {
-            _participants[part.participant_index]->commitTransaction(transaction.id);
-        } else {
-            _participants[part.participant_index]->rollbackTransaction(transaction.id);
+        try {
+            if (transaction.is_committed) {
+                RS_MODULE_SYNC(
+                    _findWorker(part.worker_id),
+                    commitTransaction,
+                    part.participant_type,
+                    transaction.id
+                );
+            } else {
+                RS_MODULE_SYNC(
+                    _findWorker(part.worker_id),
+                    rollbackTransaction,
+                    part.participant_type,
+                    transaction.id
+                );
+            }
+        } catch (const RS_CommunicationException &) {
         }
     }
+    // The database is written before the rows are released, so whoever takes them next reads the
+    // world with this transaction in it. The results carry the gids the participants reported.
     _fillTransactionResults(transaction);
+    if (transaction.is_committed) _writeTransactionToDatabase(transaction);
     _lock_table.releaseRows(transaction.id);
 }
 
@@ -592,13 +1210,14 @@ void RS_WorldSupervisor::_fillTransactionResults(SubmittedTransaction &transacti
                 : RS_WorldTaskData(RS_WorldTaskDataFailed{"rolled back with the transaction"});
     }
     for (const TransactionPart &part : transaction.parts) {
-        for (RSize i = 0; i < part.command_indices.size() && i < part.report.reports.size(); ++i) {
+        for (RIndex i = 0; i < part.command_indices.size() && i < part.report.reports.size(); ++i) {
             SubmittedCommand &command = transaction.commands[part.command_indices[i]];
-            const RS_WorldCommandReport &one = part.report.reports[i];
-            if (!one.is_success) {
-                command.result = RS_WorldTaskDataFailed{one.reason};
-            } else if (transaction.is_committed && one.gid != RS_NULL_INDEX) {
-                command.result = RS_WorldTaskDataCreated{one.gid, one.rsc_name.name};
+            const RS_WorldCommandReport &command_report = part.report.reports[i];
+            if (!command_report.is_success) {
+                command.result = RS_WorldTaskDataFailed{command_report.reason};
+            } else if (transaction.is_committed && command.command.gid != RS_NULL_GID) {
+                command.result =
+                    RS_WorldTaskDataCreated{command.command.gid, command_report.rsc_name.name};
             }
         }
     }
@@ -606,12 +1225,12 @@ void RS_WorldSupervisor::_fillTransactionResults(SubmittedTransaction &transacti
 
 void RS_WorldSupervisor::_refuseTransaction(
     SubmittedTransaction &transaction,
-    RSize failed_index,
+    RIndex failed_index,
     const std::string &reason
 ) {
     const std::string aborted = format("aborted because of a refused command: {}", reason);
-    for (RSize i = 0; i < transaction.commands.size(); ++i) {
-        const bool is_refused = failed_index == RS_MAX_SIZE || i == failed_index;
+    for (RIndex i = 0; i < transaction.commands.size(); ++i) {
+        const bool is_refused = failed_index == RS_NULL_INDEX || i == failed_index;
         transaction.commands[i].result = RS_WorldTaskDataFailed{is_refused ? reason : aborted};
     }
 }
@@ -620,20 +1239,31 @@ void RS_WorldSupervisor::_writeTransactionToDatabase(const SubmittedTransaction 
     for (const SubmittedCommand &command : transaction.commands) {
         const RSE_WorldCommandType type = command.command.type;
         const RS_WorldCharacterizationName &name = command.name;
+        const RS_Any &argument = command.command.argument;
+        const RGid gid = command.result.is<RS_WorldTaskDataCreated>()
+                             ? command.result.as<RS_WorldTaskDataCreated>().gid
+                             : RS_NULL_GID;
         switch (type) {
             case RSE_WORLD_COMMAND_UPDATE_RESOURCE:
-            case RSE_WORLD_COMMAND_UPDATE_ESSENCE:
-                // The owner and what is built on the name stay; what it is built on is re-read.
-                for (const auto &old : _database.findDependencies(name)) {
-                    _database.removeDependency(name, old);
+            case RSE_WORLD_COMMAND_UPDATE_ESSENCE: {
+                // The owner, the gid and what is built on the name stay; what it is built on is
+                // re-read.
+                RS_Any characterization =
+                    type == RSE_WORLD_COMMAND_UPDATE_RESOURCE
+                        ? RS_Any(argument.as<std::pair<std::string, RSC_ResourceVariant>>().second)
+                        : RS_Any(argument.as<std::pair<std::string, RSC_EssenceVariant>>().second);
+                for (const auto &old : _database->findDependencies(name)) {
+                    _database->removeDependency(name, old);
                 }
-                if (!_database.hasObject(name)) {
-                    _database.addObject(name, transaction.user_name, false);
+                if (!_database->hasObject(name)) {
+                    _database->addObject(name, transaction.user_name, gid);
                 }
                 for (const auto &dependency : command.dependencies) {
-                    _database.addDependency(name, dependency);
+                    _database->addDependency(name, dependency);
                 }
+                _putCharacterization(name, std::move(characterization));
                 break;
+            }
             case RSE_WORLD_COMMAND_ADD_RESOURCE:
             case RSE_WORLD_COMMAND_ADD_ESSENCE:
             case RSE_WORLD_COMMAND_ADD_ENTITY:
@@ -641,10 +1271,20 @@ void RS_WorldSupervisor::_writeTransactionToDatabase(const SubmittedTransaction 
             case RSE_WORLD_COMMAND_ADD_SIGNAL:
             case RSE_WORLD_COMMAND_ADD_RECORDER:
             case RSE_WORLD_COMMAND_ADD_CONTROLLER:
-                _database.addObject(name, transaction.user_name, false);
+                _database->addObject(name, transaction.user_name, gid);
                 for (const auto &dependency : command.dependencies) {
-                    _database.addDependency(name, dependency);
+                    _database->addDependency(name, dependency);
                 }
+                _putCharacterization(name, argument);
+                break;
+            case RSE_WORLD_COMMAND_FREEZE_ENTITY:
+                _database->setObjectFrozen(name, true);
+                break;
+            case RSE_WORLD_COMMAND_UNFREEZE_ENTITY:
+                _database->setObjectFrozen(name, false);
+                break;
+            case RSE_WORLD_COMMAND_SET_SIMULATION:
+                _database->setSimulation(argument.as<RSC_Simulation>());
                 break;
             case RSE_WORLD_COMMAND_REMOVE_RESOURCE:
             case RSE_WORLD_COMMAND_REMOVE_ESSENCE:
@@ -653,28 +1293,102 @@ void RS_WorldSupervisor::_writeTransactionToDatabase(const SubmittedTransaction 
             case RSE_WORLD_COMMAND_REMOVE_SIGNAL:
             case RSE_WORLD_COMMAND_REMOVE_RECORDER:
             case RSE_WORLD_COMMAND_REMOVE_CONTROLLER:
-                _database.removeObject(name);
+                _database->removeObject(name);
+                _removeCharacterization(name);
                 break;
             default:
                 break;
         }
     }
-}
-
-void RS_WorldSupervisor::_answerTransactionPromises(SubmittedTransaction &transaction) {
-    for (auto &command : transaction.commands) command.promise.set_value(command.result);
-}
-
-RSize RS_WorldSupervisor::_getCommandParticipantIndex(RSE_WorldCommandType type) {
-    switch (type) {
-        case RSE_WORLD_COMMAND_ADD_RECORDER:
-        case RSE_WORLD_COMMAND_REMOVE_RECORDER:
-        case RSE_WORLD_COMMAND_ADD_CONTROLLER:
-        case RSE_WORLD_COMMAND_REMOVE_CONTROLLER:
-            return 1;
-        default:
-            return 0;
+    for (const SubmittedCommand &command : transaction.commands) {
+        const RSE_WorldCommandType type = command.command.type;
+        if (type == RSE_WORLD_COMMAND_ADD_CONTROLLER ||
+            type == RSE_WORLD_COMMAND_REMOVE_CONTROLLER) {
+            _pushRouteOfController();
+            break;
+        }
     }
+}
+
+void RS_WorldSupervisor::_deliverTransactionResult(const SubmittedTransaction &transaction) {
+    RS_WorldTransactionResult result;
+    result.id = transaction.user_transaction_id;
+    result.results.reserve(transaction.commands.size());
+    for (const SubmittedCommand &command : transaction.commands) {
+        result.results.push_back(command.result);
+    }
+
+    AdmittedUser user;
+    {
+        std::lock_guard lock(_admitted_user_mutex);
+        auto it = _admitted_users.find(transaction.user_name);
+        if (it == _admitted_users.end()) return;
+        user = it->second;
+    }
+    Servers servers = _getServers();
+    try {
+        if (user.server_type == RSE_WORLD_SERVER_LOCAL) {
+            RS_MODULE_POST(servers.local, deliverTransactionResult, transaction.user_name, result);
+        } else if (user.server_id < RIndex(servers.remotes.size())) {
+            RS_MODULE_POST(
+                servers.remotes[user.server_id],
+                deliverTransactionResult,
+                transaction.user_name,
+                result
+            );
+        }
+    } catch (const RS_CommunicationException &) {
+    }
+}
+
+RS_Any RS_WorldSupervisor::_getCharacterization(const RS_WorldCharacterizationName &name) {
+    return RS_MODULE_SYNC(_characterization_store, get, name);
+}
+
+void RS_WorldSupervisor::_putCharacterization(
+    const RS_WorldCharacterizationName &name,
+    RS_Any characterization
+) {
+    try {
+        RS_MODULE_SYNC(_characterization_store, put, name, std::move(characterization));
+    } catch (const RS_CommunicationException &) {
+    }
+}
+
+void RS_WorldSupervisor::_removeCharacterization(const RS_WorldCharacterizationName &name) {
+    try {
+        RS_MODULE_SYNC(_characterization_store, remove, name);
+    } catch (const RS_CommunicationException &) {
+    }
+}
+
+void RS_WorldSupervisor::_deliverMessages(const std::vector<RS_WorldMessage> &messages) {
+    Servers servers = _getServers();
+    try {
+        RS_MODULE_POST(servers.local, deliverMessages, messages);
+    } catch (const RS_CommunicationException &) {
+    }
+    for (auto &server : servers.remotes) {
+        try {
+            RS_MODULE_POST(server, deliverMessages, messages);
+        } catch (const RS_CommunicationException &) {
+        }
+    }
+}
+
+void RS_WorldSupervisor::_postMessage(RSE_WorldMessageLevel level, const std::string &text) {
+    if (_message_log) _message_log->postMessage(level, text);
+    RS_WorldMessage message;
+    message.time = std::chrono::system_clock::now();
+    message.level = level;
+    message.text = text;
+    _deliverMessages({message});
+}
+
+RSE_WorldTransactionParticipantType RS_WorldSupervisor::_getCommandParticipantType(
+    RSE_WorldCommandType type
+) {
+    return getWorldCommandParticipantType(type);
 }
 
 bool RS_WorldSupervisor::_isAddCommand(RSE_WorldCommandType type) {
@@ -696,7 +1410,9 @@ bool RS_WorldSupervisor::_isAddCommand(RSE_WorldCommandType type) {
 
 RS_WorldCharacterizationName RS_WorldSupervisor::_getCommandName(const RS_WorldCommand &command) {
     auto name_of = [](const auto &variant) -> std::string {
-        return variant.visit([](const auto &held) -> std::string { return held.name; });
+        return variant.visit([](const auto &characterization) -> std::string {
+            return characterization.name;
+        });
     };
     const RS_Any &argument = command.argument;
     switch (command.type) {
@@ -705,7 +1421,8 @@ RS_WorldCharacterizationName RS_WorldSupervisor::_getCommandName(const RS_WorldC
         case RSE_WORLD_COMMAND_UPDATE_RESOURCE:
             return {
                 RSE_WORLD_RSC_RESOURCE,
-                argument.as<std::pair<std::string, RSC_ResourceVariant>>().first};
+                argument.as<std::pair<std::string, RSC_ResourceVariant>>().first
+            };
         case RSE_WORLD_COMMAND_REMOVE_RESOURCE:
             return {RSE_WORLD_RSC_RESOURCE, argument.as<std::string>()};
         case RSE_WORLD_COMMAND_ADD_ESSENCE:
@@ -713,7 +1430,8 @@ RS_WorldCharacterizationName RS_WorldSupervisor::_getCommandName(const RS_WorldC
         case RSE_WORLD_COMMAND_UPDATE_ESSENCE:
             return {
                 RSE_WORLD_RSC_ESSENCE,
-                argument.as<std::pair<std::string, RSC_EssenceVariant>>().first};
+                argument.as<std::pair<std::string, RSC_EssenceVariant>>().first
+            };
         case RSE_WORLD_COMMAND_REMOVE_ESSENCE:
             return {RSE_WORLD_RSC_ESSENCE, argument.as<std::string>()};
         case RSE_WORLD_COMMAND_ADD_ENTITY:
@@ -750,25 +1468,25 @@ std::vector<RS_WorldCharacterizationName> RS_WorldSupervisor::_getCommandDepende
     std::vector<RS_WorldCharacterizationName> dependencies;
     auto add = [&](RSE_WorldRSCType type, const std::string &name) {
         if (name.empty()) return;
-        RS_WorldCharacterizationName one{type, name};
-        if (std::find(dependencies.begin(), dependencies.end(), one) == dependencies.end()) {
-            dependencies.push_back(std::move(one));
+        RS_WorldCharacterizationName dependency{type, name};
+        if (std::find(dependencies.begin(), dependencies.end(), dependency) == dependencies.end()) {
+            dependencies.push_back(std::move(dependency));
         }
     };
-    auto read_essence = [&](const RSC_EssenceVariant &essence) {
-        essence.visit([&](const auto &held) {
-            using Held = std::decay_t<decltype(held)>;
-            if constexpr (std::is_base_of_v<RSC_MaterialUnaryProperty, Held>) {
-                add(RSE_WORLD_RSC_ESSENCE, held.material_reference);
+    auto read_essence = [&](const RSC_EssenceVariant &essence_variant) {
+        essence_variant.visit([&](const auto &essence) {
+            using Essence = std::decay_t<decltype(essence)>;
+            if constexpr (std::is_base_of_v<RSC_MaterialUnaryProperty, Essence>) {
+                add(RSE_WORLD_RSC_ESSENCE, essence.material_reference);
             }
-            if constexpr (std::is_same_v<Held, RSC_MaterialOpticalPropertySimpleMicrofacet>) {
-                add(RSE_WORLD_RSC_RESOURCE, held.albedo_texture_reference);
-                add(RSE_WORLD_RSC_RESOURCE, held.roughness_metalness_texture_reference);
-                add(RSE_WORLD_RSC_RESOURCE, held.emission_texture_reference);
+            if constexpr (std::is_same_v<Essence, RSC_MaterialOpticalPropertySimpleMicrofacet>) {
+                add(RSE_WORLD_RSC_RESOURCE, essence.albedo_texture_reference);
+                add(RSE_WORLD_RSC_RESOURCE, essence.roughness_metalness_texture_reference);
+                add(RSE_WORLD_RSC_RESOURCE, essence.emission_texture_reference);
             }
-            if constexpr (std::is_base_of_v<RSC_MaterialPairPropertyBase, Held>) {
-                add(RSE_WORLD_RSC_ESSENCE, held.first_material_reference);
-                add(RSE_WORLD_RSC_ESSENCE, held.second_material_reference);
+            if constexpr (std::is_base_of_v<RSC_MaterialPairPropertyBase, Essence>) {
+                add(RSE_WORLD_RSC_ESSENCE, essence.first_material_reference);
+                add(RSE_WORLD_RSC_ESSENCE, essence.second_material_reference);
             }
         });
     };
@@ -782,45 +1500,49 @@ std::vector<RS_WorldCharacterizationName> RS_WorldSupervisor::_getCommandDepende
             read_essence(argument.as<std::pair<std::string, RSC_EssenceVariant>>().second);
             break;
         case RSE_WORLD_COMMAND_ADD_ENTITY:
-            argument.as<RSC_EntityVariant>().visit([&](const auto &held) {
-                using Held = std::decay_t<decltype(held)>;
-                if constexpr (std::is_same_v<Held, RSC_CosmicBackgroundUniform>) {
-                    add(RSE_WORLD_RSC_RESOURCE, held.texture_reference);
+            argument.as<RSC_EntityVariant>().visit([&](const auto &entity) {
+                using Entity = std::decay_t<decltype(entity)>;
+                if constexpr (std::is_same_v<Entity, RSC_CosmicBackgroundUniform>) {
+                    add(RSE_WORLD_RSC_RESOURCE, entity.texture_reference);
                 }
-                if constexpr (std::is_base_of_v<RSC_FloorBase, Held>) {
-                    add(RSE_WORLD_RSC_ESSENCE, held.material_reference);
+                if constexpr (std::is_base_of_v<RSC_FloorBase, Entity>) {
+                    add(RSE_WORLD_RSC_ESSENCE, entity.material_reference);
                 }
-                if constexpr (std::is_base_of_v<RSC_StructureBase, Held>) {
-                    for (const auto &material : held.material_references) {
+                if constexpr (std::is_base_of_v<RSC_StructureBase, Entity>) {
+                    for (const auto &material : entity.material_references) {
                         add(RSE_WORLD_RSC_ESSENCE, material);
                     }
                 }
-                if constexpr (std::is_same_v<Held, RSC_CameraPerspectiveRigidBodyLinked> || std::is_same_v<Held, RSC_CameraStereoRigidBodyLinked> || std::is_same_v<Held, RSC_RaySensorRigidBodyLinked>) {
-                    add(RSE_WORLD_RSC_ENTITY, held.structure_name);
+                if constexpr (std::is_same_v<Entity, RSC_CameraPerspectiveRigidBodyLinked> ||
+                              std::is_same_v<Entity, RSC_CameraStereoRigidBodyLinked> ||
+                              std::is_same_v<Entity, RSC_RaySensorRigidBodyLinked>) {
+                    add(RSE_WORLD_RSC_ENTITY, entity.structure_name);
                 }
                 // A structure, a camera and a ray sensor carry their own record and signal, which
                 // name the controller and the recorder they are sent to and read from.
-                if constexpr (!std::is_base_of_v<RSC_CosmicBackgroundBase, Held> && !std::is_base_of_v<RSC_FloorBase, Held>) {
-                    add(RSE_WORLD_RSC_CONTROLLER, held.record->target_controller_reference);
-                    add(RSE_WORLD_RSC_RECORDER, held.record->target_recorder_reference);
-                    add(RSE_WORLD_RSC_CONTROLLER, held.signal->source_controller_reference);
+                if constexpr (!std::is_base_of_v<RSC_CosmicBackgroundBase, Entity> &&
+                              !std::is_base_of_v<RSC_FloorBase, Entity>) {
+                    add(RSE_WORLD_RSC_CONTROLLER, entity.record->target_controller_reference);
+                    add(RSE_WORLD_RSC_RECORDER, entity.record->target_recorder_reference);
+                    add(RSE_WORLD_RSC_CONTROLLER, entity.signal->source_controller_reference);
                 }
             });
             break;
         case RSE_WORLD_COMMAND_ADD_RECORD:
-            argument.as<RSC_RecordVariant>().visit([&](const auto &held) {
-                using Held = std::decay_t<decltype(held)>;
-                add(RSE_WORLD_RSC_CONTROLLER, held.target_controller_reference);
-                add(RSE_WORLD_RSC_RECORDER, held.target_recorder_reference);
-                if constexpr (std::is_same_v<Held, RSC_IntersectRegionCuboidRigidBodyLinked> || std::is_same_v<Held, RSC_IntersectRegionSphereRigidBodyLinked>) {
-                    add(RSE_WORLD_RSC_ENTITY, held.structure_name);
+            argument.as<RSC_RecordVariant>().visit([&](const auto &record) {
+                using Record = std::decay_t<decltype(record)>;
+                add(RSE_WORLD_RSC_CONTROLLER, record.target_controller_reference);
+                add(RSE_WORLD_RSC_RECORDER, record.target_recorder_reference);
+                if constexpr (std::is_same_v<Record, RSC_IntersectRegionCuboidRigidBodyLinked> ||
+                              std::is_same_v<Record, RSC_IntersectRegionSphereRigidBodyLinked>) {
+                    add(RSE_WORLD_RSC_ENTITY, record.structure_name);
                 }
             });
             break;
         case RSE_WORLD_COMMAND_ADD_SIGNAL:
-            argument.as<RSC_SignalVariant>().visit([&](const auto &held) {
-                add(RSE_WORLD_RSC_CONTROLLER, held.source_controller_reference);
-                add(RSE_WORLD_RSC_ENTITY, held.structure_name);
+            argument.as<RSC_SignalVariant>().visit([&](const auto &signal) {
+                add(RSE_WORLD_RSC_CONTROLLER, signal.source_controller_reference);
+                add(RSE_WORLD_RSC_ENTITY, signal.structure_name);
             });
             break;
         default:
@@ -834,7 +1556,7 @@ void RS_WorldSupervisor::_validateCommandRSC(
     const RS_WorldCommand &command
 ) {
     auto validate = [&](const auto &variant) {
-        variant.visit([&](const auto &held) { validator.validate(held); });
+        variant.visit([&](const auto &characterization) { validator.validate(characterization); });
     };
     const RS_Any &argument = command.argument;
     switch (command.type) {

@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "rise_origin/core/kernel/rs_kernel_entity_manager.h"
-#include "rise_origin/core/kernel/rs_kernel_gid_registration.h"
+#include "rise_origin/core/kernel/rs_kernel_id_registration.h"
 #include "rise_origin/core/kernel/rs_kernel_structure_voxel_manager.h"
 #include "rise_origin/core/rs_world_record.h"
 #include "rise_origin/core/rs_world_signal.h"
@@ -42,7 +42,11 @@ class RS_KernelCameraStereoManager : public RS_KernelEntityManager {
      *        rigid-body-linked variant, take a reference on the host structure.
      * @throws RS_InvalidCharacterizationException if the characterization does not hold up.
      */
-    RS_KernelCameraStereoManager(RS_KernelManager *kernel_manager, const SupportedRSC &camera_rsc);
+    RS_KernelCameraStereoManager(
+        RS_KernelManager *kernel_manager,
+        const SupportedRSC &camera_rsc,
+        RGid gid
+    );
 
     /**
      * @brief Commit the camera to the kernel context.
@@ -53,16 +57,6 @@ class RS_KernelCameraStereoManager : public RS_KernelEntityManager {
      * @brief Decommit the camera from the kernel context.
      */
     void decommit() override;
-
-    /**
-     * @brief Retire the camera's names and structure reference.
-     */
-    void retire() override;
-
-    /**
-     * @brief Unretire the camera's names and structure reference.
-     */
-    void unretire() override;
 
     /**
      * @brief Stop rendering the camera while keeping its canvas at the last frame.
@@ -165,19 +159,14 @@ class RS_KernelCameraStereoManager : public RS_KernelEntityManager {
     std::string getSignalControllerName() const;
 
     /**
-     * @brief Global ID of the camera entity.
+     * @brief Worker-local id of the camera entity.
      */
-    RIndex getEntityGid() const;
+    RIndex getWid() const;
 
     /**
-     * @brief Global ID of the recorder record entry.
+     * @brief Gid of the camera entity.
      */
-    RIndex getRecordGid() const;
-
-    /**
-     * @brief Global ID of the controller signal entry.
-     */
-    RIndex getSignalGid() const;
+    RGid getGid() const;
 
     /**
      * @brief Linked structure name for rigid-body-linked cameras; empty for
@@ -189,23 +178,22 @@ class RS_KernelCameraStereoManager : public RS_KernelEntityManager {
      * @brief Linked structure gid for rigid-body-linked cameras;
      *        RS_NULL_INDEX for free cameras.
      */
-    RIndex getStructureGid() const;
+    RIndex getStructureWid() const;
 
     /**
-     * @brief Read-only access to the active camera characterization.
+     * @brief Gid of the structure this is built on, RS_NULL_GID for a free camera.
      */
-    [[nodiscard]] const SupportedRSC &getRSC() const;
+    RGid getStructureGid() const;
 
    private:
     RS_KernelManager *_kernel_manager = nullptr;
     std::unique_ptr<RS_MemoryScopedProvider> _scoped_device_provider;
 
-    RS_KernelGidRegistration _entity_registration;
-    RS_KernelGidRegistration _record_registration;
-    RS_KernelGidRegistration _signal_registration;
+    RS_KernelIdRegistration _entity_registration;
 
     /// Gid of the structure the camera is mounted on, RS_NULL_INDEX for a free camera.
-    RIndex _structure_gid = RS_NULL_INDEX;
+    RIndex _structure_wid = RS_NULL_INDEX;
+    RGid _structure_gid = RS_NULL_GID;
 
     bool _is_kernel_data_inited = false;
 

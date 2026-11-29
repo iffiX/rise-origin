@@ -41,7 +41,7 @@ class RSCF_ResolveIntersectRegionDependency
 };
 
 /**
- * @brief Per emitted pair: pack its record-gid-major sort key and its identity index.
+ * @brief Per emitted pair: pack its record-wid-major sort key and its identity index.
  */
 class RSCF_GetIntersectRegionPairKeys
     : public device::RS_ComputeFunction<RSCF_GetIntersectRegionPairKeys> {
@@ -146,7 +146,7 @@ class RS_IntersectRegionCompute {
             if (intersect_region >= obj_ids.size()) return;
 
             RS_IntersectRegionObjectIdentifier id;
-            id.record_gid = IR_G(gid);
+            id.record_wid = IR_G(wid);
             id.type = IR_G(type);
             id.half_size = IR_G(half_size);
             id.radius = IR_G(radius);
@@ -223,7 +223,7 @@ class RS_IntersectRegionCompute {
     };
 
     /**
-     * @brief Per voxel: emit one (record_gid, structure_gid) pair for each region containing its
+     * @brief Per voxel: emit one (record_wid, structure_wid) pair for each region containing its
      *        world center, packed at the voxel's exclusive prefix-sum offset.
      */
     class RSCF_WriteIntersectRegionMembership
@@ -245,7 +245,7 @@ class RS_IntersectRegionCompute {
             if (ctx.intersect_region_bvh.object_identifiers.size() == 0) return;
 
             Vec3C center = Vec3C(V_G(voxel, position));
-            RIndex structure_gid = V_G(voxel, structure_gid);
+            RIndex structure_wid = V_G(voxel, structure_wid);
             RSize out = offsets.template get<RSize>(dense_index);
 
             auto accessor = ctx.intersect_region_bvh.root();
@@ -261,8 +261,8 @@ class RS_IntersectRegionCompute {
                     auto* obj = accessor.object();
                     if (obj != nullptr && obj->contains(RVec3f(center))) {
                         RS_IntersectRegionPair pair;
-                        pair.record_gid = obj->record_gid;
-                        pair.structure_gid = structure_gid;
+                        pair.record_wid = obj->record_wid;
+                        pair.structure_wid = structure_wid;
                         pair.closest_relative_offset = RVec3f(center) - obj->position;
                         pairs[out] = pair;
                         out++;

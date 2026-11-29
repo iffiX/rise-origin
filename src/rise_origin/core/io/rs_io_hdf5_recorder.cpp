@@ -15,8 +15,7 @@ namespace HF = HighFive;
 
 namespace rise {
 
-RS_IOHDF5Recorder::RS_IOHDF5Recorder(const string &name, const string &file_path)
-    : _name(name) {
+RS_IOHDF5Recorder::RS_IOHDF5Recorder(const string &name, const string &file_path) : _name(name) {
     HF::FileAccessProps file_access_props;
     file_access_props.add(HF::FileVersionBounds(H5F_LIBVER_V110, H5F_LIBVER_LATEST));
     try {
@@ -288,7 +287,7 @@ RS_IOHDF5Recorder::StructureRecordData &RS_IOHDF5Recorder::_createOrGetStructure
         d.voxels_group->createDataSet<uint8_t>("connectivity", space_1d, create_props_1d);
         d.voxels_group->createDataSet<bool>("is_surface", space_1d, create_props_1d);
         d.voxels_group->createDataSet<bool>("is_rigid", space_1d, create_props_1d);
-        d.voxels_group->createDataSet<RIndex>("material", space_1d, create_props_1d);
+        d.voxels_group->createDataSet<RGid>("material", space_1d, create_props_1d);
         d.voxels_group->createDataSet<RFloat>("expansion", space_1d, create_props_1d);
         d.voxels_group->createDataSet<RFloat>("orientation", space_4d, create_props_4d);
         d.voxels_group->createDataSet<RFloat>("position", space_3d, create_props_3d);
@@ -431,7 +430,7 @@ RS_IOHDF5Recorder::CameraRecordData &RS_IOHDF5Recorder::_createOrGetCameraRecord
 
     if (has_entity_info) {
         d.entity_info_group->createDataSet<RIndex>("entity_type", space_depth, create_props_depth);
-        d.entity_info_group->createDataSet<RIndex>("entity_gid", space_depth, create_props_depth);
+        d.entity_info_group->createDataSet<RGid>("entity_gid", space_depth, create_props_depth);
     }
 
     if (has_camera_state) {
@@ -520,7 +519,7 @@ RS_IOHDF5Recorder::CameraStereoRecordData &RS_IOHDF5Recorder::_createOrGetCamera
             eye.entity_info_group->createDataSet<RIndex>(
                 "entity_type", space_depth, create_props_depth
             );
-            eye.entity_info_group->createDataSet<RIndex>(
+            eye.entity_info_group->createDataSet<RGid>(
                 "entity_gid", space_depth, create_props_depth
             );
         }
@@ -606,7 +605,7 @@ RS_IOHDF5Recorder::RaySensorRecordData &RS_IOHDF5Recorder::_createOrGetRaySensor
         d.hit_group->createDataSet<RFloat>("hit_position", space_3d, create_props_3d);
     }
     if (has_entity_info) {
-        d.entity_info_group->createDataSet<RIndex>("entity_gid", space_1d, create_props_1d);
+        d.entity_info_group->createDataSet<RGid>("entity_gid", space_1d, create_props_1d);
         d.entity_info_group->createDataSet<RIndex>("entity_type", space_1d, create_props_1d);
     }
     if (has_entity_detail) {
@@ -615,7 +614,7 @@ RS_IOHDF5Recorder::RaySensorRecordData &RS_IOHDF5Recorder::_createOrGetRaySensor
         d.entity_detail_group->createDataSet<RIndex>("voxel_sid", space_1d, create_props_1d);
     }
     if (has_material) {
-        d.material_group->createDataSet<RIndex>("material_id", space_1d, create_props_1d);
+        d.material_group->createDataSet<RGid>("material_id", space_1d, create_props_1d);
         d.material_group->createDataSet<RFloat>("emission", space_1d, create_props_1d);
     }
     if (has_normal) {
@@ -658,7 +657,7 @@ RS_IOHDF5Recorder::_createOrGetIntersectRegionRecordData(const std::string &regi
     // offset are stored alongside the flat rows to slice the flat data back per frame.
     d.memberships_group->createDataSet<RBigSize>("membership_num", space_1d, create_props_1d);
     d.memberships_group->createDataSet<RBigSize>("membership_offset", space_1d, create_props_1d);
-    d.memberships_group->createDataSet<RIndex>("structure_gid", space_1d, create_props_1d);
+    d.memberships_group->createDataSet<RGid>("structure_gid", space_1d, create_props_1d);
     d.memberships_group->createDataSet<RFloat>(
         "closest_relative_position", space_3d, create_props_3d
     );
@@ -679,7 +678,7 @@ void RS_IOHDF5Recorder::_writeStructureVoxelFrame(
     auto v_connectivity_buf = make_unique<uint8_t[]>(v_num);
     auto v_is_surface_buf = make_unique<bool[]>(v_num);
     auto v_is_rigid_buf = make_unique<bool[]>(v_num);
-    auto v_material_buf = make_unique<RIndex[]>(v_num);
+    auto v_material_buf = make_unique<RGid[]>(v_num);
     auto v_expansion_buf = make_unique<RFloat[]>(v_num);
     auto v_orientation_buf = make_unique<RFloat[]>(v_num * 4);
     auto v_position_buf = make_unique<RFloat[]>(v_num * 3);

@@ -32,7 +32,7 @@ from PySide6 import QtGui
 from PySide6.QtCore import Qt
 
 from rise_origin import (
-    RS_NULL_INDEX,
+    RS_NULL_GID,
     RS_WorldForceSignal,
     RS_WorldIntersectRegionRecord,
     RS_WorldTaskDataCreated,
@@ -63,7 +63,7 @@ HINT = "Fly the ball into the cube with the UP / DOWN / LEFT / RIGHT arrow keys"
 _push = [0.0, 0.0]
 
 # Shared readout: written by control from the region record, drawn by the hud.
-_state = {"populated": False, "ball_gid": RS_NULL_INDEX, "inside": False, "distance": None}
+_state = {"populated": False, "ball_gid": RS_NULL_GID, "inside": False, "distance": None}
 
 
 def build():
@@ -106,7 +106,7 @@ def control(time, controllers):
             continue
         gids = record.memberships.structure_gid().numpy()
         rows = np.where(gids == ball_gid)[0]
-        if ball_gid != RS_NULL_INDEX and rows.size > 0:
+        if ball_gid != RS_NULL_GID and rows.size > 0:
             inside = True
             offset = record.memberships.closest_relative_position().numpy()[rows[0]]
             distance = float(np.linalg.norm(offset))
@@ -199,7 +199,7 @@ def _populate(handle):
 
     created = ball_task.get().value
     _state["ball_gid"] = (
-        created.gid if isinstance(created, RS_WorldTaskDataCreated) else RS_NULL_INDEX
+        created.gid if isinstance(created, RS_WorldTaskDataCreated) else RS_NULL_GID
     )
 
 

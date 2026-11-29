@@ -10,13 +10,23 @@
 #include <utility>
 #include <vector>
 
-#include "core/handle/rs_world_user_handle.h"
-#include "core/rs_world_coordinator.h"
-#include "core/rs_world_guest.h"
+#include "core/common/rs_world_module.h"
+#include "core/guest/rs_world_guest.h"
+#include "core/handle/rs_world_local_handle.h"
+#include "core/local/rs_world_local_server.h"
+#include "core/remote/rs_world_remote_server.h"
+#include "core/sentinel/rs_world_sentinel.h"
+#include "core/service/rs_world_service_characterization_store.h"
+#include "core/service/rs_world_service_id_generator.h"
+#include "core/supervisor/rs_world_supervisor.h"
+#include "core/worker/rs_world_worker.h"
 #include "device/platform/rs_platform.h"
+#include "rise_origin/rsc/rs_rsc_validator.h"
 #include "rise_origin/rsc/rsc_world.h"
+#include "rise_origin/utils/rs_conf.h"
 #include "rise_origin/utils/rs_exception.h"
 #include "rise_origin/utils/rs_logging.h"
+#include "rise_origin/utils/string/rs_format.h"
 
 using namespace std;
 using namespace rise;
@@ -37,7 +47,16 @@ class RiseOriginImpl {
     // Whether this engine holds the process's one world.
     bool is_world_held = false;
 
-    std::shared_ptr<RS_WorldCoordinator> coordinator{};
+    // The engine spawns the modules of a local world and is the only one to hold them strongly;
+    // they hold each other weakly. The services come first and go last.
+    RS_WorldModuleReference<RS_WorldServiceIdGenerator> service_id_generator{};
+    RS_WorldModuleReference<RS_WorldServiceCharacterizationStore> service_characterization_store{};
+    RS_WorldModuleReference<RS_WorldSupervisor> supervisor{};
+    RS_WorldModuleReference<RS_WorldSentinel> sentinel{};
+    RS_WorldModuleReference<RS_WorldLocalServer> local_server{};
+    RS_WorldModuleReference<RS_WorldRemoteServer> remote_server{};
+    RS_WorldModuleReference<RS_WorldWorker> worker{};
+    std::shared_ptr<RS_MemoryProvider> host_provider{};
     std::shared_ptr<RS_WorldGuest> guest{};
     std::thread free_thread{};
 
@@ -51,7 +70,7 @@ class RiseOriginImpl {
         // Stopping ends a local world, so a caller who let the engine go while its world still ran
         // is told what became of it. A connected world is left running, since it outlives this
         // process by design and only the connection to it closes.
-        if (coordinator && world_handle && !world_handle->isEnd()) {
+        if (worker && world_handle && !world_handle->isEnd()) {
             if (auto logger = logging::get("root")) {
                 logger->warn(
                     "RiseOrigin destroyed while world '{}' was still running, so it was ended "
@@ -102,19 +121,12 @@ class RiseOriginImpl {
         // A world that never started holds the session no longer, so the next hello or connect on
         // this engine is served rather than refused for one that failed.
         try {
-            coordinator = make_shared<RS_WorldCoordinator>(local_device);
-            coordinator->init();
-
-            auto [handle, callback] = coordinator->start(std::move(world));
-
+            auto [handle, callback] = _buildWorld(std::move(world));
             world_handle = handle;
-
             _startFreeThread();
-
             return {handle, callback};
         } catch (...) {
-            if (coordinator) coordinator->free();
-            coordinator.reset();
+            _freeWorld();
             _endSession();
             throw;
         }
@@ -164,16 +176,117 @@ class RiseOriginImpl {
     }
 
     void stop() {
-        if (coordinator) coordinator->stop();
+        if (supervisor) {
+            supervisor->terminateWorld(RSE_WORLD_END_TERMINATED, "stopped by the engine");
+        }
         if (guest) guest->disconnect();
 
         // The cleanup thread waits for the session to end, so joining it here is what makes
         // stopping synchronous: on return the world has ended and everything it held is freed.
         if (free_thread.joinable()) free_thread.join();
 
-        coordinator.reset();
         guest.reset();
         world_handle.reset();
+    }
+
+    /**
+     * @brief Spawn the modules of a local world in order: the supervisor with the world to load,
+     *        the sentinel, the servers, then the worker. The worker registers and is loaded.
+     * @return The local user's handle and the callback the engine drives each control step.
+     * @throws RS_InvalidCharacterizationException when the characterization does not hold up.
+     */
+    std::pair<std::shared_ptr<RS_WorldHandle>, std::shared_ptr<RS_WorldCallback>> _buildWorld(
+        RSC_World &&world_rsc
+    ) {
+        RS_RSCValidator validator;
+        validator.validate(world_rsc);
+
+        const RSC_Simulation &sim_rsc = *world_rsc.simulation;
+        RS_WorldWorkerConfig config;
+        config.name = world_rsc.name;
+        config.simulation = sim_rsc;
+
+        service_id_generator = RS_WorldModuleReference(make_shared<RS_WorldServiceIdGenerator>());
+        service_id_generator->init();
+        service_id_generator->start();
+
+        service_characterization_store =
+            RS_WorldModuleReference(make_shared<RS_WorldServiceCharacterizationStore>());
+        service_characterization_store->init();
+        service_characterization_store->start();
+
+        supervisor = RS_WorldModuleReference(make_shared<RS_WorldSupervisor>());
+        sim_rsc.user.authentication.visit([this](const auto &auth) { supervisor->init(auth); });
+        supervisor->start(
+            RS_WorldModuleWeakReference(service_id_generator),
+            RS_WorldModuleWeakReference(service_characterization_store)
+        );
+        supervisor->loadWorld(world_rsc);
+
+        sentinel = RS_WorldModuleReference(make_shared<RS_WorldSentinel>());
+        sentinel->init();
+        sentinel->start(RS_WorldModuleWeakReference(supervisor));
+
+        local_server = RS_WorldModuleReference(make_shared<RS_WorldLocalServer>());
+        local_server->init(world_rsc.name);
+        local_server->start(RS_WorldModuleWeakReference(supervisor));
+
+        if (sim_rsc.remote.is_enabled) {
+            host_provider = getMemoryProvider({RSE_DEVICE_TYPE_CPU, 0});
+            remote_server = RS_WorldModuleReference(make_shared<RS_WorldRemoteServer>());
+            remote_server->init(sim_rsc.remote, host_provider.get());
+            remote_server->start(RS_WorldModuleWeakReference(supervisor));
+        }
+
+        worker = RS_WorldModuleReference(make_shared<RS_WorldWorker>());
+        worker->init(RS_WORLD_LOCAL_WORKER, local_device, config);
+        worker->start(
+            RS_WorldModuleWeakReference(supervisor), RS_WorldModuleWeakReference(sentinel)
+        );
+        return {local_server->getHandle(), local_server->getCallback()};
+    }
+
+    /**
+     * @brief End the modules of a local world in the reverse of the order they started, and let
+     *        them go.
+     */
+    void _freeWorld() {
+        if (worker) {
+            worker->stop();
+            worker->free();
+        }
+        if (remote_server) {
+            remote_server->stop();
+            remote_server->free();
+        }
+        if (local_server) {
+            local_server->stop();
+            local_server->free();
+        }
+        if (sentinel) {
+            sentinel->stop();
+            sentinel->free();
+        }
+        if (supervisor) {
+            supervisor->stop();
+            supervisor->free();
+        }
+        if (service_characterization_store) {
+            service_characterization_store->stop();
+            service_characterization_store->free();
+        }
+        if (service_id_generator) {
+            service_id_generator->stop();
+            service_id_generator->free();
+        }
+        worker.reset();
+        remote_server.reset();
+        local_server.reset();
+        sentinel.reset();
+        supervisor.reset();
+        service_characterization_store.reset();
+        service_id_generator.reset();
+        host_provider.reset();
     }
 
     /**
@@ -184,7 +297,12 @@ class RiseOriginImpl {
         // A session that ended on its own left its thread finished but unjoined.
         if (free_thread.joinable()) free_thread.join();
         free_thread = std::thread([this]() {
-            if (coordinator) coordinator->free();
+            if (worker) {
+                // The world's own thread ends the world; waiting on it is what makes this a free
+                // and not a stop.
+                world_handle->waitForEnd();
+                _freeWorld();
+            }
             if (guest) guest->free();
             logging::get("root")->debug("World session freed");
             _endSession();

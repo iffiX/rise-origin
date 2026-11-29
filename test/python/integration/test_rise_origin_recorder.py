@@ -279,6 +279,7 @@ def test_structure_datasets_hold_the_cube_at_rest():
             assert np.all(voxels.is_rigid)
             assert np.all(voxels.is_surface)
             assert np.all(voxels.material == material_gid)
+            assert voxels.material.dtype == np.uint64
             assert np.all(voxels.expansion == 0.0)
             assert np.allclose(voxels.orientation, UNIT_QUATERNION)
             assert np.allclose(
@@ -368,6 +369,7 @@ def _check_camera_pixels(frame_num, camera, cube_gid, position):
         camera.entity_info.entity_type == rs.RSE_WORLD_ENTITY_TYPE_STRUCTURE_VOXEL
     )
     assert camera.entity_info.entity_gid.shape == (frame_num, 1, 1)
+    assert camera.entity_info.entity_gid.dtype == np.uint64
     assert np.all(camera.entity_info.entity_gid == cube_gid)
     assert camera.camera_state.position.shape == (frame_num, 3)
     assert np.allclose(camera.camera_state.position, position, atol=1e-6)
@@ -423,6 +425,63 @@ def test_stereo_camera_datasets_hold_the_near_face_per_eye():
             _check_camera_pixels(len(stereo), stereo.right, cube_gid, right_position)
 
 
+def _make_floor_world(name, path):
+    """Build a floor with a two-ray sensor above it: one ray down onto the floor, one ray up into
+    an empty sky."""
+    return rsc.World(
+        name,
+        essences=[
+            rsc.essence.Material("m"),
+            rsc.essence.MaterialPhysicalPropertyRigid(
+                "mp", material_reference="m", density=DENSITY
+            ),
+        ],
+        entities=[
+            rsc.entity.FloorFlat("floor", material_reference="m", height=0.0),
+            rsc.entity.RaySensorFree(
+                "ray",
+                ray_directions=[rs.RVec3rf(0.0, 0.0, -1.0), rs.RVec3rf(0.0, 0.0, 1.0)],
+                origin_position=rs.RVec3rf(0.0, 0.0, 0.5),
+                record=rsc.entity.RaySensorRecord(
+                    has_hit=True, has_entity_info=True, target_recorder_reference="rec"
+                ),
+            ),
+        ],
+        recorders=[rsc.recorder.RecorderHDF5("rec", path=path)],
+        simulation=rsc.simulation.Simulation(
+            environment=rsc.simulation.Environment(gravity_acceleration=0.0),
+            record=rsc.simulation.Record(frequency=RECORD_FREQUENCY),
+            runtime=rsc.simulation.Runtime(
+                log_level="warn", max_time=0.05, record_buffer_size=1
+            ),
+        ),
+    )
+
+
+def test_ray_sensor_names_the_floor_it_hits_and_the_sky_it_misses():
+    """The floor ray carries the floor's own gid; the sky ray carries the null gid, since the
+    world has no cosmic background, and the entity type says which is which."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "floor.h5")
+        origin = rs.RiseOrigin("cpu")
+        handle, _ = origin.hello(_make_floor_world("floor", path))
+        assert handle.wait_for_running() is True
+        floor_gid = handle.find_entity_gid("floor")
+        assert floor_gid != rs.RS_NULL_GID
+        handle.wait_for_end()
+        assert handle.get_status() == rs.RSE_WORLD_END_SUCCESS
+        with HDF5Reader(path) as reader:
+            ray = reader["ray"]
+            frame_num = len(ray)
+            entity_info = ray.entity_info
+            gids = np.asarray(entity_info.entity_gid).reshape(frame_num, 2)
+            types = np.asarray(entity_info.entity_type).reshape(frame_num, 2)
+            assert np.all(gids[:, 0] == floor_gid)
+            assert np.all(types[:, 0] == rs.RSE_WORLD_ENTITY_TYPE_FLOOR)
+            assert np.all(gids[:, 1] == rs.RS_NULL_GID)
+            assert np.all(types[:, 1] == rs.RSE_WORLD_ENTITY_TYPE_COSMIC_BACKGROUND)
+
+
 def test_ray_sensor_datasets_hold_one_ray_that_hits_the_cube():
     """Seven groups, one ray per frame, hitting the middle voxel of the near face one meter
     away with the face's normal, the cube's material, and no motion."""
@@ -451,6 +510,7 @@ def test_ray_sensor_datasets_hold_one_ray_that_hits_the_cube():
 
             entity_info = ray.entity_info
             assert entity_info.entity_gid.shape == (frame_num,)
+            assert entity_info.entity_gid.dtype == np.uint64
             assert np.all(entity_info.entity_gid == cube_gid)
             assert entity_info.entity_type.shape == (frame_num,)
             assert np.all(
@@ -469,6 +529,7 @@ def test_ray_sensor_datasets_hold_one_ray_that_hits_the_cube():
 
             material = ray.material
             assert material.material_id.shape == (frame_num,)
+            assert material.material_id.dtype == np.uint64
             assert np.all(material.material_id == material_gid)
             assert material.emission.shape == (frame_num,)
             assert np.all(material.emission == 0.0)
@@ -509,6 +570,7 @@ def test_region_datasets_hold_the_cube_inside_the_sphere():
             assert np.all(memberships.membership_num == 1)
             assert np.array_equal(memberships.membership_offset, np.arange(frame_num))
             assert memberships.structure_gid.shape == (frame_num,)
+            assert memberships.structure_gid.dtype == np.uint64
             assert np.all(memberships.structure_gid == cube_gid)
             assert memberships.closest_relative_position.shape == (frame_num, 3)
             assert np.allclose(

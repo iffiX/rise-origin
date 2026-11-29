@@ -102,9 +102,9 @@ class RS_VisionDenoiseCompute {
             FloatC center_depth = FloatC(ctx.camera_aux_depth_z[camera][{i, j}]);
             RS_CameraPixelObjectKey center_object_key = ctx.camera_aux_object_key[camera][{i, j}];
             RIndex center_kind =
-                center_object_key.entity_gid >= RS_WORLD_RSC_ENTITY_RESERVED_GID_NUM
+                center_object_key.entity_wid >= RS_WORLD_RSC_ENTITY_RESERVED_WID_NUM
                     ? RIndex(0)
-                    : center_object_key.entity_gid;
+                    : center_object_key.entity_wid;
             RIndex center_vision_material_key = center_object_key.vision_material_key;
             FloatC sigma_color = FloatC(k->vision_denoise_sigma_color);
             FloatC sigma_normal = FloatC(k->vision_denoise_sigma_normal);
@@ -128,9 +128,9 @@ class RS_VisionDenoiseCompute {
                     RS_CameraPixelObjectKey n_object_key =
                         ctx.camera_aux_object_key[camera][{ni, nj}];
 
-                    RIndex n_kind = n_object_key.entity_gid >= RS_WORLD_RSC_ENTITY_RESERVED_GID_NUM
+                    RIndex n_kind = n_object_key.entity_wid >= RS_WORLD_RSC_ENTITY_RESERVED_WID_NUM
                                         ? RIndex(0)
-                                        : n_object_key.entity_gid;
+                                        : n_object_key.entity_wid;
                     // Hard binary edge stop on object category + vision material key.
                     if (n_kind != center_kind ||
                         n_object_key.vision_material_key != center_vision_material_key)
@@ -400,9 +400,9 @@ class RS_VisionDenoiseCompute {
             FloatC center_depth = FloatC(ctx.camera_aux_depth_z[camera][{i, j}]);
             RS_CameraPixelObjectKey center_object_key = ctx.camera_aux_object_key[camera][{i, j}];
             RIndex center_kind =
-                center_object_key.entity_gid >= RS_WORLD_RSC_ENTITY_RESERVED_GID_NUM
+                center_object_key.entity_wid >= RS_WORLD_RSC_ENTITY_RESERVED_WID_NUM
                     ? RIndex(0)
-                    : center_object_key.entity_gid;
+                    : center_object_key.entity_wid;
             RIndex center_vision_material_key = center_object_key.vision_material_key;
             FloatC sigma_color = FloatC(k->vision_denoise_sigma_color);
             FloatC sigma_normal = FloatC(k->vision_denoise_sigma_normal);
@@ -430,9 +430,9 @@ class RS_VisionDenoiseCompute {
                     RS_CameraPixelObjectKey n_object_key =
                         ctx.camera_aux_object_key[camera][{ni, nj}];
 
-                    RIndex n_kind = n_object_key.entity_gid >= RS_WORLD_RSC_ENTITY_RESERVED_GID_NUM
+                    RIndex n_kind = n_object_key.entity_wid >= RS_WORLD_RSC_ENTITY_RESERVED_WID_NUM
                                         ? RIndex(0)
-                                        : n_object_key.entity_gid;
+                                        : n_object_key.entity_wid;
                     // Hard binary edge stop on object category + vision material key.
                     if (n_kind != center_kind ||
                         n_object_key.vision_material_key != center_vision_material_key)

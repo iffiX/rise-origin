@@ -113,8 +113,7 @@ std::vector<RS_WorldCharacterizationName> RS_WorldForwardHandle::findDirectDepen
     return _raw->findDirectDependents(name);
 }
 
-RS_WorldTask RS_WorldForwardHandle::removeWithDependents(const RS_WorldCharacterizationName &name
-) {
+RS_WorldTask RS_WorldForwardHandle::removeWithDependents(const RS_WorldCharacterizationName &name) {
     return _raw->removeWithDependents(name);
 }
 
@@ -137,11 +136,11 @@ rsc::RSC_ResourceVariant RS_WorldForwardHandle::findResource(const std::string &
     return _raw->findResource(name);
 }
 
-RIndex RS_WorldForwardHandle::findResourceGID(const std::string &name) {
+RGid RS_WorldForwardHandle::findResourceGID(const std::string &name) {
     return _raw->findResourceGID(name);
 }
 
-std::string RS_WorldForwardHandle::findResourceName(RIndex gid) {
+std::string RS_WorldForwardHandle::findResourceName(RGid gid) {
     return _raw->findResourceName(gid);
 }
 
@@ -167,13 +166,11 @@ rsc::RSC_EssenceVariant RS_WorldForwardHandle::findEssence(const std::string &na
     return _raw->findEssence(name);
 }
 
-RIndex RS_WorldForwardHandle::findEssenceGID(const std::string &name) {
+RGid RS_WorldForwardHandle::findEssenceGID(const std::string &name) {
     return _raw->findEssenceGID(name);
 }
 
-std::string RS_WorldForwardHandle::findEssenceName(RIndex gid) {
-    return _raw->findEssenceName(gid);
-}
+std::string RS_WorldForwardHandle::findEssenceName(RGid gid) { return _raw->findEssenceName(gid); }
 
 /*****************************************************************
  * Entity
@@ -202,11 +199,11 @@ rsc::RSC_EntityVariant RS_WorldForwardHandle::findEntity(const std::string &name
     return _raw->findEntity(name);
 }
 
-RIndex RS_WorldForwardHandle::findEntityGID(const std::string &name) {
+RGid RS_WorldForwardHandle::findEntityGID(const std::string &name) {
     return _raw->findEntityGID(name);
 }
 
-std::string RS_WorldForwardHandle::findEntityName(RIndex gid) { return _raw->findEntityName(gid); }
+std::string RS_WorldForwardHandle::findEntityName(RGid gid) { return _raw->findEntityName(gid); }
 
 /*****************************************************************
  * Record
@@ -223,11 +220,11 @@ rsc::RSC_RecordVariant RS_WorldForwardHandle::findRecord(const std::string &name
     return _raw->findRecord(name);
 }
 
-RIndex RS_WorldForwardHandle::findRecordGID(const std::string &name) {
+RGid RS_WorldForwardHandle::findRecordGID(const std::string &name) {
     return _raw->findRecordGID(name);
 }
 
-std::string RS_WorldForwardHandle::findRecordName(RIndex gid) { return _raw->findRecordName(gid); }
+std::string RS_WorldForwardHandle::findRecordName(RGid gid) { return _raw->findRecordName(gid); }
 
 /*****************************************************************
  * Signal
@@ -244,11 +241,11 @@ rsc::RSC_SignalVariant RS_WorldForwardHandle::findSignal(const std::string &name
     return _raw->findSignal(name);
 }
 
-RIndex RS_WorldForwardHandle::findSignalGID(const std::string &name) {
+RGid RS_WorldForwardHandle::findSignalGID(const std::string &name) {
     return _raw->findSignalGID(name);
 }
 
-std::string RS_WorldForwardHandle::findSignalName(RIndex gid) { return _raw->findSignalName(gid); }
+std::string RS_WorldForwardHandle::findSignalName(RGid gid) { return _raw->findSignalName(gid); }
 
 /*****************************************************************
  * Recorder
@@ -265,11 +262,11 @@ rsc::RSC_RecorderVariant RS_WorldForwardHandle::findRecorder(const std::string &
     return _raw->findRecorder(name);
 }
 
-RIndex RS_WorldForwardHandle::findRecorderGID(const std::string &name) {
+RGid RS_WorldForwardHandle::findRecorderGID(const std::string &name) {
     return _raw->findRecorderGID(name);
 }
 
-std::string RS_WorldForwardHandle::findRecorderName(RIndex gid) {
+std::string RS_WorldForwardHandle::findRecorderName(RGid gid) {
     return _raw->findRecorderName(gid);
 }
 
@@ -288,11 +285,11 @@ rsc::RSC_ControllerVariant RS_WorldForwardHandle::findController(const std::stri
     return _raw->findController(name);
 }
 
-RIndex RS_WorldForwardHandle::findControllerGID(const std::string &name) {
+RGid RS_WorldForwardHandle::findControllerGID(const std::string &name) {
     return _raw->findControllerGID(name);
 }
 
-std::string RS_WorldForwardHandle::findControllerName(RIndex gid) {
+std::string RS_WorldForwardHandle::findControllerName(RGid gid) {
     return _raw->findControllerName(gid);
 }
 

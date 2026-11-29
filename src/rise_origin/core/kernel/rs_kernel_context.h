@@ -47,8 +47,8 @@
 namespace rise {
 
 struct RS_FloorMem {
-    // Material gid for contact pair-table lookups.
-    RIndex material_gid = RS_NULL_INDEX;
+    // Material wid for contact pair-table lookups.
+    RIndex material_wid = RS_NULL_INDEX;
 
     // Flat floor plane height (z, meters).
     RFloat height = 0;
@@ -152,7 +152,7 @@ struct RS_KernelContextHostData {
     RS_CompactLayout transform_layout;
 
     /// Per-structure host map of emissive voxel handles,
-    /// maps structure_gid -> emissive voxel handles
+    /// maps structure wid -> emissive voxel handles
     std::unordered_map<RIndex, std::vector<RHandle>> structure_emissive_voxel_handles_map;
 };
 
@@ -173,6 +173,10 @@ struct RS_KernelContext {
     using VisionMaterialMemType = logic::RS_VisionMaterialMem<FloatMemAccuracy_>;
 
     using RaySensorMemType = logic::RS_RaySensorMem<FloatMemAccuracy_>;
+
+    // Id data: the gid behind each entity wid and each essence wid, for the records.
+    device::RS_Vector<RGid> entity_gid_of_wid;
+    device::RS_Vector<RGid> essence_gid_of_wid;
 
     // Spatial data.
     logic::RS_VoxelContactBVH static_voxel_contact_bvh;

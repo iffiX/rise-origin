@@ -65,7 +65,7 @@ class RS_CameraMem {
      * Pre-set attributes
      */
     /// Global id of the camera entity.
-    RIndex gid = RS_NULL_INDEX;
+    RIndex wid = RS_NULL_INDEX;
 
     /// Structure id of the rigid body the camera rides. (rigid-body-linked only)
     RIndex rigid_body_sid = RS_NULL_INDEX;
@@ -173,16 +173,16 @@ class RS_CameraMem {
     RBigSize frame_count = 0;
 };
 
-/// Identity of the hit object at a pixel: entity_gid + packed vision material key.
-/// entity_gid: cosmic background = 0, floor = 1, structure voxel = its entity gid.
-/// vision_material_key: packed material gid and optical mid for voxel hits; 0 for floor;
+/// Identity of the hit object at a pixel: entity_wid + packed vision material key.
+/// entity_wid: cosmic background = 0, floor = 1, structure voxel = its entity wid.
+/// vision_material_key: packed material wid and optical mid for voxel hits; 0 for floor;
 /// sentinel cosmic-background miss. See RS_VisionMaterialKeyUnion.
 struct RS_CameraPixelObjectKey {
-    RIndex entity_gid = RS_WORLD_RSC_COSMIC_BACKGROUND_GID;
+    RIndex entity_wid = RS_WORLD_RSC_COSMIC_BACKGROUND_WID;
     RIndex vision_material_key = 0;
 
     HOST_DEVICE_INLINE_QUALIFIER bool operator==(const RS_CameraPixelObjectKey& other) const {
-        return entity_gid == other.entity_gid && vision_material_key == other.vision_material_key;
+        return entity_wid == other.entity_wid && vision_material_key == other.vision_material_key;
     }
 
     HOST_DEVICE_INLINE_QUALIFIER bool operator!=(const RS_CameraPixelObjectKey& other) const {
@@ -191,13 +191,13 @@ struct RS_CameraPixelObjectKey {
 
     /// True when this key marks a cosmic-background pixel.
     HOST_DEVICE_INLINE_QUALIFIER bool isCosmicBackground() const {
-        return entity_gid == RS_WORLD_RSC_COSMIC_BACKGROUND_GID;
+        return entity_wid == RS_WORLD_RSC_COSMIC_BACKGROUND_WID;
     }
 };
 
 /// Sentinel for cosmic-background pixels: the cosmic background entity with no material.
 constexpr RS_CameraPixelObjectKey RS_CAMERA_PIXEL_OBJECT_KEY_MISS_SENTINEL = {
-    RS_WORLD_RSC_COSMIC_BACKGROUND_GID,
+    RS_WORLD_RSC_COSMIC_BACKGROUND_WID,
     ~RIndex(0)
 };
 
@@ -206,8 +206,8 @@ struct RS_ReservoirDI {
     /// Identity of the pixel's hit surface; mismatch across frames resets the reservoir.
     RS_CameraPixelObjectKey object_key = RS_CAMERA_PIXEL_OBJECT_KEY_MISS_SENTINEL;
 
-    /// Entity the survivor lights from; cosmic background gid is the sun.
-    RIndex light_entity_gid = RS_NULL_INDEX;
+    /// Entity the survivor lights from; cosmic background wid is the sun.
+    RIndex light_entity_wid = RS_NULL_INDEX;
 
     /// Emissive voxel within that entity; null for the sun.
     RHandle light_voxel = RS_NULL_HANDLE;
@@ -314,7 +314,7 @@ using RS_CameraDenoiserVariance = device::RS_Array<RFloat, 2>;
 #define REFLECT_CAMERA_MEM(camera_mem_type)   \
     REFL_AUTO(                                \
         type(camera_mem_type),                \
-        field(gid),                           \
+        field(wid),                           \
         field(rigid_body_sid),                \
         field(sub_camera_index),              \
         field(camera_signal_handle),          \
