@@ -192,3 +192,22 @@ all four, in this order.
 
 A new manager overrides all four in that order and mirrors the closest existing manager line
 for line.
+
+## The four component verbs
+
+Every component of a world, a module such as `RS_WorldSupervisor` or `RS_WorldWorker`, a
+manager such as `RS_KernelManager`, an executor or a server, has the same four verbs, in this
+order. The constructor and the destructor are empty.
+
+| Verb | What it does |
+| --- | --- |
+| `init` | take the ids, the config and the local resources: memory, logger, child components, own objects. Starts no thread, takes no reference to another module, calls no other component's `start`. |
+| `start` | take the weak references to the modules it talks to, start the child components, start the threads, then register with the modules it reports to as the last step. |
+| `stop` | tell the threads to end, stop the child components, give the references up. Idempotent, and safe on a component that never started. |
+| `free` | join the threads, free the child components in the reverse order of `init`, give the local resources back. Idempotent, and safe after an `init` that threw. |
+
+A component with no threads and no children still has all four, empty, so the spawner calls one
+set on every component: `init` on each in dependency order, `start` in the same order, `stop`
+and `free` in reverse. What a module does between `start` and `stop`, such as a worker being
+synced or permitted to exit, is a call between modules and never a fifth verb.
+[design/communication.md](../../design/communication.md) holds the call rules.

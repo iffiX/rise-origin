@@ -112,6 +112,10 @@ is not refused, but it is a decision to make on purpose, not a default. It fits 
 No adjective or bare state word as a member. `_suspended`, `_in_flight`, `_pending` say a
 state and hide the noun. Write the noun: `_suspended_transactions`, `_in_flight_transactions`.
 
+A local, a loop variable or a visit parameter is named by what it is, with the same words as
+the type or the container it comes from: `transaction`, `command_report`, `auth`, `worker`.
+Never `one`, `held`, `it`, `item`, `elem`, `x`.
+
 ```cpp
 // BAD
 std::deque<Transaction> _suspended;

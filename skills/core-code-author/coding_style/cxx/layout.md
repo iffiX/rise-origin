@@ -71,7 +71,9 @@ class RS_KernelTorqueManager : public RS_KernelDataManager {
   source in `src/rise_origin/`.
 - Definition order in a `.cu` or `.cpp` follows declaration order in its header.
 - Edits are surgical and in place. Never overwrite a file wholesale from its `.bak`.
-- Do not add banner comments unless asked.
+- Do not add banner comments unless asked, except the main banner of a new header section. An
+  existing banner whose title is a clause is fixed as part of any change in its file; a noun
+  phrase keeps its text.
 - Do not extract a tiny helper that looks like an existing function.
 - No `std::function` or lambda parameter unless it is a genuine callback.
 - Mirror the closest sibling at every layer.
@@ -171,16 +173,32 @@ The sub banner also splits member groups inside one main-banner section, for exa
 `Config`, `OpenXR` and `Vulkan` groups inside a class's `Data` section. Never use a compact
 one-line form such as `/**** Config ****/`; always the three-line dashed sub banner.
 
-A main banner title is a noun phrase, such as `Command bodies`. A sub banner title names its
-step. Neither takes a period or a comma tail. A note such as `run by the commit thread` goes in
-the `@brief` of the members below.
+A main banner title is a short noun phrase that names the group, such as `Life methods`,
+`Command bodies` or `Data manager methods`, never a clause about who calls it or when, such as
+`Life, called by the engine`. A sub banner title names its step. Neither takes a period or a
+comma tail. A note such as `run by the commit thread` goes in the `@brief` of the members below.
+
+A public section of a Distributed Module, a class deriving from `RS_WorldModule`, ends its title
+in `actions` when other modules call it through the three verbs of `rs_world_module.h`, and in
+`methods` when its owner or a component in the same process calls it directly: `Life methods`,
+`Transaction actions`. A public section of a component ends in `methods`. A private section
+keeps a plain noun phrase, such as `State` or `Staging, flush and rollback`. In a module's header
+the `methods` sections come before the `actions` sections, `Life methods` first, and the source
+defines them in the same order. A component's header is not held to that order.
 
 A main banner belongs in a header, including a header that holds its definitions such as the
 `logic/` files. A new `.cu` or `.cpp` carries no main banner: its order already mirrors the
 header, and the header's banners say where each section is. Inside a function a sub banner may
 split the steps. An old source file keeps its main banners until it is cleaned on its own.
 
-This says what a banner looks like, not when to write one. Do not add banners unasked.
+An existing banner whose title is a clause is fixed as part of any change in its file, and the
+note it carried goes into the `@brief` of the members below. A title that is already a noun
+phrase keeps its words, however long, and only takes the `actions` or `methods` ending.
+
+This says what a banner looks like, not when to write one. Do not add banners unasked. The one
+exception is a new section in a header: it takes a main banner of its own, so the header still
+says where each section is, and an old source file that keeps its main banners takes the
+matching one.
 
 ## Definition order mirrors declaration order
 

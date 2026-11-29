@@ -29,6 +29,10 @@ RBigSize total_bytes = RBIG_SIZE(chunk_num) * ChunkBytes;
   `size_t` in our own declarations.
 - Element counts and element indices that never become a byte address stay `RSize` and
   `RIndex` by design.
+- A position in an array, a table or a list is `RIndex`, and none is `RS_NULL_INDEX`. A
+  position that may be negative, or a difference of two positions, is `RSignedIndex`. `RSize`
+  is a count or a length and never a position. The 64-bit forms `RBigIndex`, `RBigSignedIndex`
+  and `RBigSize` follow the same split, with `RS_NULL_BIG_INDEX` for none.
 - `rs_exception.h` is the only place an exception kind may be declared.
 - Always `RS_THROW(X(...))`, never a bare `throw X(...)`.
 - Never throw a group base.
