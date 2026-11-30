@@ -15,10 +15,6 @@ RS_KernelFloorManager::RS_KernelFloorManager(
     RGid gid
 )
     : _kernel_manager(kernel_manager), _gid(gid), _rsc(floor_rsc) {
-    _scoped_device_provider =
-        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
-    auto* provider = _scoped_device_provider.get();
-
     // Reference the floor's material so it cannot be removed while the floor is alive.
     auto& material_manager = _kernel_manager->getKernelMaterialManager();
     std::string material_reference =
@@ -28,14 +24,20 @@ RS_KernelFloorManager::RS_KernelFloorManager(
 
     _floor_ctx = RS_FloorMem{};
     _floor_ctx.material_wid = material_wid;
+}
 
-    if (floor_rsc.is<rsc::RSC_FloorFlat>()) {
-        auto& flat = floor_rsc.as<rsc::RSC_FloorFlat>();
+void RS_KernelFloorManager::build() {
+    _scoped_device_provider =
+        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
+    auto* provider = _scoped_device_provider.get();
+
+    if (_rsc.is<rsc::RSC_FloorFlat>()) {
+        auto& flat = _rsc.as<rsc::RSC_FloorFlat>();
         _data_type = logic::RSE_VISION_FLOOR_DATA_FLAT;
         _uv_scale = flat.uv_scale;
         _floor_ctx.height = flat.height;
     } else {
-        auto& arr = floor_rsc.as<rsc::RSC_FloorArray>();
+        auto& arr = _rsc.as<rsc::RSC_FloorArray>();
         _data_type = logic::RSE_VISION_FLOOR_DATA_ARRAY;
 
         std::vector<RFloat> src_heights(arr.height.begin(), arr.height.end());

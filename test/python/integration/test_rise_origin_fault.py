@@ -13,6 +13,8 @@ The tests walk what happens when a structure goes bad while a world runs, in ord
 4. The world after a purge takes new modifications and ends on request.
 5. More structures at fault in one probe than the sentinel's ceiling end the
    world with a failed status instead of a purge.
+6. A purge lands while transactions keep arriving, and the world takes more
+   after it.
 
 The world: a two-voxel cube resting in the middle, and a two-voxel structure
 hanging one meter inside the lower edge of the dynamic range with a camera
@@ -25,6 +27,8 @@ are no shared fixtures by design.
 
 import os
 import tempfile
+import threading
+import time
 
 import rise_origin as rs
 from rise_origin import rsc
@@ -100,6 +104,36 @@ def _run_until_purged(name, directory):
         message = handle.wait_for_message(rs.RSE_WORLD_MESSAGE_WARNING)
     assert "purged" in message.text
     return engine, handle, message
+
+
+def _keep_materials_in_flight(handle, is_stopped, tasks, in_flight_num):
+    """Add and remove one material after another until stopped.
+
+    Args:
+        handle: Handle of the running world.
+        is_stopped: Event that ends the loop.
+        tasks: List every submitted task is appended to.
+        in_flight_num: How many tasks are left unfinished at a time.
+    """
+    index = 0
+    while not is_stopped.is_set():
+        name = f"load{index}"
+        material = rs.RSC_EssenceVariant(rsc.essence.Material(name))
+        tasks.append(handle.add_essence(material))
+        tasks.append(handle.remove_essence(name))
+        index += 1
+        if len(tasks) > in_flight_num:
+            tasks[-in_flight_num - 1].wait()
+
+
+def _wait_until(is_ready, timeout_seconds=10.0):
+    """Wait until the check passes, and return whether it did."""
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        if is_ready():
+            return True
+        time.sleep(0.01)
+    return is_ready()
 
 
 def test_a_structure_leaving_the_world_range_is_purged_with_its_camera():
@@ -216,3 +250,43 @@ def test_more_faults_than_the_ceiling_end_the_world():
             assert any("purge ceiling" in message.text for message in messages)
         finally:
             engine.stop()
+
+
+def test_a_structure_is_purged_while_transactions_keep_arriving():
+    """The purge lands with transactions in flight, in three worlds in a row."""
+    # A fault meets a transaction in flight in about half the worlds, so one is
+    # not enough to see it.
+    for world_index in range(3):
+        name = f"purge_under_load{world_index}"
+        with tempfile.TemporaryDirectory() as directory:
+            engine = rs.RiseOrigin("cpu")
+            handle, _ = engine.hello(
+                _make_world(name, os.path.join(directory, f"{name}.h5"))
+            )
+            try:
+                assert handle.wait_for_running() is True
+                is_stopped = threading.Event()
+                tasks = []
+                submitter = threading.Thread(
+                    target=_keep_materials_in_flight,
+                    args=(handle, is_stopped, tasks, 4),
+                )
+                submitter.start()
+                try:
+                    is_purged = _wait_until(
+                        lambda: handle.find_entity_gid("hanging0") == rs.RS_NULL_GID
+                    )
+                finally:
+                    is_stopped.set()
+                    submitter.join()
+                assert is_purged is True
+
+                # A transaction the fault interrupted fails, and every one finishes.
+                for task in tasks:
+                    task.wait()
+                assert handle.is_running() is True
+                task = handle.add_entity(_make_structure("after", 0.1, 0.2))
+                task.wait()
+                assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+            finally:
+                engine.stop()

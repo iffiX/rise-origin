@@ -965,13 +965,14 @@ def test_a_transaction_lets_a_read_through_and_hides_what_it_changes():
             handle.add_entity(_make_voxel("going", 0.2)).wait()
 
             handle.begin_modification_transaction()
-            handle.remove_entity("going")
+            removed = handle.remove_entity("going")
 
             # A read of what the transaction is not touching is answered at once, and a read of
             # what it is changing answers as if the name were not there.
             assert handle.find_entity_gid("kept") != rs.RS_NULL_GID
             assert handle.find_entity_gid("going") == rs.RS_NULL_GID
             handle.end_modification_transaction()
+            removed.wait()
 
             assert handle.find_entity_gid("kept") != rs.RS_NULL_GID
             assert handle.find_entity_gid("going") == rs.RS_NULL_GID

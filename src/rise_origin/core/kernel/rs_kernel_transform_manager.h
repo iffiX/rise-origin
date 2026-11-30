@@ -25,8 +25,8 @@ class RS_KernelTransformManager : public RS_KernelDataManager {
     using SupportedRSC = RS_Variant<rsc::RSC_Transform>;
 
     /**
-     * @brief Bind the signal, reference its emitting structure, and build the host data. Transform
-     *        applies to the whole structure.
+     * @brief Bind the signal and reference its emitting structure. Transform applies to the
+     *        whole structure.
      * @throws RS_InvalidCharacterizationException if the characterization does not hold up.
      */
     RS_KernelTransformManager(
@@ -34,6 +34,11 @@ class RS_KernelTransformManager : public RS_KernelDataManager {
         const SupportedRSC &transform_rsc,
         RGid gid
     );
+
+    /**
+     * @brief Build the host and device signal buffers.
+     */
+    void build() override;
 
     /**
      * @brief Commit the built signal to the kernel context.

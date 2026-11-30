@@ -23,14 +23,18 @@ class RS_KernelFloorManager : public RS_KernelEntityManager {
     using SupportedRSC = rsc::RSC_FloorVariant;
 
     /**
-     * @brief Bind to the kernel manager, reference the floor's material, and generate the floor
-     *        mesh host side.
+     * @brief Bind to the kernel manager and reference the floor's material.
      */
     RS_KernelFloorManager(
         RS_KernelManager *kernel_manager,
         const SupportedRSC &floor_rsc,
         RGid gid
     );
+
+    /**
+     * @brief Build the floor data, and the heights, normals and triangles of an array floor.
+     */
+    void build() override;
 
     /**
      * @brief Commit the floor to the kernel context.

@@ -53,11 +53,9 @@ class RS_WorldExecutor {
 
     /**
      * @brief Advance the world by one base time step, running dynamics, sensing, and callbacks.
-     * @details A probe that finds faults ends the step at once: the faults are given back, and
-     * the kernel command execution guard the probe held is handed over with them so no
-     * transaction runs on the kernel until the caller lets it go. Both stay empty on a clean step.
+     * @details A probe that finds faults ends the step at once. faults stays empty on a clean step.
      */
-    void step(std::vector<RS_WorldFault> &faults, RS_KernelManagerCommandExecutionGuard &guard);
+    void step(std::vector<RS_WorldFault> &faults);
 
     /**
      * @brief Run one tick with time and dynamics frozen while sensing and callbacks keep running.
@@ -96,11 +94,6 @@ class RS_WorldExecutor {
     std::chrono::steady_clock::time_point _world_load_measured_wallclock_time;
     RBigFloat _world_load_measured_sim_time = 0;
 
-    // Wall-clock pacing anchor.
-    bool _is_wallclock_anchored = false;
-    std::chrono::steady_clock::time_point _wallclock_anchor_time;
-    RBigFloat _wallclock_anchor_sim_time = 0;
-
     std::shared_ptr<logging::logger> _logger;
 
     // Kernel
@@ -132,18 +125,14 @@ class RS_WorldExecutor {
     device::RS_RadixSortPairs _sort;
     device::RS_SortPairs _merge_sort;
 
-    // step() phases. Physics/data phases route through _runWithCriticalDataAccessGuard; the
-    // callback and the fault probe route through _runWithCommandExecutionGuard.
+    // step() phases. Every phase routes through _runWithKernel.
     RFloat _runDtUpdate(bool &is_dt_normal);
 
     /**
      * @brief Probe every structure for a NaN voxel, a degenerate frequency or a voxel out of the
      *        world range, and append one fault per structure found.
-     * @details The probe pauses kernel command execution; when a fault is found the pause is
-     * handed to the caller through guard instead of being released.
      */
-    void
-    _probeFaults(std::vector<RS_WorldFault> &faults, RS_KernelManagerCommandExecutionGuard &guard);
+    void _probeFaults(std::vector<RS_WorldFault> &faults);
     void _runAdvanceTime();
     void _runSoftbodyUpdate();
     void _runRigidbodyCoupling();
@@ -157,9 +146,8 @@ class RS_WorldExecutor {
     void _performControl();
     void _measureWorldLoad();
     void _syncExecutorInfo();
-    void _paceToWallclock();
 
-    // Launch helpers invoked inside a guarded phase (no guard of their own).
+    // Launch helpers invoked inside a phase.
     void _updateVisionAndRay();
     void _updateIntersectRegionRecord();
     void _storeRecorderRecords();
@@ -178,9 +166,7 @@ class RS_WorldExecutor {
 
     // Common utilities.
     template <typename Body>
-    void _runWithCriticalDataAccessGuard(Body &&body);
-    template <typename Body>
-    void _runWithCommandExecutionGuard(Body &&body);
+    void _runWithKernel(Body &&body);
     device::RS_Vector<RHandle> _getLaunchHandles(const std::string &name);
     bool _resolveVoxelMobilityPartitionIfNeeded();
     template <typename ActiveFlagsComputeFunction>

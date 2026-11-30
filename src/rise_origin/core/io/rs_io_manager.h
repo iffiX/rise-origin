@@ -7,11 +7,11 @@
 #include <atomic>
 #include <condition_variable>
 #include <functional>
+#include <future>
+#include <list>
 #include <memory>
 #include <mutex>
-#include <queue>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -22,6 +22,7 @@
 #include "rise_origin/core/rs_world_def.h"
 #include "rise_origin/core/rs_world_handle.h"
 #include "rise_origin/rsc/rsc_world.h"
+#include "rise_origin/utils/concurrency/rs_mailbox.h"
 #include "rise_origin/utils/concurrency/rs_thread_pool.h"
 #include "rise_origin/utils/memory/rs_device.h"
 #include "rise_origin/utils/rs_def.h"
@@ -31,14 +32,27 @@
 namespace rise {
 
 /**
+ * @brief Stage of a transaction the io manager runs.
+ */
+RS_ENUM(
+    RSE_IOTransactionStage,
+    RIndex,
+    (RSE_IO_TRANSACTION_QUEUED, 0),
+    (RSE_IO_TRANSACTION_PREPARING, 1),
+    (RSE_IO_TRANSACTION_BUILDING, 2),
+    (RSE_IO_TRANSACTION_PREPARED, 3)
+)
+
+/**
  * @brief Owner of the recorders and controllers of one world.
  * @details Work on a recorder or controller splits in two phases, as in the kernel manager.
- * Prepare runs on the commit thread: an add builds the entry and puts it in its table, a removal
- * takes the entry out of its table into the transaction's staging. Commit finishes every recorder
- * taken out; rollback puts every entry back where it was. The commit thread holds command
- * execution from prepare to the decision, so a reader that pauses command execution never sees a
- * table in the middle of a transaction. Records are written on the manager's own thread pool from
- * a batch that owns its memory, and a recorder is finished only once no write is running.
+ * Prepare runs in slices on the stepping thread: an add puts the entry in its table and builds
+ * its recorder on the thread pool, a removal takes the entry out of its table into the
+ * transaction's staging. Commit
+ * finishes every recorder taken out; rollback puts every entry back where it was. A reader reads
+ * the committed tables. They change only at a commit. Records are written on the manager's own
+ * thread pool from a batch that owns its memory, and a recorder is finished only once no write
+ * is running.
  */
 class RS_IOManager : public RS_WorldTransactionParticipant {
    public:
@@ -46,22 +60,30 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
 
     /**
      * @brief Take the message sink and the thread pool. Starts no thread.
+     * @param max_build_task_num How many transactions may build a recorder at the same time.
+     * @param max_active_task_num How many transactions may be started and not yet flushed or
+     *        rolled back at the same time.
+     * @param max_task_threads How many threads the record writes may use.
      */
-    void init(std::function<void(RSE_WorldMessageLevel, const std::string &)> message_sink = {});
+    void init(
+        std::function<void(RSE_WorldMessageLevel, const std::string &)> message_sink = {},
+        RSize max_build_task_num = 2,
+        RSize max_active_task_num = 4,
+        RSize max_task_threads = 8
+    );
 
     /**
-     * @brief Start the commit thread.
+     * @brief Start nothing. The io manager has no thread of its own.
      */
     void start();
 
     /**
-     * @brief Let the commit thread roll back what it holds, refuse every queued transaction and
-     *        leave. Idempotent.
+     * @brief Roll back every running transaction and close the mailboxes. Idempotent.
      */
     void stop();
 
     /**
-     * @brief Join the commit thread, finish every recorder and free the tables. Idempotent.
+     * @brief Finish every recorder and free the tables. Idempotent.
      */
     void free();
 
@@ -73,40 +95,43 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
      */
     std::vector<RS_WorldCommandReport> load(const std::vector<RS_WorldCommand> &commands);
 
-    /**
-     * @brief Pause/resume command execution.
-     */
-    void pauseCommandExecution();
-    void resumeCommandExecution();
-
     /*****************************************************************
      * Transaction methods
      *****************************************************************/
     /**
-     * @brief Queue one transaction to prepare. Returns at once.
+     * @brief Run slices of the running transactions until the time budget in seconds is used or
+     *        none has work to do.
+     * @details Called by the stepping thread only. A slice is one command, one build started or
+     * collected, one flush or one rollback. At least one slice runs when a transaction has work to
+     * do.
+     */
+    void step(RBigFloat time_budget);
+
+    /**
+     * @brief Post one transaction to prepare. Returns at once.
      */
     void submitTransaction(RS_WorldTransaction transaction) override;
 
     /**
-     * @brief Block until a transaction is prepared or refused, then take its report. False once the
-     * commit thread has closed, which is how a reader learns there is nothing more to wait for.
+     * @brief Block until a transaction is prepared or refused, then take its report. Returns false
+     *        once the report mailbox is closed and empty.
      */
     bool takeTransactionReport(RS_WorldTransactionReport &report) override;
 
     /**
-     * @brief Let the commit thread flush the transaction it holds prepared. Returns at once.
+     * @brief Post the decision to flush a prepared transaction. Returns at once.
      */
     void commitTransaction(RBigIndex id) override;
 
     /**
-     * @brief Let the commit thread roll back the transaction it holds prepared. Returns at once.
+     * @brief Post the decision to roll back a prepared transaction. Returns at once.
      */
     void rollbackTransaction(RBigIndex id) override;
 
     /**
      * @brief Take back the transactions whatever state they are in, and return once none of them
-     *        is held: a queued one is refused, a preparing one stops at its next command and rolls
-     *        back, a prepared one is rolled back.
+     *        remains: a queued one is refused, a preparing one is rolled back once its running
+     *        build has ended, a prepared one is rolled back.
      * @return The ids actually taken back.
      */
     std::vector<RBigIndex> cancelTransactions(const std::vector<RBigIndex> &ids) override;
@@ -114,6 +139,8 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
     /**
      * @brief Take the named recorders and controllers out of their tables at once, outside any
      *        transaction, finishing every recorder among them.
+     * @details Called by the stepping thread only. Every decided transaction is flushed or rolled
+     * back first.
      * @return Every name removed.
      */
     std::vector<RS_WorldCharacterizationName> purge(
@@ -133,7 +160,7 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
      * Controller methods
      *****************************************************************/
     /**
-     * @brief Snapshot the registered controller names and the device each reads on, the run device
+     * @brief Snapshot the committed controller names and the device each reads on, the run device
      *        for a local controller asking for device readout and the host for every other.
      */
     std::unordered_map<std::string, RS_DeviceLocation> getControllerDevices(
@@ -141,7 +168,7 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
     );
 
     /**
-     * @brief Snapshot the names of the controllers routed to the remote sink.
+     * @brief Snapshot the names of the committed controllers routed to the remote sink.
      */
     std::unordered_set<std::string> getRemoteControllerNames();
 
@@ -149,16 +176,6 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
     /*****************************************************************
      * Types
      *****************************************************************/
-    // RAII scope raising the command execution depth for one transaction, released on every exit
-    // path.
-    struct CommandExecutionScope {
-        RS_IOManager *manager;
-        CommandExecutionScope(RS_IOManager *manager) : manager(manager) {
-            manager->_acquireCommandExecution();
-        }
-        ~CommandExecutionScope() { manager->_releaseCommandExecution(); }
-    };
-
     /// One recorder in the table, or taken out of it by a transaction.
     struct Recorder {
         rsc::RSC_RecorderVariant rsc;
@@ -187,10 +204,47 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
         Controller controller;
     };
 
+    /// A decision of the supervisor on a transaction.
+    struct TransactionDecision {
+        /// Id of the transaction.
+        RBigIndex id = RS_NULL_BIG_INDEX;
+
+        /// The decision.
+        RSE_WorldTransactionDecision decision = RSE_WORLD_TRANSACTION_DECISION_NONE;
+    };
+
     /// Everything one transaction holds while it runs, dropped when it has landed.
     struct StagingTransaction {
         /// Changes in the order they were recorded.
         std::vector<PendingChange> pending_changes;
+
+        /// The recorder the last command constructed, until its build is done.
+        std::shared_ptr<RS_IORecorder> building_recorder;
+    };
+
+    /// A transaction from its arrival until it is flushed or rolled back.
+    struct RunningTransaction {
+        /// The transaction as the supervisor submitted it.
+        RS_WorldTransaction transaction;
+
+        /// Changes its commands recorded so far.
+        StagingTransaction staging;
+
+        /// Report of the commands run so far.
+        RS_WorldTransactionReport report;
+
+        /// Stage the transaction is in.
+        RSE_IOTransactionStage stage = RSE_IO_TRANSACTION_QUEUED;
+
+        /// Index of the command to run next.
+        RIndex next_command_index = 0;
+
+        /// Decision of the supervisor, none until it arrives.
+        RSE_WorldTransactionDecision decision = RSE_WORLD_TRANSACTION_DECISION_NONE;
+
+        /// The build of the recorder its last command constructed, invalid when no build is
+        /// running.
+        std::future<void> build_future;
     };
 
     /*****************************************************************
@@ -198,43 +252,34 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
      *****************************************************************/
     std::shared_ptr<logging::logger> _logger;
     std::shared_ptr<RS_ThreadPool> _thread_pool;
-    std::unique_ptr<std::thread> _io_commit_thread;
 
-    /// Whether the commit thread was told to leave.
+    /// Number of transactions that may build a recorder at the same time.
+    RSize _max_build_task_num = 2;
+
+    /// Number of transactions that may be started and not yet flushed or rolled back at the same
+    /// time.
+    RSize _max_active_task_num = 4;
+
+    /// Number of threads the record writes may use.
+    RSize _max_task_threads = 8;
+
+    /// Whether stop was called.
     std::atomic<bool> _is_closed = {false};
 
-    /// Transactions waiting for the commit thread, oldest first.
-    std::queue<RS_WorldTransaction> _transaction_queue;
-    std::mutex _transaction_queue_mutex;
-    std::condition_variable _transaction_queue_cv;
-    bool _is_transaction_queue_closed = false;
+    /// Transactions posted by the supervisor, waiting for the next step.
+    RS_Mailbox<RS_WorldTransaction> _submitted_transaction_mailbox;
 
-    /// The transaction the commit thread runs, RS_NULL_BIG_INDEX between two.
-    RBigIndex _running_transaction_id = RS_NULL_BIG_INDEX;
+    /// Decisions posted by the supervisor, waiting for the next step.
+    RS_Mailbox<TransactionDecision> _transaction_decision_mailbox;
 
-    /// Transactions taken back while the commit thread runs them, keyed by id.
-    std::unordered_set<RBigIndex> _cancelled_transaction_ids;
-    std::mutex _transaction_cancel_mutex;
-    std::condition_variable _transaction_cancel_cv;
+    /// Reports of prepared and refused transactions, waiting for a reader.
+    RS_Mailbox<RS_WorldTransactionReport> _transaction_report_mailbox;
 
-    /// The decision the commit thread waits for on the transaction it holds prepared.
-    RBigIndex _decided_transaction_id = RS_NULL_BIG_INDEX;
-    RSE_WorldTransactionDecision _transaction_decision = RSE_WORLD_TRANSACTION_DECISION_NONE;
-    std::mutex _transaction_decision_mutex;
-    std::condition_variable _transaction_decision_cv;
+    /// Transactions in arrival order.
+    std::list<RunningTransaction> _running_transactions;
 
-    /// Reports of prepared transactions waiting for a reader, oldest first.
-    std::queue<RS_WorldTransactionReport> _report_queue;
-    std::mutex _report_queue_mutex;
-    std::condition_variable _report_queue_cv;
-    bool _is_report_queue_closed = false;
-
-    // Readers raise the pause count; the commit thread raises the execution depth for a whole
-    // transaction. Readers wait while a transaction runs; the commit thread waits while paused.
-    std::mutex _command_execution_mutex;
-    std::condition_variable _command_execution_cv;
-    RSize _command_pause_count = 0;
-    RSize _command_execution_depth = 0;
+    /// Mutex of the running transactions and of the two tables a slice reads or writes.
+    std::mutex _running_transaction_mutex;
 
     /// Message sink where output are given to
     std::function<void(RSE_WorldMessageLevel, const std::string &)> _message_sink;
@@ -245,66 +290,64 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
     /// Controllers, keyed by name.
     std::unordered_map<std::string, Controller> _controllers;
 
+    /// Committed recorders, keyed by name. Only the stepping thread reads and writes them.
+    std::unordered_map<std::string, std::shared_ptr<RS_IORecorder>> _committed_recorders;
+
+    /// Committed controllers, keyed by name. Only the stepping thread reads and writes them.
+    std::unordered_map<std::string, rsc::RSC_ControllerVariant> _committed_controllers;
+
     /// Write tasks still running on the thread pool, which a finish waits out.
     RSize _running_write_num = 0;
     std::mutex _running_write_mutex;
     std::condition_variable _running_write_cv;
 
     /*****************************************************************
-     * Command queue
+     * Running transactions
      *****************************************************************/
     /**
-     * @brief Run every queued transaction, one at a time, until closed.
+     * @brief Take the posted decisions and transactions into the running transactions.
      */
-    void _ioCommitThreadFunc();
+    void _takeMailboxes();
 
     /**
-     * @brief Prepare one transaction start to end, report it, then flush it or roll it back on the
-     * decision. A transaction that fails to prepare is rolled back without waiting.
+     * @brief Find the next transaction with work to do, returning the end when there is none.
+     * @details A decided transaction comes first, then the others in turn. A queued transaction
+     * starts only while fewer than _max_active_task_num are started.
      */
-    void _runTransaction(const RS_WorldTransaction &transaction);
+    std::list<RunningTransaction>::iterator _findRunnableTransaction();
 
     /**
-     * @brief Block until the supervisor decides on the transaction or the manager closes, which
-     * counts as a rollback.
+     * @brief Run one slice of a transaction: one command, one build started or collected, one flush
+     *        or one rollback.
      */
-    RSE_WorldTransactionDecision _waitForTransactionDecision(RBigIndex id);
+    void _stepRunningTransaction(std::list<RunningTransaction>::iterator transaction);
 
     /**
-     * @brief Queue one report and wake a waiting reader.
+     * @brief Roll a transaction back, report every command not run yet with the reason, and drop
+     *        the transaction.
+     */
+    void _abortRunningTransaction(
+        std::list<RunningTransaction>::iterator transaction,
+        const std::string &reason
+    );
+
+    /**
+     * @brief Post one report and wake a waiting reader.
      */
     void _pushTransactionReport(RS_WorldTransactionReport report);
-
-    /**
-     * @brief Close the transaction queue and report every transaction still waiting on it as
-     * rolled back.
-     */
-    void _closeTransactionQueue();
-
-    /**
-     * @brief Close the report queue and wake every waiting reader so it can leave.
-     */
-    void _closeReportQueue();
-
-    /**
-     * @brief Raise and drop the command execution depth, which readers wait on.
-     */
-    void _acquireCommandExecution();
-    void _releaseCommandExecution();
 
     /*****************************************************************
      * Command bodies
      *****************************************************************/
     /**
-     * @brief Run one command against the staging and answer for it, on the commit thread.
+     * @brief Run one command against the staging and return its report.
      * @throws RS_BaseException from the command, which fails the whole transaction.
      */
     RS_WorldCommandReport _runCommand(const RS_WorldCommand &command, StagingTransaction &staging);
 
     /**
-     * @brief Build a recorder from the variant, start it and put it in the table.
-     * @throws RS_InvalidCharacterizationException if this build has no recorder for the variant
-     *         or the recorder cannot open its storage.
+     * @brief Construct a recorder from the variant, put it in the table and record it to build.
+     * @throws RS_InvalidCharacterizationException if this build has no recorder for the variant.
      * @throws RS_DuplicateException if a recorder already carries the name.
      */
     RS_WorldCommandReport
@@ -315,6 +358,12 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
      * @throws RS_NotFoundException if no recorder carries the name.
      */
     RS_WorldCommandReport _removeRecorder(const std::string &name, StagingTransaction &staging);
+
+    /**
+     * @brief Build a constructed recorder.
+     * @throws RS_InvalidCharacterizationException if the recorder cannot open its storage.
+     */
+    static void _buildRecorder(const std::shared_ptr<RS_IORecorder> &recorder);
 
     /**
      * @brief Put a controller from the variant in the table.
@@ -336,7 +385,8 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
      * Staging, flush and rollback
      *****************************************************************/
     /**
-     * @brief Finish every recorder a removal took out and drop the staging.
+     * @brief Put every recorded change into the committed tables, finish every recorder a removal
+     *        took out and drop the staging.
      */
     void _flushTransaction(StagingTransaction &staging);
 
@@ -350,21 +400,6 @@ class RS_IOManager : public RS_WorldTransactionParticipant {
      * @brief Block until no write task runs.
      */
     void _waitForRunningWrites();
-};
-
-/**
- * @brief RAII guard that pauses command execution for its lifetime.
- */
-class RS_IOManagerCommandExecutionGuard {
-   public:
-    RS_IOManagerCommandExecutionGuard(RS_IOManager *io_manager) : _io_manager(io_manager) {
-        io_manager->pauseCommandExecution();
-    }
-
-    ~RS_IOManagerCommandExecutionGuard() { _io_manager->resumeCommandExecution(); }
-
-   private:
-    RS_IOManager *_io_manager;
 };
 
 }  // namespace rise

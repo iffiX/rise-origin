@@ -15,23 +15,24 @@ namespace HF = HighFive;
 
 namespace rise {
 
-RS_IOHDF5Recorder::RS_IOHDF5Recorder(const string &name, const string &file_path) : _name(name) {
+RS_IOHDF5Recorder::RS_IOHDF5Recorder(const string &name, const string &file_path)
+    : _name(name), _file_path(file_path) {}
+
+string RS_IOHDF5Recorder::getName() const { return _name; }
+
+void RS_IOHDF5Recorder::build() {
     HF::FileAccessProps file_access_props;
     file_access_props.add(HF::FileVersionBounds(H5F_LIBVER_V110, H5F_LIBVER_LATEST));
     try {
-        _hdf5_file = make_unique<HF::File>(file_path, HF::File::Overwrite, file_access_props);
+        _hdf5_file = make_unique<HF::File>(_file_path, HF::File::Overwrite, file_access_props);
         // Entity-embedded records live under /entity/<name>; future free-floating
         // record entities would live under /record/<name>.
         _entity_root_group = make_unique<HF::Group>(_hdf5_file->createGroup("/entity"));
     } catch (const HF::Exception &failure) {
-        RS_THROW(RS_IOException("File '{}' will not open: {}", file_path, failure.what()));
+        RS_THROW(RS_IOException("File '{}' will not open: {}", _file_path, failure.what()));
     }
     H5Fstart_swmr_write(_hdf5_file->getId());
 }
-
-string RS_IOHDF5Recorder::getName() const { return _name; }
-
-void RS_IOHDF5Recorder::start() {}
 
 void RS_IOHDF5Recorder::writeRecords(
     const std::string &name,

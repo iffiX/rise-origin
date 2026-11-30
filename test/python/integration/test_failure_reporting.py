@@ -133,6 +133,51 @@ def test_an_entity_naming_a_missing_material_fails_its_task():
         handle.wait_for_end()
 
 
+def test_an_entity_out_of_the_dynamic_range_fails_its_task_and_frees_its_name():
+    origin = rs.RiseOrigin("cpu")
+    handle, _ = origin.hello(_make_world("out_of_dynamic_range"))
+    assert handle.wait_for_running() is True
+    try:
+        # A rigid structure moves, so it is refused outside the dynamic range. The
+        # world learns that only after the bodies are built.
+        task = handle.add_entity(
+            rs.RSC_EntityVariant(
+                rsc.entity.StructureVoxel(
+                    "far",
+                    origin_position=(0.0, 0.0, -2.0 * rs.RS_WORLD_MAX_DYNAMIC_RANGE),
+                    material_references=["m"],
+                    bodies=[
+                        rsc.entity.StructureVoxelBody.box(2, 2, 2, voxel_size=0.01)
+                    ],
+                )
+            )
+        )
+        task.wait()
+        assert task.state() == rs.RSE_WORLD_TASK_FAIL
+        assert "dynamic world range" in _get_error(task)
+        assert handle.is_running() is True
+
+        # The refused add left nothing behind, so the name is free.
+        task = handle.add_entity(
+            rs.RSC_EntityVariant(
+                rsc.entity.StructureVoxel(
+                    "far",
+                    origin_position=(0.0, 0.0, 0.5),
+                    material_references=["m"],
+                    bodies=[
+                        rsc.entity.StructureVoxelBody.box(2, 2, 2, voxel_size=0.01)
+                    ],
+                )
+            )
+        )
+        task.wait()
+        assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+        assert handle.find_entity_gid("far") != rs.RS_NULL_GID
+    finally:
+        handle.terminate()
+        handle.wait_for_end()
+
+
 # ---------------------------------------------------------------------------
 # 3. A recorder whose file will not open
 # ---------------------------------------------------------------------------

@@ -31,8 +31,8 @@ class RS_KernelRaySensorManager : public RS_KernelEntityManager {
     using SupportedRSC = RS_Variant<rsc::RSC_RaySensorFree, rsc::RSC_RaySensorRigidBodyLinked>;
 
     /**
-     * @brief Bind to the kernel manager, allocate the ray direction buffer, and, for the
-     *        rigid-body-linked variant, take a reference on the host structure.
+     * @brief Bind to the kernel manager and, for the rigid-body-linked variant, take a reference
+     *        on the host structure.
      * @throws RS_InvalidCharacterizationException if the characterization does not hold up.
      */
     RS_KernelRaySensorManager(
@@ -40,6 +40,11 @@ class RS_KernelRaySensorManager : public RS_KernelEntityManager {
         const SupportedRSC &ray_sensor_rsc,
         RGid gid
     );
+
+    /**
+     * @brief Build the ray direction buffer, the record buffers and the signal buffers.
+     */
+    void build() override;
 
     /**
      * @brief Commit the ray sensor to the kernel context.

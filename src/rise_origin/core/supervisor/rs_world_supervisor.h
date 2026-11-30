@@ -221,8 +221,7 @@ class RS_WorldSupervisor : public RS_WorldModule<RS_WorldSupervisor> {
      * @brief Take a user's transaction: lock its rows, check it, hand each part to its
      *        participant. Called by the user, never by a handle.
      * @details Blocks until the supervisor is started. The result the transaction owes is
-     * delivered to the user once it is finished, or at once when the kernel commit thread has
-     * closed.
+     * delivered to the user once it is finished, or at once when the kernel manager has closed.
      */
     void submitTransaction(const std::string &user_name, RS_WorldTransaction transaction);
 

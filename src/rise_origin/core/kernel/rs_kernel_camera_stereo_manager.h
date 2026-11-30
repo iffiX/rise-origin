@@ -38,8 +38,8 @@ class RS_KernelCameraStereoManager : public RS_KernelEntityManager {
         RS_Variant<rsc::RSC_CameraStereoFree, rsc::RSC_CameraStereoRigidBodyLinked>;
 
     /**
-     * @brief Bind to the kernel manager, allocate per-eye canvas + aux buffers, and, for the
-     *        rigid-body-linked variant, take a reference on the host structure.
+     * @brief Bind to the kernel manager and, for the rigid-body-linked variant, take a reference
+     *        on the host structure.
      * @throws RS_InvalidCharacterizationException if the characterization does not hold up.
      */
     RS_KernelCameraStereoManager(
@@ -47,6 +47,11 @@ class RS_KernelCameraStereoManager : public RS_KernelEntityManager {
         const SupportedRSC &camera_rsc,
         RGid gid
     );
+
+    /**
+     * @brief Build the per-eye canvas and aux buffers, the record buffers and the signal buffers.
+     */
+    void build() override;
 
     /**
      * @brief Commit the camera to the kernel context.

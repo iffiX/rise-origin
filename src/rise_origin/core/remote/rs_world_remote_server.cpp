@@ -317,9 +317,8 @@ void RS_WorldRemoteServer::reportControllers(
     // included, so two clients never read or write the same controller and their control never
     // crosses.
     //
-    // Note: reading what each user holds once per client rather than once for the step is safe
-    // because the executor runs the whole control step with command execution paused, so no
-    // transaction finishes here and nothing records an owner while this loop reads them.
+    // Note: the controllers a user owns are read once per client. A transaction that finishes
+    // while this loop reads only changes the step in which its controller is first sent.
     std::vector<std::vector<RS_WorldController>> owned_controllers(sessions.size());
     for (RSize i = 0; i < sessions.size(); i++) {
         RS_WorldCharacterizationNames owned_names = sessions[i]->getOwnedCharacterizationNames();

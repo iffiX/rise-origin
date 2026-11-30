@@ -39,6 +39,8 @@ RS_KernelCosmicBackgroundManager::RS_KernelCosmicBackgroundManager(
     }
 }
 
+void RS_KernelCosmicBackgroundManager::build() {}
+
 void RS_KernelCosmicBackgroundManager::commit() {
     _kernel_manager->enterKernelDataCriticalZone();
     _updateKernelData();

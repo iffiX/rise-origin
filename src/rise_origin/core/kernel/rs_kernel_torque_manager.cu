@@ -15,9 +15,6 @@ RS_KernelTorqueManager::RS_KernelTorqueManager(
     : _kernel_manager(kernel_manager), _rsc(torque_rsc) {
     const auto &torque = _rsc.as<rsc::RSC_Torque>();
 
-    _scoped_device_provider =
-        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
-
     // Resolve structure + segment context so commit() can proceed.
     auto &structure_managers = _kernel_manager->getKernelStructureVoxelManagers();
     auto it = structure_managers.find(torque.structure_name);
@@ -54,6 +51,14 @@ RS_KernelTorqueManager::RS_KernelTorqueManager(
 
     _structure_gid = structure_manager.getGid();
 
+    _signal_registration =
+        RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_SIGNAL, torque.name, gid);
+}
+
+void RS_KernelTorqueManager::build() {
+    _scoped_device_provider =
+        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
+
     // Allocate per-manager host and device buffers backing one unified torque
     // signal entry (one 3D vector).
     RBigSize total_size = RS_WorldTorqueSignal::getRequiredMemorySize(1);
@@ -66,9 +71,6 @@ RS_KernelTorqueManager::RS_KernelTorqueManager(
     _host_signal.structure_gid = _structure_gid;
     _device_signal.initFromMemory(_device_signal_buffer, 1);
     _device_signal.structure_gid = _structure_gid;
-
-    _signal_registration =
-        RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_SIGNAL, torque.name, gid);
 }
 
 void RS_KernelTorqueManager::commit() {

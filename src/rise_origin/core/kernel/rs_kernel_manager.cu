@@ -2,6 +2,8 @@
 // Copyright 2026 Muhan Li (iffi/iffiX)
 
 #include <algorithm>
+#include <chrono>
+#include <iterator>
 #include <new>
 #include <set>
 
@@ -30,10 +32,18 @@ void RS_KernelManager::init(
     RS_MemoryProvider* host_provider,
     RS_MemoryProvider* device_provider,
     const rsc::RSC_Simulation& simulation,
-    std::function<void(RSE_WorldMessageLevel, const std::string&)> message_sink
+    std::function<void(RSE_WorldMessageLevel, const std::string&)> message_sink,
+    RSize max_build_task_num,
+    RSize max_active_task_num,
+    RSize max_task_threads
 ) {
     if (logging::get("root")) _logger = logging::get("root")->clone("kernel manager");
-    _thread_pool = make_shared<RS_ThreadPool>(RS_MIN(std::thread::hardware_concurrency(), 32));
+    _max_build_task_num = max_build_task_num;
+    _max_active_task_num = max_active_task_num;
+    _max_task_threads = max_task_threads;
+    // A thread for each running build and the threads of one record copy. A build thread only
+    // waits for the sub manager's own pool.
+    _thread_pool = make_shared<RS_ThreadPool>(_max_build_task_num + _max_task_threads);
     _host_provider = host_provider;
     _device_provider = device_provider;
     _kernel_record_buffer_frame_num =
@@ -257,33 +267,35 @@ void RS_KernelManager::init(
     _applySimulationRSC(simulation);
 }
 
-void RS_KernelManager::start() {
-    if (_kernel_commit_thread) return;
-    _kernel_commit_thread = make_unique<thread>(&RS_KernelManager::_kernelCommitThreadFunc, this);
-}
+void RS_KernelManager::start() {}
 
 void RS_KernelManager::stop() {
-    if (kernel.isTerminated()) return;
+    if (_is_terminate_requested.exchange(true)) return;
 
-    // Terminating takes effect at once. The commit thread leaves on the flag.
+    // Every later submit and decision is refused from here on.
+    _submitted_transaction_mailbox.close();
+    _transaction_decision_mailbox.close();
     {
-        RS_KernelManagerCommandExecutionGuard guard(this);
-        _terminateKernel();
+        std::lock_guard lock(_running_transaction_mutex);
+        _takeMailboxes();
+        while (!_running_transactions.empty()) {
+            auto transaction = _running_transactions.begin();
+            if (transaction->build_future.valid()) transaction->build_future.wait();
+            _abortRunningTransaction(transaction, "world has terminated");
+        }
     }
-
-    // The commit thread waits on the queue or on a decision, so it is woken to see the flag, close
-    // the queues and report every transaction still waiting on a world that is gone.
-    _transaction_queue_cv.notify_one();
-    _transaction_decision_cv.notify_one();
+    _transaction_report_mailbox.close();
 }
 
 void RS_KernelManager::free() {
     if (!_thread_pool) return;
     stop();
-    if (_kernel_commit_thread) {
-        _kernel_commit_thread->join();
-        _kernel_commit_thread = nullptr;
+
+    // A corrupted context is not rolled back, so its running transactions and their builds remain.
+    for (RunningTransaction& transaction : _running_transactions) {
+        if (transaction.build_future.valid()) transaction.build_future.wait();
     }
+    _running_transactions.clear();
 
     RS_Timer timer;
 
@@ -295,6 +307,14 @@ void RS_KernelManager::free() {
 
     // Coarse teardown: destroy the kernel data managers. Their destructors release local memory
     // and references without touching the context, which is freed raw below.
+    _committed_force_managers.clear();
+    _committed_torque_managers.clear();
+    _committed_transform_managers.clear();
+    _committed_intersect_region_managers.clear();
+    _committed_structure_voxel_managers.clear();
+    _committed_camera_perspective_managers.clear();
+    _committed_camera_stereo_managers.clear();
+    _committed_ray_sensor_managers.clear();
     _kernel_force_managers.clear();
     _kernel_torque_managers.clear();
     _kernel_transform_managers.clear();
@@ -508,7 +528,7 @@ void RS_KernelManager::free() {
 std::vector<RS_WorldCommandReport> RS_KernelManager::load(
     const std::vector<RS_WorldCommand>& commands
 ) {
-    CommandExecutionScope execution_scope(this);
+    std::lock_guard lock(_running_transaction_mutex);
     _kernel_data_critical_zone_depth = 0;
 
     StagingTransaction staging;
@@ -520,7 +540,11 @@ std::vector<RS_WorldCommandReport> RS_KernelManager::load(
             continue;
         }
         try {
-            reports[i] = _runCommand(commands[i], staging);
+            RS_WorldCommandReport command_report = _runCommand(commands[i], staging);
+            RS_KernelDataManager* building_manager =
+                std::exchange(staging.building_manager, nullptr);
+            if (building_manager != nullptr) building_manager->build();
+            reports[i] = std::move(command_report);
         } catch (const std::exception& e) {
             RS_LOG(
                 _logger,
@@ -553,24 +577,6 @@ std::vector<RS_WorldCommandReport> RS_KernelManager::load(
 }
 
 /*****************************************************************
- * Guard methods
- *****************************************************************/
-void RS_KernelManager::pauseCommandExecution() {
-    std::unique_lock lock(_command_execution_mutex);
-    _command_execution_cv.wait(lock, [this]() { return _command_execution_depth == 0; });
-    ++_command_pause_count;
-}
-
-void RS_KernelManager::resumeCommandExecution() {
-    std::unique_lock lock(_command_execution_mutex);
-    if (--_command_pause_count == 0) _command_execution_cv.notify_all();
-}
-
-void RS_KernelManager::acquireCriticalDataAccess() { _kernel_data_mutex.lock(); }
-
-void RS_KernelManager::releaseCriticalDataAccess() { _kernel_data_mutex.unlock(); }
-
-/*****************************************************************
  * Kernel management methods
  *****************************************************************/
 void RS_KernelManager::markKernelModified() { _is_kernel_modified = true; }
@@ -592,45 +598,42 @@ void RS_KernelManager::syncKernelIfNeeded() {
  * Record and signal methods
  *****************************************************************/
 void RS_KernelManager::syncRecorderRecords() {
-    RS_KernelManagerCommandExecutionGuard guard(this);
-    for (auto& manager : _kernel_structure_voxel_managers) {
+    for (auto& manager : _committed_structure_voxel_managers) {
         manager.second->syncRecorderRecords();
     }
-    for (auto& manager : _kernel_camera_perspective_managers) {
+    for (auto& manager : _committed_camera_perspective_managers) {
         manager.second->syncRecorderRecords();
     }
-    for (auto& manager : _kernel_camera_stereo_managers) {
+    for (auto& manager : _committed_camera_stereo_managers) {
         manager.second->syncRecorderRecords();
     }
-    for (auto& manager : _kernel_ray_sensor_managers) {
+    for (auto& manager : _committed_ray_sensor_managers) {
         manager.second->syncRecorderRecords();
     }
-    for (auto& manager : _kernel_intersect_region_managers) {
+    for (auto& manager : _committed_intersect_region_managers) {
         manager.second->syncRecorderRecords();
     }
 }
 
 void RS_KernelManager::waitForRecorderRecordsSync() {
-    RS_KernelManagerCommandExecutionGuard guard(this);
-    for (auto& manager : _kernel_structure_voxel_managers) {
+    for (auto& manager : _committed_structure_voxel_managers) {
         manager.second->waitForRecorderRecordsSync();
     }
-    for (auto& manager : _kernel_camera_perspective_managers) {
+    for (auto& manager : _committed_camera_perspective_managers) {
         manager.second->waitForRecorderRecordsSync();
     }
-    for (auto& manager : _kernel_camera_stereo_managers) {
+    for (auto& manager : _committed_camera_stereo_managers) {
         manager.second->waitForRecorderRecordsSync();
     }
-    for (auto& manager : _kernel_ray_sensor_managers) {
+    for (auto& manager : _committed_ray_sensor_managers) {
         manager.second->waitForRecorderRecordsSync();
     }
-    for (auto& manager : _kernel_intersect_region_managers) {
+    for (auto& manager : _committed_intersect_region_managers) {
         manager.second->waitForRecorderRecordsSync();
     }
 }
 
 RS_WorldRecordBatch RS_KernelManager::getRecorderRecords() {
-    RS_KernelManagerCommandExecutionGuard guard(this);
     waitForRecorderRecordsSync();
 
     // Every frame is gathered as a view into its manager's buffer first, so the batch is sized and
@@ -647,11 +650,11 @@ RS_WorldRecordBatch RS_KernelManager::getRecorderRecords() {
             batch.entries.push_back(std::move(entry));
         }
     };
-    gather_records(_kernel_structure_voxel_managers);
-    gather_records(_kernel_camera_perspective_managers);
-    gather_records(_kernel_camera_stereo_managers);
-    gather_records(_kernel_ray_sensor_managers);
-    gather_records(_kernel_intersect_region_managers);
+    gather_records(_committed_structure_voxel_managers);
+    gather_records(_committed_camera_perspective_managers);
+    gather_records(_committed_camera_stereo_managers);
+    gather_records(_committed_ray_sensor_managers);
+    gather_records(_committed_intersect_region_managers);
 
     std::vector<RS_WorldRecordVariant*> frames;
     std::vector<RBigSize> frame_offsets;
@@ -683,7 +686,6 @@ RS_WorldRecordBatch RS_KernelManager::getRecorderRecords() {
 void RS_KernelManager::syncControllerRecords(
     const unordered_map<string, RS_DeviceLocation>& controller_devices
 ) {
-    RS_KernelManagerCommandExecutionGuard guard(this);
     auto sync_records = [&controller_devices](auto& managers) {
         for (auto& [name, manager] : managers) {
             if (!manager->hasControllerRecord()) continue;
@@ -692,17 +694,16 @@ void RS_KernelManager::syncControllerRecords(
             );
         }
     };
-    sync_records(_kernel_structure_voxel_managers);
-    sync_records(_kernel_camera_perspective_managers);
-    sync_records(_kernel_camera_stereo_managers);
-    sync_records(_kernel_ray_sensor_managers);
-    sync_records(_kernel_intersect_region_managers);
+    sync_records(_committed_structure_voxel_managers);
+    sync_records(_committed_camera_perspective_managers);
+    sync_records(_committed_camera_stereo_managers);
+    sync_records(_committed_ray_sensor_managers);
+    sync_records(_committed_intersect_region_managers);
 }
 
 void RS_KernelManager::syncControllerSignals(
     const unordered_map<string, RS_DeviceLocation>& controller_devices
 ) {
-    RS_KernelManagerCommandExecutionGuard guard(this);
     auto sync_signals = [&controller_devices](auto& managers) {
         for (auto& [name, manager] : managers) {
             if (!manager->hasControllerSignal()) continue;
@@ -711,19 +712,18 @@ void RS_KernelManager::syncControllerSignals(
             );
         }
     };
-    sync_signals(_kernel_structure_voxel_managers);
-    sync_signals(_kernel_camera_perspective_managers);
-    sync_signals(_kernel_camera_stereo_managers);
-    sync_signals(_kernel_ray_sensor_managers);
-    sync_signals(_kernel_force_managers);
-    sync_signals(_kernel_torque_managers);
-    sync_signals(_kernel_transform_managers);
+    sync_signals(_committed_structure_voxel_managers);
+    sync_signals(_committed_camera_perspective_managers);
+    sync_signals(_committed_camera_stereo_managers);
+    sync_signals(_committed_ray_sensor_managers);
+    sync_signals(_committed_force_managers);
+    sync_signals(_committed_torque_managers);
+    sync_signals(_committed_transform_managers);
 }
 
 unordered_map<string, RS_KernelControllerBundle> RS_KernelManager::getControllerSignalsAndRecords(
     const unordered_map<string, RS_DeviceLocation>& controller_devices
 ) {
-    RS_KernelManagerCommandExecutionGuard guard(this);
     unordered_map<string, RS_KernelControllerBundle> result;
 
     // Seed registered-but-idle controllers so they still surface.
@@ -750,18 +750,18 @@ unordered_map<string, RS_KernelControllerBundle> RS_KernelManager::getController
             ));
         }
     };
-    gather_signals(_kernel_structure_voxel_managers);
-    gather_signals(_kernel_camera_perspective_managers);
-    gather_signals(_kernel_camera_stereo_managers);
-    gather_signals(_kernel_ray_sensor_managers);
-    gather_signals(_kernel_force_managers);
-    gather_signals(_kernel_torque_managers);
-    gather_signals(_kernel_transform_managers);
-    gather_records(_kernel_structure_voxel_managers);
-    gather_records(_kernel_camera_perspective_managers);
-    gather_records(_kernel_camera_stereo_managers);
-    gather_records(_kernel_ray_sensor_managers);
-    gather_records(_kernel_intersect_region_managers);
+    gather_signals(_committed_structure_voxel_managers);
+    gather_signals(_committed_camera_perspective_managers);
+    gather_signals(_committed_camera_stereo_managers);
+    gather_signals(_committed_ray_sensor_managers);
+    gather_signals(_committed_force_managers);
+    gather_signals(_committed_torque_managers);
+    gather_signals(_committed_transform_managers);
+    gather_records(_committed_structure_voxel_managers);
+    gather_records(_committed_camera_perspective_managers);
+    gather_records(_committed_camera_stereo_managers);
+    gather_records(_committed_ray_sensor_managers);
+    gather_records(_committed_intersect_region_managers);
 
     return result;
 }
@@ -770,7 +770,6 @@ void RS_KernelManager::setControllerSignals(
     const std::vector<RS_WorldControllerSignals>& signals,
     const unordered_map<string, RS_DeviceLocation>& controller_devices
 ) {
-    RS_KernelManagerCommandExecutionGuard guard(this);
     unordered_map<string, RS_KernelControllerBundle> bundles =
         getControllerSignalsAndRecords(controller_devices);
     for (const RS_WorldControllerSignals& delivered : signals) {
@@ -800,20 +799,20 @@ void RS_KernelManager::setControllerSignals(
 }
 
 void RS_KernelManager::finalizeTransformSignals() {
-    for (auto& manager : _kernel_transform_managers) {
+    for (auto& manager : _committed_transform_managers) {
         if (manager.second->isStaticRebuildPending()) markStaticVoxelMoved();
         manager.second->clearStaticRebuildPending();
     }
 }
 
 void RS_KernelManager::storeIntersectRegionRecorderRecords() {
-    for (auto& [_, manager] : _kernel_intersect_region_managers) {
+    for (auto& [_, manager] : _committed_intersect_region_managers) {
         manager->storeRecorderRecord();
     }
 }
 
 void RS_KernelManager::storeIntersectRegionControllerRecords() {
-    for (auto& [_, manager] : _kernel_intersect_region_managers) {
+    for (auto& [_, manager] : _committed_intersect_region_managers) {
         manager->storeControllerRecord();
     }
 }
@@ -826,8 +825,8 @@ void RS_KernelManager::setIntersectRegionRecords(
     RBigFloat time = kernel.getHostTime();
 
     unordered_map<RIndex, RS_KernelIntersectRegionManager*> manager_by_wid;
-    for (auto& [_, rm] : _kernel_intersect_region_managers) {
-        manager_by_wid[rm->getWid()] = rm.get();
+    for (auto& [_, rm] : _committed_intersect_region_managers) {
+        manager_by_wid[rm->getWid()] = rm;
     }
 
     // Walk the record-wid-major pairs once; each contiguous run is one record's membership set.
@@ -858,7 +857,7 @@ void RS_KernelManager::setIntersectRegionRecords(
 const std::unordered_set<RIndex>& RS_KernelManager::getDynamicStructureWids() {
     if (_is_dynamic_structure_wids_dirty) {
         _dynamic_structure_wids.clear();
-        for (auto& [structure_name, mgr] : _kernel_structure_voxel_managers) {
+        for (auto& [structure_name, mgr] : _committed_structure_voxel_managers) {
             if (mgr->hasDynamicVoxels()) _dynamic_structure_wids.insert(mgr->getWid());
         }
         _is_dynamic_structure_wids_dirty = false;
@@ -911,7 +910,7 @@ void RS_KernelManager::clearFloorTriangleModified() {
 }
 
 std::string RS_KernelManager::findEntityName(RIndex wid) {
-    RS_KernelManagerCommandExecutionGuard guard(this);
+    std::lock_guard lock(_running_transaction_mutex);
     if (wid == RS_WORLD_RSC_FLOOR_WID && _kernel_floor_manager) {
         return _kernel_floor_manager->getEntityName();
     }
@@ -947,116 +946,79 @@ std::string RS_KernelManager::getInfo(const std::string& info_name) {
 
 const std::string& RS_KernelManager::getBrokenReason() const { return _broken_reason; }
 
-void RS_KernelManager::pauseKernel() {
-    if (kernel.isTerminated()) return;
-    RS_KernelManagerCriticalDataAccessGuard guard(this);
-    markKernelModified();
-    kernel.pause();
-    RS_LOG(_logger, debug, "Pause kernel.");
-}
+void RS_KernelManager::pauseKernel() { _is_pause_requested = true; }
 
-void RS_KernelManager::resumeKernel() {
+void RS_KernelManager::resumeKernel() { _is_pause_requested = false; }
+
+void RS_KernelManager::step(RBigFloat time_budget) {
+    if (_is_terminate_requested && !kernel.isTerminated()) {
+        markKernelModified();
+        kernel.terminate();
+        RS_LOG(_logger, debug, "Terminate kernel.");
+    }
     if (kernel.isTerminated()) return;
-    RS_KernelManagerCriticalDataAccessGuard guard(this);
-    markKernelModified();
-    kernel.resume();
-    RS_LOG(_logger, debug, "Resume kernel.");
+
+    const bool is_pause_requested = _is_pause_requested;
+    if (kernel.isPaused() != is_pause_requested) {
+        markKernelModified();
+        if (is_pause_requested) {
+            kernel.pause();
+            RS_LOG(_logger, debug, "Pause kernel.");
+        } else {
+            kernel.resume();
+            RS_LOG(_logger, debug, "Resume kernel.");
+        }
+    }
+
+    RS_Timer timer;
+    do {
+        std::lock_guard lock(_running_transaction_mutex);
+        _takeMailboxes();
+        auto transaction = _findRunnableTransaction();
+        if (transaction == _running_transactions.end()) break;
+        _stepRunningTransaction(transaction);
+    } while (!kernel.isTerminated() && timer.elapsed() < time_budget);
 }
 
 void RS_KernelManager::submitTransaction(RS_WorldTransaction transaction) {
     RS_WorldTransactionReport refused;
-    {
-        lock_guard lock(_transaction_queue_mutex);
-        // The commit thread has left, so nothing would ever run this one or report it. The check
-        // shares the queue's lock with the closing, so a transaction cannot land after the sweep.
-        if (!_is_transaction_queue_closed) {
-            _transaction_queue.push(std::move(transaction));
-            _transaction_queue_cv.notify_one();
-            return;
-        }
-        refused.id = transaction.id;
-        refused.reports.resize(transaction.commands.size());
-        for (auto& report : refused.reports) report.reason = "world has terminated";
-    }
+    refused.id = transaction.id;
+    refused.reports.resize(transaction.commands.size());
+    if (_submitted_transaction_mailbox.post(std::move(transaction))) return;
+
+    // The mailbox is closed, so nothing would run or report this transaction.
+    for (auto& report : refused.reports) report.reason = "world has terminated";
     _pushTransactionReport(std::move(refused));
 }
 
 bool RS_KernelManager::takeTransactionReport(RS_WorldTransactionReport& report) {
-    unique_lock lock(_report_queue_mutex);
-    _report_queue_cv.wait(lock, [this]() {
-        return !_report_queue.empty() || _is_report_queue_closed;
-    });
-    if (_report_queue.empty()) return false;
-    report = std::move(_report_queue.front());
-    _report_queue.pop();
-    return true;
+    return _transaction_report_mailbox.waitAndTakeFirst(report);
 }
 
 void RS_KernelManager::commitTransaction(RBigIndex id) {
-    {
-        lock_guard lock(_transaction_decision_mutex);
-        _decided_transaction_id = id;
-        _transaction_decision = RSE_WORLD_TRANSACTION_DECISION_COMMIT;
-    }
-    _transaction_decision_cv.notify_one();
+    _transaction_decision_mailbox.post({id, RSE_WORLD_TRANSACTION_DECISION_COMMIT});
 }
 
 void RS_KernelManager::rollbackTransaction(RBigIndex id) {
-    {
-        lock_guard lock(_transaction_decision_mutex);
-        _decided_transaction_id = id;
-        _transaction_decision = RSE_WORLD_TRANSACTION_DECISION_ROLLBACK;
-    }
-    _transaction_decision_cv.notify_one();
+    _transaction_decision_mailbox.post({id, RSE_WORLD_TRANSACTION_DECISION_ROLLBACK});
 }
 
 std::vector<RBigIndex> RS_KernelManager::cancelTransactions(const std::vector<RBigIndex>& ids) {
     std::vector<RBigIndex> cancelled;
-
-    // Queued: taken off the queue and refused, the commit thread never sees them.
-    std::vector<RS_WorldTransaction> queued;
-    {
-        lock_guard lock(_transaction_queue_mutex);
-        std::queue<RS_WorldTransaction> kept;
-        while (!_transaction_queue.empty()) {
-            RS_WorldTransaction& transaction = _transaction_queue.front();
-            if (std::find(ids.begin(), ids.end(), transaction.id) != ids.end()) {
-                queued.push_back(std::move(transaction));
-            } else {
-                kept.push(std::move(transaction));
-            }
-            _transaction_queue.pop();
+    std::lock_guard lock(_running_transaction_mutex);
+    _takeMailboxes();
+    for (auto transaction = _running_transactions.begin();
+         transaction != _running_transactions.end();) {
+        auto next_transaction = std::next(transaction);
+        const RBigIndex id = transaction->transaction.id;
+        if (std::find(ids.begin(), ids.end(), id) != ids.end() &&
+            transaction->decision != RSE_WORLD_TRANSACTION_DECISION_COMMIT) {
+            // A build reads and writes its own manager only, so it ends while the mutex is locked.
+            if (transaction->build_future.valid()) transaction->build_future.wait();
+            _abortRunningTransaction(transaction, "cancelled by the supervisor");
+            cancelled.push_back(id);
         }
-        _transaction_queue.swap(kept);
-    }
-    for (RS_WorldTransaction& transaction : queued) {
-        RS_WorldTransactionReport report;
-        report.id = transaction.id;
-        report.reports.resize(transaction.commands.size());
-        for (auto& command_report : report.reports) {
-            command_report.reason = "cancelled by the supervisor";
-        }
-        _pushTransactionReport(std::move(report));
-        cancelled.push_back(transaction.id);
-    }
-
-    // Running: a preparing one stops at its next command, a prepared one takes the rollback
-    // written into the decision slot. Either way the commit thread leaves it, and that is what is
-    // waited for.
-    {
-        unique_lock lock(_transaction_cancel_mutex);
-        if (std::find(ids.begin(), ids.end(), _running_transaction_id) == ids.end()) {
-            return cancelled;
-        }
-        RBigIndex running_id = _running_transaction_id;
-        _cancelled_transaction_ids.insert(running_id);
-        lock.unlock();
-        rollbackTransaction(running_id);
-        lock.lock();
-        _transaction_cancel_cv.wait(lock, [this, running_id]() {
-            return _running_transaction_id != running_id;
-        });
-        cancelled.push_back(running_id);
+        transaction = next_transaction;
     }
     return cancelled;
 }
@@ -1064,7 +1026,20 @@ std::vector<RBigIndex> RS_KernelManager::cancelTransactions(const std::vector<RB
 std::vector<RS_WorldCharacterizationName> RS_KernelManager::purge(
     const std::vector<RS_WorldCharacterizationName>& names
 ) {
-    RS_KernelManagerCommandExecutionGuard guard(this);
+    std::lock_guard lock(_running_transaction_mutex);
+
+    // A transaction decided before the purge is flushed or rolled back first. The purge removes
+    // what such a transaction built on a purged structure, and its staging points at it.
+    _takeMailboxes();
+    for (auto transaction = _running_transactions.begin();
+         transaction != _running_transactions.end();) {
+        auto next_transaction = std::next(transaction);
+        if (transaction->decision != RSE_WORLD_TRANSACTION_DECISION_NONE) {
+            _stepRunningTransaction(transaction);
+        }
+        transaction = next_transaction;
+    }
+
     StagingTransaction staging;
     std::vector<RS_WorldCharacterizationName> removed;
 
@@ -1122,11 +1097,11 @@ RS_MemoryProvider* RS_KernelManager::getHostProvider() const { return _host_prov
 
 shared_ptr<logging::logger> RS_KernelManager::getLogger() const { return _logger; }
 
-std::shared_ptr<RS_ThreadPool> RS_KernelManager::getThreadPool() const { return _thread_pool; }
-
 RSize RS_KernelManager::getKernelRecordBufferFrameNum() const {
     return _kernel_record_buffer_frame_num;
 }
+
+RSize RS_KernelManager::getMaxTaskThreads() const { return _max_task_threads; }
 
 //----------------------------------------------------------------
 // Singleton data managers
@@ -1202,231 +1177,241 @@ bool RS_KernelManager::isInKernelDataCriticalZone() const {
 }
 
 void RS_KernelManager::enterKernelDataCriticalZone() {
-    _kernel_data_mutex.lock();
     _kernel_data_critical_zone_depth += 1;
     // Sync to make sure all operations in memory provider stream are finished.
     if (_kernel_data_critical_zone_depth == 1) _device_provider->sync();
 }
 
-void RS_KernelManager::exitKernelDataCriticalZone() {
-    _kernel_data_critical_zone_depth -= 1;
-    _kernel_data_mutex.unlock();
-}
+void RS_KernelManager::exitKernelDataCriticalZone() { _kernel_data_critical_zone_depth -= 1; }
 
-void RS_KernelManager::_kernelCommitThreadFunc() {
-    RS_LOG(_logger, debug, "Kernel manager commit thread running.");
-    while (true) {
-        unique_lock lock(_transaction_queue_mutex);
-        _transaction_queue_cv.wait(lock, [this]() {
-            return !_transaction_queue.empty() || kernel.isTerminated();
-        });
-
-        if (kernel.isTerminated()) {
-            // Termination case 1: synchronized termination
-            RS_LOG(_logger, debug, "Kernel manager commit thread entering termination.");
-            lock.unlock();
-            _closeTransactionQueue();
-            _closeReportQueue();
-            RS_LOG(_logger, debug, "Kernel manager commit thread terminated.");
-            break;
+void RS_KernelManager::_takeMailboxes() {
+    for (const TransactionDecision& decision : _transaction_decision_mailbox.takeAll()) {
+        for (RunningTransaction& transaction : _running_transactions) {
+            if (transaction.transaction.id == decision.id) transaction.decision = decision.decision;
         }
+    }
 
-        RS_WorldTransaction transaction = std::move(_transaction_queue.front());
-        _transaction_queue.pop();
-        lock.unlock();
-
-        {
-            lock_guard cancel_lock(_transaction_cancel_mutex);
-            _running_transaction_id = transaction.id;
+    for (RS_WorldTransaction& submitted_transaction : _submitted_transaction_mailbox.takeAll()) {
+        RunningTransaction transaction;
+        for (const RS_WorldCommand& command : submitted_transaction.commands) {
+            switch (command.type) {
+                case RSE_WORLD_COMMAND_ADD_RESOURCE:
+                case RSE_WORLD_COMMAND_UPDATE_RESOURCE:
+                case RSE_WORLD_COMMAND_REMOVE_RESOURCE:
+                case RSE_WORLD_COMMAND_ADD_ESSENCE:
+                case RSE_WORLD_COMMAND_UPDATE_ESSENCE:
+                case RSE_WORLD_COMMAND_REMOVE_ESSENCE:
+                    transaction.is_exclusive = true;
+                    break;
+                default:
+                    break;
+            }
         }
-        _runTransaction(transaction);
-        {
-            lock_guard cancel_lock(_transaction_cancel_mutex);
-            _running_transaction_id = RS_NULL_BIG_INDEX;
-            _cancelled_transaction_ids.erase(transaction.id);
-        }
-        _transaction_cancel_cv.notify_all();
+        transaction.transaction = std::move(submitted_transaction);
+        _running_transactions.push_back(std::move(transaction));
     }
 }
 
-void RS_KernelManager::_runTransaction(const RS_WorldTransaction& transaction) {
-    RS_LOG(
-        _logger,
-        debug,
-        "Kernel manager commit thread fetched transaction {} with {} commands, entering execution "
-        "barrier.",
-        transaction.id,
-        transaction.commands.size()
-    );
+std::list<RS_KernelManager::RunningTransaction>::iterator
+RS_KernelManager::_findRunnableTransaction() {
+    RSize started_transaction_num = 0;
+    RSize build_num = 0;
+    bool is_exclusive_started = false;
+    auto first_queued_transaction = _running_transactions.end();
+    for (auto transaction = _running_transactions.begin();
+         transaction != _running_transactions.end();
+         ++transaction) {
+        if (transaction->stage == RSE_KERNEL_TRANSACTION_QUEUED) {
+            first_queued_transaction = transaction;
+            break;
+        }
+        if (transaction->decision != RSE_WORLD_TRANSACTION_DECISION_NONE) return transaction;
+        ++started_transaction_num;
+        is_exclusive_started = is_exclusive_started || transaction->is_exclusive;
+        if (transaction->build_future.valid()) ++build_num;
+    }
 
-    // Raise the execution depth for the whole transaction: every build and the flush. Finders and
-    // the callback wait on it, so none of them runs while a transaction executes.
-    CommandExecutionScope execution_scope(this);
+    // The oldest queued transaction comes before the started ones when it may start.
+    if (first_queued_transaction != _running_transactions.end()) {
+        const bool is_startable = first_queued_transaction->is_exclusive
+                                      ? started_transaction_num == 0
+                                      : !is_exclusive_started;
+        if (is_startable && started_transaction_num < _max_active_task_num) {
+            return first_queued_transaction;
+        }
+    }
+
+    for (auto transaction = _running_transactions.begin(); transaction != first_queued_transaction;
+         ++transaction) {
+        if (transaction->stage == RSE_KERNEL_TRANSACTION_PREPARING) return transaction;
+        if (transaction->stage != RSE_KERNEL_TRANSACTION_BUILDING) continue;
+        if (!transaction->build_future.valid()) {
+            if (build_num < _max_build_task_num) return transaction;
+            continue;
+        }
+        if (transaction->build_future.wait_for(std::chrono::seconds(0)) ==
+            std::future_status::ready) {
+            return transaction;
+        }
+    }
+    return _running_transactions.end();
+}
+
+void RS_KernelManager::_stepRunningTransaction(std::list<RunningTransaction>::iterator transaction
+) {
+    const RBigIndex id = transaction->transaction.id;
+    const std::vector<RS_WorldCommand>& commands = transaction->transaction.commands;
+    StagingTransaction& staging = transaction->staging;
+    RS_WorldTransactionReport& report = transaction->report;
 
     // Reset before dispatch; a sub-manager that enters a kernel-data critical zone and throws
     // before exiting leaves this nonzero, marking an unrecoverable failure.
     _kernel_data_critical_zone_depth = 0;
 
-    StagingTransaction staging;
-    RS_WorldTransactionReport report;
-    report.id = transaction.id;
-    report.reports.resize(transaction.commands.size());
-    bool is_failed = false;
-    bool is_cancelled = false;
-
-    for (RSize i = 0; i < transaction.commands.size(); ++i) {
-        // A transaction taken back by the supervisor stops at its next command and rolls back.
-        if (!is_failed) {
-            lock_guard cancel_lock(_transaction_cancel_mutex);
-            is_cancelled = _cancelled_transaction_ids.count(transaction.id) > 0;
-            is_failed = is_cancelled;
-        }
-        if (is_failed) {
-            report.reports[i].reason = is_cancelled
-                                           ? "cancelled by the supervisor"
-                                           : "aborted because of previous unsuccessful command";
-            continue;
-        }
+    if (transaction->decision != RSE_WORLD_TRANSACTION_DECISION_NONE) {
+        const bool is_committed = transaction->decision == RSE_WORLD_TRANSACTION_DECISION_COMMIT;
         try {
-            report.reports[i] = _runCommand(transaction.commands[i], staging);
-        } catch (const std::exception& e) {
+            if (is_committed) {
+                _flushTransaction(staging);
+            } else {
+                _rollbackTransaction(staging);
+            }
             RS_LOG(
                 _logger,
-                error,
-                "While executing command {} of transaction {}: {}.",
-                enumToString(transaction.commands[i].type),
-                transaction.id,
-                e.what()
+                debug,
+                "Kernel manager {} transaction {}.",
+                is_committed ? "committed" : "rolled back",
+                id
             );
-            if (_message_sink) _message_sink(RSE_WORLD_MESSAGE_ERROR, e.what());
-            report.reports[i].reason = e.what();
-            is_failed = true;
-            // A failure before the kernel-data critical zone is a recoverable characterization
-            // error. A failure inside it leaves the context corrupted, so the kernel stops here
-            // and free does the coarse teardown.
-            if (isInKernelDataCriticalZone()) {
-                _stopOnBrokenKernelData(e.what());
-                return;
-            }
+        } catch (const std::exception& e) {
+            // A flush or a rollback touches the context, so a throw here is a corrupted context.
+            RS_LOG(_logger, error, "While landing transaction {}: {}.", id, e.what());
+            _stopOnBrokenKernelData(e.what());
         }
-    }
-
-    // A prepared transaction is reported and held, scope and all, until the supervisor decides.
-    report.is_prepared = !is_failed;
-    _pushTransactionReport(std::move(report));
-    bool is_committed = false;
-    if (!is_failed) {
-        is_committed =
-            _waitForTransactionDecision(transaction.id) == RSE_WORLD_TRANSACTION_DECISION_COMMIT;
-    }
-
-    try {
-        if (is_committed) {
-            _flushTransaction(staging);
-        } else {
-            _rollbackTransaction(staging);
-        }
-    } catch (const std::exception& e) {
-        // A flush or a rollback touches the context, so a throw here is a corrupted context.
-        RS_LOG(_logger, error, "While landing transaction {}: {}.", transaction.id, e.what());
-        _stopOnBrokenKernelData(e.what());
+        _running_transactions.erase(transaction);
         return;
     }
-    RS_LOG(
-        _logger,
-        debug,
-        "Kernel manager commit thread {} transaction {}.",
-        is_committed ? "committed" : "rolled back",
-        transaction.id
+
+    if (transaction->stage == RSE_KERNEL_TRANSACTION_QUEUED) {
+        RS_LOG(
+            _logger,
+            debug,
+            "Kernel manager starts transaction {} with {} commands.",
+            id,
+            commands.size()
+        );
+        report.id = id;
+        report.reports.resize(commands.size());
+        transaction->stage = RSE_KERNEL_TRANSACTION_PREPARING;
+    }
+
+    const RIndex command_index = transaction->next_command_index;
+    try {
+        if (transaction->stage == RSE_KERNEL_TRANSACTION_PREPARING) {
+            if (command_index < RIndex(commands.size())) {
+                report.reports[command_index] = _runCommand(commands[command_index], staging);
+                if (staging.building_manager != nullptr) {
+                    transaction->stage = RSE_KERNEL_TRANSACTION_BUILDING;
+                } else {
+                    ++transaction->next_command_index;
+                }
+            }
+        } else if (!transaction->build_future.valid()) {
+            RS_KernelDataManager* building_manager = staging.building_manager;
+            transaction->build_future =
+                _thread_pool->submitTask([building_manager]() { building_manager->build(); });
+        } else {
+            std::future<void> build_future = std::move(transaction->build_future);
+            staging.building_manager = nullptr;
+            build_future.get();
+            ++transaction->next_command_index;
+            transaction->stage = RSE_KERNEL_TRANSACTION_PREPARING;
+        }
+    } catch (const std::exception& e) {
+        RS_LOG(
+            _logger,
+            error,
+            "While executing command {} of transaction {}: {}.",
+            enumToString(commands[command_index].type),
+            id,
+            e.what()
+        );
+        if (_message_sink) _message_sink(RSE_WORLD_MESSAGE_ERROR, e.what());
+        // A failure before the kernel-data critical zone is a recoverable characterization
+        // error. A failure inside it leaves the context corrupted, so the kernel stops here
+        // and free does the coarse teardown.
+        if (isInKernelDataCriticalZone()) {
+            _stopOnBrokenKernelData(e.what());
+            return;
+        }
+        report.reports[command_index] = RS_WorldCommandReport{};
+        report.reports[command_index].reason = e.what();
+        ++transaction->next_command_index;
+        _abortRunningTransaction(transaction, "aborted because of previous unsuccessful command");
+        return;
+    }
+
+    // A prepared transaction is reported, then waits for the supervisor's decision.
+    if (transaction->stage == RSE_KERNEL_TRANSACTION_PREPARING &&
+        transaction->next_command_index == RIndex(commands.size())) {
+        report.is_prepared = true;
+        _pushTransactionReport(std::move(report));
+        transaction->stage = RSE_KERNEL_TRANSACTION_PREPARED;
+    }
+
+    // The transaction moves behind the other started ones, so the next slice goes to another one.
+    auto first_queued_transaction = std::find_if(
+        _running_transactions.begin(),
+        _running_transactions.end(),
+        [](const RunningTransaction& other) { return other.stage == RSE_KERNEL_TRANSACTION_QUEUED; }
     );
+    _running_transactions.splice(first_queued_transaction, _running_transactions, transaction);
 }
 
-RSE_WorldTransactionDecision RS_KernelManager::_waitForTransactionDecision(RBigIndex id) {
-    unique_lock lock(_transaction_decision_mutex);
-    _transaction_decision_cv.wait(lock, [this, id]() {
-        return (_decided_transaction_id == id &&
-                _transaction_decision != RSE_WORLD_TRANSACTION_DECISION_NONE) ||
-               kernel.isTerminated();
-    });
-    RSE_WorldTransactionDecision decision = _decided_transaction_id == id
-                                                ? _transaction_decision
-                                                : RSE_WORLD_TRANSACTION_DECISION_ROLLBACK;
-    _decided_transaction_id = RS_NULL_BIG_INDEX;
-    _transaction_decision = RSE_WORLD_TRANSACTION_DECISION_NONE;
-    return decision;
+void RS_KernelManager::_abortRunningTransaction(
+    std::list<RunningTransaction>::iterator transaction,
+    const std::string& reason
+) {
+    const RBigIndex id = transaction->transaction.id;
+    if (transaction->stage != RSE_KERNEL_TRANSACTION_QUEUED) {
+        try {
+            _rollbackTransaction(transaction->staging);
+        } catch (const std::exception& e) {
+            // A rollback touches the context, so a throw here is a corrupted context.
+            RS_LOG(_logger, error, "While rolling back transaction {}: {}.", id, e.what());
+            _stopOnBrokenKernelData(e.what());
+        }
+    }
+
+    // A prepared transaction has been reported already.
+    if (transaction->stage != RSE_KERNEL_TRANSACTION_PREPARED) {
+        RS_WorldTransactionReport& report = transaction->report;
+        report.id = id;
+        report.reports.resize(transaction->transaction.commands.size());
+        for (RIndex i = transaction->next_command_index; i < RIndex(report.reports.size()); ++i) {
+            report.reports[i] = RS_WorldCommandReport{};
+            report.reports[i].reason = reason;
+        }
+        report.is_prepared = false;
+        _pushTransactionReport(std::move(report));
+    }
+    _running_transactions.erase(transaction);
 }
 
 void RS_KernelManager::_pushTransactionReport(RS_WorldTransactionReport report) {
-    {
-        lock_guard lock(_report_queue_mutex);
-        _report_queue.push(std::move(report));
-    }
-    _report_queue_cv.notify_all();
-}
-
-void RS_KernelManager::_closeTransactionQueue() {
-    std::queue<RS_WorldTransaction> queued;
-    {
-        lock_guard lock(_transaction_queue_mutex);
-        _is_transaction_queue_closed = true;
-        queued.swap(_transaction_queue);
-    }
-
-    // Report every transaction still waiting as rolled back, so nothing waits on a world that is
-    // gone.
-    while (!queued.empty()) {
-        RS_WorldTransactionReport report;
-        report.id = queued.front().id;
-        report.reports.resize(queued.front().commands.size());
-        for (auto& one : report.reports) one.reason = "world has terminated";
-        _pushTransactionReport(std::move(report));
-        queued.pop();
-    }
-}
-
-void RS_KernelManager::_closeReportQueue() {
-    {
-        lock_guard lock(_report_queue_mutex);
-        _is_report_queue_closed = true;
-    }
-    _report_queue_cv.notify_all();
+    _transaction_report_mailbox.post(std::move(report));
 }
 
 void RS_KernelManager::_stopOnBrokenKernelData(const std::string& reason) {
     RS_LOG(_logger, error, "Critical failure in modifying kernel data, stopping: {}.", reason);
     _broken_reason = "critical failure in modifying kernel data: " + reason;
 
-    // The kernel is marked terminated before the zone is left, so no thread takes the data mutex
-    // and reads the corrupted context in the gap.
+    _is_terminate_requested = true;
     kernel.terminate();
     while (isInKernelDataCriticalZone()) exitKernelDataCriticalZone();
-    _closeTransactionQueue();
-    _closeReportQueue();
-}
-
-void RS_KernelManager::_acquireCommandExecution() {
-    std::unique_lock lock(_command_execution_mutex);
-    if (_command_execution_depth == 0) {
-        _command_execution_cv.wait(lock, [this]() { return _command_pause_count == 0; });
-    }
-    ++_command_execution_depth;
-}
-
-void RS_KernelManager::_releaseCommandExecution() {
-    std::unique_lock lock(_command_execution_mutex);
-    if (--_command_execution_depth == 0) _command_execution_cv.notify_all();
-}
-
-void RS_KernelManager::_terminateKernel() {
-    if (is_kernel_inited.load(std::memory_order_acquire)) {
-        RS_KernelManagerCriticalDataAccessGuard guard(this);
-        markKernelModified();
-        kernel.terminate();
-    } else {
-        // The kernel initialization is not completed, just mark it as terminated
-        kernel.terminate();
-    }
-    RS_LOG(_logger, debug, "Terminate kernel.");
+    _submitted_transaction_mailbox.close();
+    _transaction_decision_mailbox.close();
+    _transaction_report_mailbox.close();
 }
 
 void RS_KernelManager::_configureLayoutGrowthPolicies(RS_KernelContextHostData* host_data) {
@@ -1550,7 +1535,6 @@ RS_KernelManager::_setSimulationRSC(const RSC_Simulation& simulation, StagingTra
 }
 
 void RS_KernelManager::_applySimulationRSC(const RSC_Simulation& simulation) {
-    RS_KernelManagerCriticalDataAccessGuard guard(this);
     RS_Timer timer;
 
     // Sync to make sure all operations in memory provider stream are finished
@@ -1805,7 +1789,6 @@ RS_WorldCommandReport RS_KernelManager::_addEntity(
         if constexpr (std::is_same_v<T, RSC_StructureVoxel>) {
             auto mgr = std::make_unique<RS_KernelStructureVoxelManager>(this, c, gid);
             _kernel_structure_voxel_managers[c.name] = std::move(mgr);
-            _is_dynamic_structure_wids_dirty = true;
             _stageCommit(
                 staging,
                 RSE_KERNEL_MANAGER_STRUCTURE_VOXEL,
@@ -1882,7 +1865,6 @@ RS_KernelManager::_removeEntity(const std::string& name, StagingTransaction& sta
         it != _kernel_structure_voxel_managers.end()) {
         _stageDecommit(staging, RSE_KERNEL_MANAGER_STRUCTURE_VOXEL, name, it->second);
         _kernel_structure_voxel_managers.erase(it);
-        _is_dynamic_structure_wids_dirty = true;
         return report;
     }
     if (auto it = _kernel_camera_perspective_managers.find(name);
@@ -2178,6 +2160,7 @@ void RS_KernelManager::_stageCommit(
     change.name = name;
     change.manager = manager;
     staging.pending_changes.push_back(std::move(change));
+    staging.building_manager = manager;
 }
 
 bool RS_KernelManager::_retractPendingCommit(
@@ -2223,7 +2206,9 @@ void RS_KernelManager::_flushTransaction(StagingTransaction& staging) {
     // Removals first, so the layout segments they free are reusable by the adds in this flush, and
     // a material's vision slot is freed only after the last structure pointing at it has left.
     for (auto& change : staging.pending_changes) {
-        if (change.type == RSE_KERNEL_PENDING_CHANGE_DECOMMIT) change.manager->decommit();
+        if (change.type != RSE_KERNEL_PENDING_CHANGE_DECOMMIT) continue;
+        change.manager->decommit();
+        _eraseCommittedManager(change.manager_type, change.name);
     }
     staging.retired_managers.clear();
 
@@ -2232,7 +2217,9 @@ void RS_KernelManager::_flushTransaction(StagingTransaction& staging) {
     _kernel_texture_manager.commit();
     _kernel_material_manager.commit();
     for (auto& change : staging.pending_changes) {
-        if (change.type == RSE_KERNEL_PENDING_CHANGE_COMMIT) change.manager->commit();
+        if (change.type != RSE_KERNEL_PENDING_CHANGE_COMMIT) continue;
+        change.manager->commit();
+        _insertCommittedManager(change.manager_type, change.name, change.manager);
     }
 
     for (auto& change : staging.pending_changes) {
@@ -2280,7 +2267,6 @@ void RS_KernelManager::_eraseManager(RSE_KernelManagerType type, const std::stri
     switch (type) {
         case RSE_KERNEL_MANAGER_STRUCTURE_VOXEL:
             _kernel_structure_voxel_managers.erase(name);
-            _is_dynamic_structure_wids_dirty = true;
             break;
         case RSE_KERNEL_MANAGER_CAMERA_PERSPECTIVE:
             _kernel_camera_perspective_managers.erase(name);
@@ -2319,7 +2305,6 @@ void RS_KernelManager::_restoreRetiredManager(RetiredManager& retired) {
             _kernel_structure_voxel_managers[retired.name].reset(
                 static_cast<RS_KernelStructureVoxelManager*>(raw)
             );
-            _is_dynamic_structure_wids_dirty = true;
             break;
         case RSE_KERNEL_MANAGER_CAMERA_PERSPECTIVE:
             _kernel_camera_perspective_managers[retired.name].reset(
@@ -2359,6 +2344,80 @@ void RS_KernelManager::_restoreRetiredManager(RetiredManager& retired) {
             _kernel_intersect_region_managers[retired.name].reset(
                 static_cast<RS_KernelIntersectRegionManager*>(raw)
             );
+            break;
+    }
+}
+
+void RS_KernelManager::_insertCommittedManager(
+    RSE_KernelManagerType type,
+    const std::string& name,
+    RS_KernelDataManager* manager
+) {
+    switch (type) {
+        case RSE_KERNEL_MANAGER_STRUCTURE_VOXEL:
+            _committed_structure_voxel_managers[name] =
+                static_cast<RS_KernelStructureVoxelManager*>(manager);
+            _is_dynamic_structure_wids_dirty = true;
+            break;
+        case RSE_KERNEL_MANAGER_CAMERA_PERSPECTIVE:
+            _committed_camera_perspective_managers[name] =
+                static_cast<RS_KernelCameraPerspectiveManager*>(manager);
+            break;
+        case RSE_KERNEL_MANAGER_CAMERA_STEREO:
+            _committed_camera_stereo_managers[name] =
+                static_cast<RS_KernelCameraStereoManager*>(manager);
+            break;
+        case RSE_KERNEL_MANAGER_RAY_SENSOR:
+            _committed_ray_sensor_managers[name] = static_cast<RS_KernelRaySensorManager*>(manager);
+            break;
+        case RSE_KERNEL_MANAGER_FORCE:
+            _committed_force_managers[name] = static_cast<RS_KernelForceManager*>(manager);
+            break;
+        case RSE_KERNEL_MANAGER_TORQUE:
+            _committed_torque_managers[name] = static_cast<RS_KernelTorqueManager*>(manager);
+            break;
+        case RSE_KERNEL_MANAGER_TRANSFORM:
+            _committed_transform_managers[name] = static_cast<RS_KernelTransformManager*>(manager);
+            break;
+        case RSE_KERNEL_MANAGER_INTERSECT_REGION:
+            _committed_intersect_region_managers[name] =
+                static_cast<RS_KernelIntersectRegionManager*>(manager);
+            break;
+        case RSE_KERNEL_MANAGER_FLOOR:
+        case RSE_KERNEL_MANAGER_COSMIC_BACKGROUND:
+            break;
+    }
+}
+
+void RS_KernelManager::_eraseCommittedManager(RSE_KernelManagerType type, const std::string& name) {
+    switch (type) {
+        case RSE_KERNEL_MANAGER_STRUCTURE_VOXEL:
+            _committed_structure_voxel_managers.erase(name);
+            _is_dynamic_structure_wids_dirty = true;
+            break;
+        case RSE_KERNEL_MANAGER_CAMERA_PERSPECTIVE:
+            _committed_camera_perspective_managers.erase(name);
+            break;
+        case RSE_KERNEL_MANAGER_CAMERA_STEREO:
+            _committed_camera_stereo_managers.erase(name);
+            break;
+        case RSE_KERNEL_MANAGER_RAY_SENSOR:
+            _committed_ray_sensor_managers.erase(name);
+            break;
+        case RSE_KERNEL_MANAGER_FORCE:
+            _committed_force_managers.erase(name);
+            break;
+        case RSE_KERNEL_MANAGER_TORQUE:
+            _committed_torque_managers.erase(name);
+            break;
+        case RSE_KERNEL_MANAGER_TRANSFORM:
+            _committed_transform_managers.erase(name);
+            break;
+        case RSE_KERNEL_MANAGER_INTERSECT_REGION:
+            _committed_intersect_region_managers.erase(name);
+            break;
+        case RSE_KERNEL_MANAGER_FLOOR:
+        case RSE_KERNEL_MANAGER_COSMIC_BACKGROUND:
             break;
     }
 }

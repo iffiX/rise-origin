@@ -46,7 +46,7 @@ RS_KernelStructureVoxelManager::RS_KernelStructureVoxelManager(
     : _kernel_manager(kernel_manager), _rsc(structure_rsc) {
     // Reject a structure whose bounding box leaves the widest world range before doing any
     // expensive work. A dynamic structure is held to the tighter dynamic range once its segment
-    // types are known, checked after the bodies are built below.
+    // types are known, checked in build after the bodies are built.
     RBound3f world_bound = _computeWorldBound(_structure());
     RFloat static_range = RFLOAT(RS_WORLD_MAX_STATIC_RANGE);
     RBound3f static_world_range(
@@ -71,16 +71,19 @@ RS_KernelStructureVoxelManager::RS_KernelStructureVoxelManager(
         RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_ENTITY, _structure().name, gid);
     _structure_wid = _entity_registration.wid();
 
+    _is_constrained = !_structure().is_fixed && !_structure().constraints.empty();
+
+    _resolveMaterials();
+}
+
+void RS_KernelStructureVoxelManager::build() {
+    _thread_pool = std::make_unique<RS_ThreadPool>(_kernel_manager->getMaxTaskThreads());
     _scoped_host_provider =
         std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getHostProvider());
     _scoped_device_provider =
         std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
 
     RS_Timer timer;
-
-    _is_constrained = !_structure().is_fixed && !_structure().constraints.empty();
-
-    _resolveMaterials();
 
     for (RSize i = 0; i < _structure().bodies.size(); i++) {
         _addBody(_structure().bodies.ref(i).shared());
@@ -96,6 +99,7 @@ RS_KernelStructureVoxelManager::RS_KernelStructureVoxelManager(
 
     // A dynamic structure moves and must stay within the tighter dynamic range. Its segment types
     // are now known, so hold its whole bound to that range.
+    RBound3f world_bound = _computeWorldBound(_structure());
     if (world_bound.isValid() && hasDynamicVoxels()) {
         RFloat dynamic_range = RFLOAT(RS_WORLD_MAX_DYNAMIC_RANGE);
         RBound3f dynamic_world_range(
@@ -173,7 +177,7 @@ void RS_KernelStructureVoxelManager::commit() {
 
     // The build is now on the device, so free the heavy host arrays and keep only the lightweight
     // forms the post-commit queries read.
-    _cleanupGeneratedData();
+    _cleanupResourceForGenerate();
 
     RS_LOG(
         _kernel_manager->getLogger(),
@@ -610,7 +614,7 @@ void RS_KernelStructureVoxelManager::_addBody(
     RIndex body_sid = _body_num++;
     const bool is_fixed = _structure().is_fixed;
 
-    RSize thread_count = _kernel_manager->getThreadPool()->size();
+    RSize thread_count = _thread_pool->size();
     RS_Barrier barrier(thread_count);
 
     auto initial_body_orientation = _structure().orientation * body_rsc.relative_orientation;
@@ -673,7 +677,7 @@ void RS_KernelStructureVoxelManager::_addBody(
         RSize cuboid_count = cuboids.size();
         RSize voxel_block_size = RS_CEIL_DIV(cuboid_count, thread_count);
 
-        _kernel_manager->getThreadPool()
+        _thread_pool
             ->submitLoop(
                 0,
                 thread_count,
@@ -846,7 +850,7 @@ void RS_KernelStructureVoxelManager::_addBody(
 
         RSize pose_block_size = RS_CEIL_DIV(all_voxel_num, thread_count);
         vector<RSize> local_emissive_count(thread_count, 0);
-        _kernel_manager->getThreadPool()
+        _thread_pool
             ->submitLoop(
                 0,
                 thread_count,
@@ -1056,7 +1060,7 @@ void RS_KernelStructureVoxelManager::_addBody(
         voxel_tmp_index_map.resize(voxel_tmp_index_capacity, false);
         voxel_tmp_index_map.clear();
 
-        _kernel_manager->getThreadPool()
+        _thread_pool
             ->submitLoop(
                 0,
                 thread_count,
@@ -1133,7 +1137,7 @@ void RS_KernelStructureVoxelManager::_addBody(
     RIndex asymmetric_link_index = RS_NULL_INDEX;
     int asymmetric_link_slot = 0;
     if (!is_coherent) {
-        _kernel_manager->getThreadPool()
+        _thread_pool
             ->submitBlocks(
                 0,
                 all_voxel_num,
@@ -1257,7 +1261,7 @@ void RS_KernelStructureVoxelManager::_addBody(
             (2 * RS_RUNTIME_SMOOTH_SURFACE_NORMAL_RANGE + 1) *
             (2 * RS_RUNTIME_SMOOTH_SURFACE_NORMAL_RANGE + 1) *
             (2 * RS_RUNTIME_SMOOTH_SURFACE_NORMAL_RANGE + 1);
-        _kernel_manager->getThreadPool()
+        _thread_pool
             ->submitBlocks(
                 0,
                 all_voxel_num,
@@ -1426,7 +1430,7 @@ void RS_KernelStructureVoxelManager::_addBody(
             RIndex added_link_count = cached->links.size();
             _link_num += added_link_count;
             _links.resize(_links.size() + added_link_count);
-            _kernel_manager->getThreadPool()
+            _thread_pool
                 ->submitBlocks(
                     0,
                     added_link_count,
@@ -1478,7 +1482,7 @@ void RS_KernelStructureVoxelManager::_addBody(
             vector<RSize> local_link_offset = vector<RSize>(thread_count, 0);
             RSize block_size = RS_CEIL_DIV(all_voxel_num, thread_count);
 
-            _kernel_manager->getThreadPool()
+            _thread_pool
                 ->submitLoop(
                     static_cast<RIndex>(0),
                     thread_count,
@@ -1680,7 +1684,7 @@ void RS_KernelStructureVoxelManager::_addBody(
 
         // Compute each rigid body's mass, center of mass, and local moment of inertia inverse
         // from its contained voxels.
-        _kernel_manager->getThreadPool()
+        _thread_pool
             ->submitLoop(
                 0,
                 added_rigid_body_sid.size(),
@@ -2311,7 +2315,7 @@ RS_KernelStructureVoxelManager::_getAll() const {
 
     // Only a structure with at least one constraint runs the connected-body collision filter.
     if (!_voxels.empty())
-        _kernel_manager->getThreadPool()
+        _thread_pool
             ->submitLoop(
                 0,
                 _voxels.size(),
@@ -2416,7 +2420,7 @@ RS_KernelStructureVoxelManager::_getAll() const {
     // timer.reset();
 
     if (!_links.empty())
-        _kernel_manager->getThreadPool()
+        _thread_pool
             ->submitLoop(
                 0,
                 _links.size(),
@@ -2465,7 +2469,7 @@ RS_KernelStructureVoxelManager::_getAll() const {
     // timer.reset();
 
     if (!_rigid_bodies.empty())
-        _kernel_manager->getThreadPool()
+        _thread_pool
             ->submitLoop(
                 0,
                 _rigid_bodies.size(),
@@ -2518,7 +2522,7 @@ RS_KernelStructureVoxelManager::_getAll() const {
     // timer.reset();
 
     if (!_rigid_body_bound_voxels.empty())
-        _kernel_manager->getThreadPool()
+        _thread_pool
             ->submitLoop(
                 0,
                 _rigid_body_bound_voxels.size(),
@@ -2541,7 +2545,7 @@ RS_KernelStructureVoxelManager::_getAll() const {
 
     RFloat stiffness = _kernel_manager->kernel.rigidbody_constraint_stiffness_initial;
     if (!_constraint_joints.empty())
-        _kernel_manager->getThreadPool()
+        _thread_pool
             ->submitLoop(
                 0,
                 _constraint_joints.size(),
@@ -2634,10 +2638,10 @@ RS_KernelStructureVoxelManager::_getAll() const {
     return move(data);
 }
 
-void RS_KernelStructureVoxelManager::_cleanupGeneratedData() {
+void RS_KernelStructureVoxelManager::_cleanupResourceForGenerate() {
     // getSegmentVoxelNumInRange reads only these few indices per voxel, so keep the slim record.
     _voxel_occupancy.resize(_voxels.size());
-    _kernel_manager->getThreadPool()
+    _thread_pool
         ->submitBlocks(
             0,
             _voxels.size(),
@@ -2665,6 +2669,7 @@ void RS_KernelStructureVoxelManager::_cleanupGeneratedData() {
     _constraint_joints = std::vector<ConstraintJointData>();
     _voxel_materials = std::vector<VoxelMaterialData>();
     _link_materials = std::vector<LinkMaterialData>();
+    _thread_pool = nullptr;
 }
 
 void RS_KernelStructureVoxelManager::_initKernelData() {

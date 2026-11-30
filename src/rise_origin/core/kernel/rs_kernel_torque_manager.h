@@ -25,8 +25,8 @@ class RS_KernelTorqueManager : public RS_KernelDataManager {
     using SupportedRSC = RS_Variant<rsc::RSC_Torque>;
 
     /**
-     * @brief Bind the signal, reference its emitting structure, and build the host data. Torque
-     *        applies to rigid bodies only.
+     * @brief Bind the signal and reference its emitting structure. Torque applies to rigid
+     *        bodies only.
      * @throws RS_InvalidCharacterizationException if the characterization does not hold up.
      */
     RS_KernelTorqueManager(
@@ -34,6 +34,11 @@ class RS_KernelTorqueManager : public RS_KernelDataManager {
         const SupportedRSC &torque_rsc,
         RGid gid
     );
+
+    /**
+     * @brief Build the host and device signal buffers.
+     */
+    void build() override;
 
     /**
      * @brief Commit the built signal to the kernel context.

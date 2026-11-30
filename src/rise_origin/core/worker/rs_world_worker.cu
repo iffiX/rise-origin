@@ -19,6 +19,7 @@
 #include "rise_origin/utils/rs_conf.h"
 #include "rise_origin/utils/rs_exception.h"
 #include "rise_origin/utils/string/rs_format.h"
+#include "rise_origin/utils/time/rs_timer.h"
 #include "rs_world_worker.h"
 
 using namespace std;
@@ -124,7 +125,7 @@ void RS_WorldWorker::start(
         &RS_WorldWorker::_voteThreadFunc, this, RSE_WORLD_TRANSACTION_PARTICIPANT_IO_MANAGER
     );
     _message_thread = make_unique<thread>(&RS_WorldWorker::_messageThreadFunc, this);
-    _executor_thread = make_unique<thread>(&RS_WorldWorker::_runWorld, this);
+    _executor_thread = make_unique<thread>(&RS_WorldWorker::_executeThreadFunc, this);
 
     try {
         RS_MODULE_POST(_sentinel, registerWorker, _id, self());
@@ -332,6 +333,266 @@ void RS_WorldWorker::deliverRouteOfController(const RS_WorldRouteOfController &r
     _route_of_controller = route;
 }
 
+void RS_WorldWorker::_executeThreadFunc() {
+    {
+        std::unique_lock lock(_run_mutex);
+        _run_cv.wait(lock, [this]() { return _is_synced || _is_terminated; });
+    }
+
+    auto &kernel = _world->kernel_manager->kernel;
+    const RSize record_buffer_size =
+        _config.simulation.runtime.is_save_record
+            ? RS_MAX(RSize(1), RSize(_config.simulation.runtime.record_buffer_size))
+            : 0;
+    bool is_run_to_end = false;
+    std::vector<RS_WorldFault> faults;
+
+    // A manager may use as much time in a round as the executor's last step took.
+    RBigFloat step_time = 0;
+
+    // A pause requested at the sync is applied here, so the first status is the right one.
+    _world->kernel_manager->step(0);
+    if (_is_running) {
+        _setWorldStatus(kernel.isPaused() ? RSE_WORLD_PAUSED : RSE_WORLD_RUNNING, "");
+    }
+    while (_is_running) {
+        _world->kernel_manager->step(step_time);
+        _world->io_manager->step(step_time);
+
+        _reportWorldInfo();
+        if (kernel.getHostTime() >= _config.simulation.runtime.max_time ||
+            kernel.isStopConditionMet()) {
+            is_run_to_end = true;
+            break;
+        }
+
+        // A corrupted context is a fault like any other. The sentinel decides, and the end comes
+        // down as a terminate.
+        const std::string &broken_reason = _world->kernel_manager->getBrokenReason();
+        if (!broken_reason.empty()) {
+            RS_WorldFaultVerdict verdict = _raiseFaults(
+                {{RSE_WORLD_FAULT_WORKER_BROKEN, RS_WorldCharacterizationName{}, broken_reason}}
+            );
+            std::lock_guard lock(_run_mutex);
+            if (!_is_terminated) {
+                _is_terminated = true;
+                _end_status = RSE_WORLD_END_FAILED_WITH_SIMULATION_EXCEPTION;
+                _end_reason = verdict.reason.empty() ? broken_reason : verdict.reason;
+            }
+            break;
+        }
+        if (kernel.isTerminated()) break;
+
+        if (kernel.isPaused()) {
+            if (_world->status != RSE_WORLD_PAUSED) {
+                _setWorldStatus(RSE_WORLD_PAUSED, "");
+                RS_LOG(_logger, info, _getLogFormatter(_world->name), "paused.");
+            }
+            _executor->stepPaused();
+            step_time = 0;
+            _stepManagersUntil(chrono::steady_clock::now() + chrono::milliseconds(10));
+            continue;
+        } else if (_world->status == RSE_WORLD_PAUSED) {
+            _setWorldStatus(RSE_WORLD_RUNNING, "");
+            RS_LOG(_logger, info, _getLogFormatter(_world->name), "resumed.");
+        }
+
+        faults.clear();
+        const RSize callback_num = kernel.getExecutionCountOfEvent("callback");
+        RS_Timer step_timer;
+        _executor->step(faults);
+        step_time = step_timer.elapsed();
+        if (!faults.empty()) {
+            // The stepping thread stays in this call until the verdict is delivered, so no
+            // transaction runs a slice while the sentinel takes the transactions back and purges.
+            RS_WorldFaultVerdict verdict = _raiseFaults(std::move(faults));
+            faults.clear();
+            if (verdict.verdict == RSE_WORLD_SENTINEL_VERDICT_TERMINATE) {
+                std::lock_guard lock(_run_mutex);
+                if (!_is_terminated) {
+                    _is_terminated = true;
+                    _end_status = RSE_WORLD_END_FAILED_WITH_SIMULATION_EXCEPTION;
+                    _end_reason = verdict.reason;
+                }
+                break;
+            }
+        }
+
+        if (record_buffer_size != 0 &&
+            kernel.getExecutionCountOfEvent("record") == record_buffer_size) {
+            kernel.clearExecutionCountOfEvent("record");
+            _writeWorldRecorders();
+        }
+
+        // The world is paced after each control step.
+        if (kernel.getExecutionCountOfEvent("callback") != callback_num) _paceToWallclock();
+    }
+
+    RS_LOG(
+        _logger, info, _getLogFormatter(_world->name), format("ended at {}s.", kernel.getHostTime())
+    );
+    bool is_synced = false;
+    {
+        std::lock_guard lock(_run_mutex);
+        is_synced = _is_synced;
+    }
+    if (is_synced && _world->kernel_manager->getBrokenReason().empty()) _flushWorldRecorders();
+
+    RSE_WorldStatus end_status = RSE_WORLD_END_TERMINATED;
+    std::string end_status_info;
+    if (is_run_to_end) {
+        _setWorldStatus(RSE_WORLD_TERMINATING, "");
+        try {
+            RS_MODULE_POST(_supervisor, requestExit, _id);
+            std::unique_lock lock(_run_mutex);
+            _run_cv.wait(lock, [this]() { return _is_exit_permitted || _is_terminated; });
+        } catch (const RS_CommunicationException &) {
+        }
+        end_status = RSE_WORLD_END_SUCCESS;
+    }
+    {
+        std::lock_guard lock(_run_mutex);
+        if (_is_terminated && !(is_run_to_end && _is_exit_permitted)) {
+            end_status = _end_status;
+            end_status_info = _end_reason;
+        }
+    }
+    if (!is_run_to_end) _setWorldStatus(RSE_WORLD_TERMINATING, end_status_info);
+
+    _world->kernel_manager->stop();
+    _world->io_manager->stop();
+    if (_recorder_write.isValid()) _recorder_write.wait();
+    _setWorldStatus(end_status, end_status_info);
+}
+
+void RS_WorldWorker::_voteThreadFunc(RSE_WorldTransactionParticipantType participant_type) {
+    RS_WorldTransactionParticipant &participant = _getParticipant(participant_type);
+    RS_WorldTransactionReport report;
+    while (participant.takeTransactionReport(report)) {
+        try {
+            RS_MODULE_POST(
+                _supervisor, reportTransactionPart, _id, participant_type, std::move(report)
+            );
+        } catch (const RS_CommunicationException &) {
+        }
+    }
+    try {
+        RS_MODULE_POST(_supervisor, reportParticipantClosed, _id, participant_type);
+    } catch (const RS_CommunicationException &) {
+    }
+}
+
+void RS_WorldWorker::_messageThreadFunc() {
+    RBigIndex next_index = 0;
+    while (true) {
+        std::vector<RS_WorldMessage> messages = _world->message_log.waitForMessagesFrom(next_index);
+        if (messages.empty()) {
+            if (_world->message_log.isClosed()) break;
+            continue;
+        }
+        next_index = messages.back().index + 1;
+        try {
+            RS_MODULE_POST(_supervisor, reportMessages, _id, messages);
+        } catch (const RS_CommunicationException &) {
+        }
+    }
+}
+
+void RS_WorldWorker::_paceToWallclock() {
+    auto &kernel = _world->kernel_manager->kernel;
+    if (!kernel.time_is_aligned_to_wallclock) {
+        _is_wallclock_anchored = false;
+        return;
+    }
+
+    // Measure wall time after the callback so its own cost is already spent and only the remaining
+    // real time of this control interval gets slept away.
+    auto now = chrono::steady_clock::now();
+    if (_is_wallclock_anchored) {
+        RBigFloat sim_elapsed = kernel.getHostTime() - _wallclock_anchor_sim_time;
+        auto target =
+            _wallclock_anchor_time + chrono::duration_cast<chrono::steady_clock::duration>(
+                                         chrono::duration<double>(double(sim_elapsed))
+                                     );
+        if (now < target) {
+            _stepManagersUntil(target);
+            now = target;
+        }
+    }
+
+    // Re-anchor every callback so a slow interval never builds a debt that later bursts; a world
+    // running behind real time lands here with now past target and simply re-anchors without
+    // sleeping.
+    _wallclock_anchor_time = now;
+    _wallclock_anchor_sim_time = kernel.getHostTime();
+    _is_wallclock_anchored = true;
+}
+
+void RS_WorldWorker::_stepManagersUntil(chrono::steady_clock::time_point end_time) {
+    // The managers are stepped once in this many seconds, so the sleep delays a transaction by
+    // that much at most.
+    const RBigFloat step_interval = 0.001;
+    while (true) {
+        chrono::duration<RBigFloat> remaining_time = end_time - chrono::steady_clock::now();
+        if (remaining_time.count() <= 0) break;
+
+        const RBigFloat step_time = RS_MIN(remaining_time.count(), step_interval);
+        RS_Timer manager_timer;
+        _world->kernel_manager->step(step_time);
+        _world->io_manager->step(step_time);
+        chrono::duration<RBigFloat> sleep_time(step_time - manager_timer.elapsed());
+        if (sleep_time.count() > 0) this_thread::sleep_for(sleep_time);
+    }
+}
+
+RS_WorldFaultVerdict RS_WorldWorker::_raiseFaults(std::vector<RS_WorldFault> faults) {
+    RS_WorldFaultReport report;
+    report.fault_id = ++_next_fault_id;
+    report.worker_id = _id;
+    report.faults = std::move(faults);
+
+    RS_WorldFaultVerdict verdict;
+    try {
+        RS_MODULE_POST(_sentinel, raiseFaults, report);
+        std::unique_lock lock(_verdict_mutex);
+        _verdict_cv.wait(lock, [this, &report]() {
+            return _verdict.fault_id == report.fault_id || !_is_running;
+        });
+        verdict = _verdict;
+        if (verdict.fault_id != report.fault_id) {
+            verdict.fault_id = report.fault_id;
+            verdict.verdict = RSE_WORLD_SENTINEL_VERDICT_TERMINATE;
+            verdict.reason = "world aborted: worker stopped";
+        }
+    } catch (const RS_CommunicationException &) {
+        verdict.fault_id = report.fault_id;
+        verdict.verdict = RSE_WORLD_SENTINEL_VERDICT_TERMINATE;
+        verdict.reason = "world aborted: sentinel is gone";
+    }
+    return verdict;
+}
+
+void RS_WorldWorker::_writeWorldRecorders() {
+    if (_recorder_write.isValid()) {
+        RS_LOG(_logger, debug, _getLogFormatter(_world->name), "record write end.");
+        _recorder_write.wait();
+    }
+
+    // The records are copied out of the kernel's buffers before they are handed over, so the write
+    // never reads a buffer the kernel still owns.
+    RS_LOG(_logger, debug, _getLogFormatter(_world->name), "record write begin.");
+    _world->kernel_manager->syncRecorderRecords();
+    _recorder_write =
+        _world->io_manager->writeRecords(_world->kernel_manager->getRecorderRecords());
+}
+
+void RS_WorldWorker::_flushWorldRecorders() {
+    // Flush twice to ensure all buffered records are drained.
+    _writeWorldRecorders();
+    _writeWorldRecorders();
+    if (_recorder_write.isValid()) _recorder_write.wait();
+}
+
 RS_WorldTransactionParticipant &RS_WorldWorker::_getParticipant(
     RSE_WorldTransactionParticipantType participant_type
 ) {
@@ -436,205 +697,6 @@ void RS_WorldWorker::_reportControllersToRemoteServers(
         } catch (const RS_CommunicationException &) {
         }
     }
-}
-
-void RS_WorldWorker::_runWorld() {
-    {
-        std::unique_lock lock(_run_mutex);
-        _run_cv.wait(lock, [this]() { return _is_synced || _is_terminated; });
-    }
-
-    auto &kernel = _world->kernel_manager->kernel;
-    const RSize record_buffer_size =
-        _config.simulation.runtime.is_save_record
-            ? RS_MAX(RSize(1), RSize(_config.simulation.runtime.record_buffer_size))
-            : 0;
-    bool is_run_to_end = false;
-    std::vector<RS_WorldFault> faults;
-    RS_KernelManagerCommandExecutionGuard guard;
-    if (_is_running) {
-        _setWorldStatus(kernel.isPaused() ? RSE_WORLD_PAUSED : RSE_WORLD_RUNNING, "");
-    }
-    while (_is_running) {
-        _reportWorldInfo();
-        if (kernel.getHostTime() >= _config.simulation.runtime.max_time ||
-            kernel.isStopConditionMet()) {
-            is_run_to_end = true;
-            break;
-        }
-
-        // A corrupted context is a fault like any other. The sentinel decides, and the end comes
-        // down as a terminate.
-        const std::string &broken_reason = _world->kernel_manager->getBrokenReason();
-        if (!broken_reason.empty()) {
-            RS_WorldFaultVerdict verdict = _raiseFaults(
-                {{RSE_WORLD_FAULT_WORKER_BROKEN, RS_WorldCharacterizationName{}, broken_reason}}
-            );
-            std::lock_guard lock(_run_mutex);
-            if (!_is_terminated) {
-                _is_terminated = true;
-                _end_status = RSE_WORLD_END_FAILED_WITH_SIMULATION_EXCEPTION;
-                _end_reason = verdict.reason.empty() ? broken_reason : verdict.reason;
-            }
-            break;
-        }
-        if (kernel.isTerminated()) break;
-
-        if (kernel.isPaused()) {
-            if (_world->status != RSE_WORLD_PAUSED) {
-                _setWorldStatus(RSE_WORLD_PAUSED, "");
-                RS_LOG(_logger, info, _getLogFormatter(_world->name), "paused.");
-            }
-            _executor->stepPaused();
-            this_thread::sleep_for(chrono::milliseconds(10));
-            continue;
-        } else if (_world->status == RSE_WORLD_PAUSED) {
-            _setWorldStatus(RSE_WORLD_RUNNING, "");
-            RS_LOG(_logger, info, _getLogFormatter(_world->name), "resumed.");
-        }
-
-        faults.clear();
-        _executor->step(faults, guard);
-        if (!faults.empty()) {
-            // The kernel stays paused under the guard until the verdict is in, so nothing runs
-            // on it while the sentinel takes the transactions back and purges.
-            RS_WorldFaultVerdict verdict = _raiseFaults(std::move(faults));
-            faults.clear();
-            guard.release();
-            if (verdict.verdict == RSE_WORLD_SENTINEL_VERDICT_TERMINATE) {
-                std::lock_guard lock(_run_mutex);
-                if (!_is_terminated) {
-                    _is_terminated = true;
-                    _end_status = RSE_WORLD_END_FAILED_WITH_SIMULATION_EXCEPTION;
-                    _end_reason = verdict.reason;
-                }
-                break;
-            }
-        }
-
-        if (record_buffer_size != 0 &&
-            kernel.getExecutionCountOfEvent("record") == record_buffer_size) {
-            kernel.clearExecutionCountOfEvent("record");
-            _writeWorldRecorders();
-        }
-    }
-
-    RS_LOG(
-        _logger, info, _getLogFormatter(_world->name), format("ended at {}s.", kernel.getHostTime())
-    );
-    bool is_synced = false;
-    {
-        std::lock_guard lock(_run_mutex);
-        is_synced = _is_synced;
-    }
-    if (is_synced && _world->kernel_manager->getBrokenReason().empty()) _flushWorldRecorders();
-
-    RSE_WorldStatus end_status = RSE_WORLD_END_TERMINATED;
-    std::string end_status_info;
-    if (is_run_to_end) {
-        _setWorldStatus(RSE_WORLD_TERMINATING, "");
-        try {
-            RS_MODULE_POST(_supervisor, requestExit, _id);
-            std::unique_lock lock(_run_mutex);
-            _run_cv.wait(lock, [this]() { return _is_exit_permitted || _is_terminated; });
-        } catch (const RS_CommunicationException &) {
-        }
-        end_status = RSE_WORLD_END_SUCCESS;
-    }
-    {
-        std::lock_guard lock(_run_mutex);
-        if (_is_terminated && !(is_run_to_end && _is_exit_permitted)) {
-            end_status = _end_status;
-            end_status_info = _end_reason;
-        }
-    }
-    if (!is_run_to_end) _setWorldStatus(RSE_WORLD_TERMINATING, end_status_info);
-
-    _world->kernel_manager->stop();
-    _world->io_manager->stop();
-    if (_recorder_write.isValid()) _recorder_write.wait();
-    _setWorldStatus(end_status, end_status_info);
-}
-
-void RS_WorldWorker::_voteThreadFunc(RSE_WorldTransactionParticipantType participant_type) {
-    RS_WorldTransactionParticipant &participant = _getParticipant(participant_type);
-    RS_WorldTransactionReport report;
-    while (participant.takeTransactionReport(report)) {
-        try {
-            RS_MODULE_POST(
-                _supervisor, reportTransactionPart, _id, participant_type, std::move(report)
-            );
-        } catch (const RS_CommunicationException &) {
-        }
-    }
-    try {
-        RS_MODULE_POST(_supervisor, reportParticipantClosed, _id, participant_type);
-    } catch (const RS_CommunicationException &) {
-    }
-}
-
-void RS_WorldWorker::_messageThreadFunc() {
-    RBigIndex next_index = 0;
-    while (true) {
-        std::vector<RS_WorldMessage> messages = _world->message_log.waitForMessagesFrom(next_index);
-        if (messages.empty()) {
-            if (_world->message_log.isClosed()) break;
-            continue;
-        }
-        next_index = messages.back().index + 1;
-        try {
-            RS_MODULE_POST(_supervisor, reportMessages, _id, messages);
-        } catch (const RS_CommunicationException &) {
-        }
-    }
-}
-
-RS_WorldFaultVerdict RS_WorldWorker::_raiseFaults(std::vector<RS_WorldFault> faults) {
-    RS_WorldFaultReport report;
-    report.fault_id = ++_next_fault_id;
-    report.worker_id = _id;
-    report.faults = std::move(faults);
-
-    RS_WorldFaultVerdict verdict;
-    try {
-        RS_MODULE_POST(_sentinel, raiseFaults, report);
-        std::unique_lock lock(_verdict_mutex);
-        _verdict_cv.wait(lock, [this, &report]() {
-            return _verdict.fault_id == report.fault_id || !_is_running;
-        });
-        verdict = _verdict;
-        if (verdict.fault_id != report.fault_id) {
-            verdict.fault_id = report.fault_id;
-            verdict.verdict = RSE_WORLD_SENTINEL_VERDICT_TERMINATE;
-            verdict.reason = "world aborted: worker stopped";
-        }
-    } catch (const RS_CommunicationException &) {
-        verdict.fault_id = report.fault_id;
-        verdict.verdict = RSE_WORLD_SENTINEL_VERDICT_TERMINATE;
-        verdict.reason = "world aborted: sentinel is gone";
-    }
-    return verdict;
-}
-
-void RS_WorldWorker::_writeWorldRecorders() {
-    if (_recorder_write.isValid()) {
-        RS_LOG(_logger, debug, _getLogFormatter(_world->name), "record write end.");
-        _recorder_write.wait();
-    }
-
-    // The records are copied out of the kernel's buffers before they are handed over, so the write
-    // never reads a buffer the kernel still owns.
-    RS_LOG(_logger, debug, _getLogFormatter(_world->name), "record write begin.");
-    _world->kernel_manager->syncRecorderRecords();
-    _recorder_write =
-        _world->io_manager->writeRecords(_world->kernel_manager->getRecorderRecords());
-}
-
-void RS_WorldWorker::_flushWorldRecorders() {
-    // Flush twice to ensure all buffered records are drained.
-    _writeWorldRecorders();
-    _writeWorldRecorders();
-    if (_recorder_write.isValid()) _recorder_write.wait();
 }
 
 }  // namespace rise

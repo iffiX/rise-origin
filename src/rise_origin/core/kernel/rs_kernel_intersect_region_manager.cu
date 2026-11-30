@@ -18,9 +18,6 @@ RS_KernelIntersectRegionManager::RS_KernelIntersectRegionManager(
     RGid gid
 )
     : _kernel_manager(kernel_manager), _rsc(region_rsc) {
-    _scoped_device_provider =
-        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
-
     _record_registration =
         RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_RECORD, getRecordName(), gid);
 
@@ -46,6 +43,11 @@ RS_KernelIntersectRegionManager::RS_KernelIntersectRegionManager(
             RQuat3rf::unit()
         );
     }
+}
+
+void RS_KernelIntersectRegionManager::build() {
+    _scoped_device_provider =
+        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
 
     // Stage an empty membership record so delivery is valid before the first record step.
     RBigSize empty_size = RS_WorldIntersectRegionRecord::getRequiredMemorySize(0);

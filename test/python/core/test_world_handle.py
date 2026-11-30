@@ -12,11 +12,15 @@ The tests walk what the handle answers, in order:
 6. The message log, which the handle bounds and reads back.
 7. Status, which pause and resume move.
 8. Dependencies, which the handle answers one level at a time and removes in order.
+9. Load, where transactions arriving one after another leave the world stepping.
 
 Every world is paced to the wall clock and holds a couple of voxels, so nothing
 drifts out of range while a test runs. Each test builds its own world inline;
 there are no shared fixtures by design, matching the other suites.
 """
+
+import threading
+import time
 
 import pytest
 
@@ -65,6 +69,36 @@ def _make_handle(name):
     handle, _ = engine.hello(_make_world(name))
     handle.wait_for_running()
     return engine, handle
+
+
+def _keep_materials_in_flight(handle, is_stopped, tasks, in_flight_num):
+    """Add and remove one material after another until stopped.
+
+    Args:
+        handle: Handle of the running world.
+        is_stopped: Event that ends the loop.
+        tasks: List every submitted task is appended to.
+        in_flight_num: How many tasks are left unfinished at a time.
+    """
+    index = 0
+    while not is_stopped.is_set():
+        name = f"load{index}"
+        material = rs.RSC_EssenceVariant(rsc.essence.Material(name))
+        tasks.append(handle.add_essence(material))
+        tasks.append(handle.remove_essence(name))
+        index += 1
+        if len(tasks) > in_flight_num:
+            tasks[-in_flight_num - 1].wait()
+
+
+def _wait_until(is_ready, timeout_seconds=10.0):
+    """Wait until the check passes, and return whether it did."""
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        if is_ready():
+            return True
+        time.sleep(0.01)
+    return is_ready()
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +254,50 @@ def test_a_refused_add_does_not_poison_the_next_add():
         engine.stop()
 
 
+def test_two_adds_from_two_threads_both_land():
+    engine, handle = _make_handle("two_threads")
+    try:
+        # Each entity gets a material of its own, so the two adds share no name
+        # and run in the world at the same time.
+        for name in ("ma", "mb"):
+            handle.add_essence(rs.RSC_EssenceVariant(rsc.essence.Material(name))).wait()
+            handle.add_essence(
+                rs.RSC_EssenceVariant(
+                    rsc.essence.MaterialPhysicalPropertyRigid(
+                        f"{name}_rigid", material_reference=name, density=1000.0
+                    )
+                )
+            ).wait()
+
+        tasks = {}
+
+        def add_entity(name, material_name, x):
+            entity = rsc.entity.StructureVoxel(
+                name,
+                origin_position=(x, 0.0, 0.2),
+                material_references=[material_name],
+                bodies=[rsc.entity.StructureVoxelBody.box(2, 2, 2, voxel_size=0.01)],
+            )
+            tasks[name] = handle.add_entity(entity)
+            tasks[name].wait()
+
+        threads = [
+            threading.Thread(target=add_entity, args=("a", "ma", 0.1)),
+            threading.Thread(target=add_entity, args=("b", "mb", 0.2)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        for name in ("a", "b"):
+            assert tasks[name].state() == rs.RSE_WORLD_TASK_SUCCESS
+        names = list(handle.get_world_characterization_names().entities)
+        assert sorted(names) == ["a", "b", "cube"]
+    finally:
+        engine.stop()
+
+
 def test_removing_an_unknown_entity_fails_its_task():
     engine, handle = _make_handle("removing_unknown")
     try:
@@ -266,8 +344,8 @@ def test_a_transaction_lands_all_at_once():
     engine, handle = _make_handle("transaction")
     try:
         handle.begin_modification_transaction()
-        # A transaction holds command execution, so its tasks are collected here
-        # and waited for once the bracket closes.
+        # The transaction is submitted when the bracket closes, so its tasks are
+        # collected here and waited for after it.
         tasks = [
             handle.add_entity(_make_voxel(f"held{i}", 0.05 + 0.02 * i))
             for i in range(3)
@@ -280,6 +358,46 @@ def test_a_transaction_lands_all_at_once():
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
         names = list(handle.get_world_characterization_names().entities)
         assert sorted(names) == ["cube", "held0", "held1", "held2"]
+    finally:
+        engine.stop()
+
+
+def test_a_transaction_with_a_material_and_an_entity_lands_both():
+    engine, handle = _make_handle("transaction_material")
+    try:
+        handle.begin_modification_transaction()
+        tasks = [
+            handle.add_essence(rs.RSC_EssenceVariant(rsc.essence.Material("m2"))),
+            handle.add_essence(
+                rs.RSC_EssenceVariant(
+                    rsc.essence.MaterialPhysicalPropertyRigid(
+                        "m2_rigid", material_reference="m2", density=1000.0
+                    )
+                )
+            ),
+            handle.add_entity(
+                rsc.entity.StructureVoxel(
+                    "on_m2",
+                    origin_position=(0.1, 0.0, 0.2),
+                    material_references=["m2"],
+                    bodies=[
+                        rsc.entity.StructureVoxelBody.box(2, 2, 2, voxel_size=0.01)
+                    ],
+                )
+            ),
+        ]
+        handle.end_modification_transaction()
+
+        for task in tasks:
+            task.wait()
+            assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+        assert handle.find_essence_gid("m2") != rs.RS_NULL_GID
+        assert handle.find_entity_gid("on_m2") != rs.RS_NULL_GID
+
+        # An add that holds no material runs after it like any other.
+        task = handle.add_entity(_make_voxel("after", 0.3))
+        task.wait()
+        assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
     finally:
         engine.stop()
 
@@ -505,5 +623,45 @@ def test_asking_about_an_unknown_name_raises():
             handle.find_direct_dependencies(nobody)
         with pytest.raises(rs.RS_NotFoundException):
             handle.remove_with_dependents(nobody)
+    finally:
+        engine.stop()
+
+
+# ---------------------------------------------------------------------------
+# 9. Load
+# ---------------------------------------------------------------------------
+
+
+def test_the_world_keeps_stepping_while_transactions_keep_arriving():
+    engine = rs.RiseOrigin("cpu")
+    handle, callback = engine.hello(_make_world("stepping_under_load"))
+    handle.wait_for_running()
+    try:
+        handle.add_controller(
+            rs.RSC_ControllerVariant(rsc.controller.ControllerLocal("counter"))
+        ).wait()
+        stepped = []
+        callback.set_callback(lambda time, controllers: stepped.append(time))
+
+        is_stopped = threading.Event()
+        tasks = []
+        submitter = threading.Thread(
+            target=_keep_materials_in_flight, args=(handle, is_stopped, tasks, 8)
+        )
+        submitter.start()
+        try:
+            # The control steps counted from here on all come with transactions in
+            # flight.
+            assert _wait_until(lambda: len(tasks) >= 8) is True
+            step_num = len(stepped)
+            is_stepping = _wait_until(lambda: len(stepped) >= step_num + 5)
+        finally:
+            is_stopped.set()
+            submitter.join()
+        assert is_stepping is True
+
+        for task in tasks:
+            task.wait()
+            assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
     finally:
         engine.stop()

@@ -20,16 +20,10 @@ RS_KernelCameraPerspectiveManager::RS_KernelCameraPerspectiveManager(
     RGid gid
 )
     : _kernel_manager(kernel_manager), _rsc(camera_rsc) {
-    _scoped_device_provider =
-        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
     auto entity_name = _rsc.visit([](auto& c) -> std::string { return c.name; });
     _entity_registration =
         RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_ENTITY, entity_name, gid);
 
-    auto memory_provider = _scoped_device_provider.get();
-    auto buffer_frame_num = _kernel_manager->getKernelRecordBufferFrameNum();
-
-    RSize pixel_num = 0;
     if (_rsc.is<RSC_CameraPerspectiveRigidBodyLinked>()) {
         auto& perspective = _rsc.as<RSC_CameraPerspectiveRigidBodyLinked>();
         auto& structure_managers = _kernel_manager->getKernelStructureVoxelManagers();
@@ -58,15 +52,6 @@ RS_KernelCameraPerspectiveManager::RS_KernelCameraPerspectiveManager(
         _camera_rb_orientation =
             structure_manager.getBodyRelativeOrientation(perspective.body_sid).inverse() *
             perspective.relative_orientation;
-        pixel_num = perspective.image_width * perspective.image_height;
-        _width = perspective.image_width;
-        _height = perspective.image_height;
-        _camera_current_rgb_canvas.init(
-            {perspective.image_height, perspective.image_width}, memory_provider
-        );
-        _camera_next_rgb_canvas.init(
-            {perspective.image_height, perspective.image_width}, memory_provider
-        );
 
         // Reference the structure so it cannot be removed while this camera is alive.
         _structure_wid = structure_manager.getWid();
@@ -75,16 +60,26 @@ RS_KernelCameraPerspectiveManager::RS_KernelCameraPerspectiveManager(
         auto& perspective = _rsc.as<RSC_CameraPerspectiveFree>();
         _camera_origin_position = perspective.origin_position;
         _camera_orientation = perspective.orientation;
-        pixel_num = perspective.image_width * perspective.image_height;
-        _width = perspective.image_width;
-        _height = perspective.image_height;
-        _camera_current_rgb_canvas.init(
-            {perspective.image_height, perspective.image_width}, memory_provider
-        );
-        _camera_next_rgb_canvas.init(
-            {perspective.image_height, perspective.image_width}, memory_provider
-        );
     }
+}
+
+void RS_KernelCameraPerspectiveManager::build() {
+    _scoped_device_provider =
+        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
+    auto memory_provider = _scoped_device_provider.get();
+    auto buffer_frame_num = _kernel_manager->getKernelRecordBufferFrameNum();
+
+    const rsc::RSC_CameraPerspectiveBase* perspective_base = nullptr;
+    if (_rsc.is<RSC_CameraPerspectiveRigidBodyLinked>()) {
+        perspective_base = &_rsc.as<RSC_CameraPerspectiveRigidBodyLinked>();
+    } else {
+        perspective_base = &_rsc.as<RSC_CameraPerspectiveFree>();
+    }
+    _width = perspective_base->image_width;
+    _height = perspective_base->image_height;
+    RSize pixel_num = _width * _height;
+    _camera_current_rgb_canvas.init({_height, _width}, memory_provider);
+    _camera_next_rgb_canvas.init({_height, _width}, memory_provider);
 
     // Initialize RGB canvas
     _camera_current_rgb_canvas.fill(RVec3f::zero(), false);

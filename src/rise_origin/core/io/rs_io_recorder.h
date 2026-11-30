@@ -27,7 +27,11 @@ class RS_IORecorder {
     /// Recorder name.
     virtual std::string getName() const = 0;
 
-    virtual void start() {};
+    /**
+     * @brief Open the storage the recorder writes to. It reads and writes this recorder only.
+     * @throws RS_IOException if the storage will not open.
+     */
+    virtual void build() {};
 
     /**
      * @brief Append the frames of one entity or record, all of one record kind, oldest first.

@@ -19,19 +19,9 @@ RS_KernelRaySensorManager::RS_KernelRaySensorManager(
     RGid gid
 )
     : _kernel_manager(kernel_manager), _rsc(ray_sensor_rsc) {
-    _scoped_device_provider =
-        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
     auto entity_name = _rsc.visit([](auto& s) -> std::string { return s.name; });
     _entity_registration =
         RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_ENTITY, entity_name, gid);
-
-    auto memory_provider = _scoped_device_provider.get();
-    auto buffer_frame_num = _kernel_manager->getKernelRecordBufferFrameNum();
-
-    const std::vector<RVec3rf>& directions =
-        _rsc.visit([](auto& s) -> const std::vector<RVec3rf>& { return s.ray_directions; });
-    _ray_num = static_cast<RSize>(directions.size());
-    _max_range = _rsc.visit([](auto& s) { return s.max_range; });
 
     if (_rsc.is<RSC_RaySensorRigidBodyLinked>()) {
         auto& linked = _rsc.as<RSC_RaySensorRigidBodyLinked>();
@@ -69,6 +59,18 @@ RS_KernelRaySensorManager::RS_KernelRaySensorManager(
         _origin_position = free.origin_position;
         _orientation = free.orientation;
     }
+}
+
+void RS_KernelRaySensorManager::build() {
+    _scoped_device_provider =
+        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
+    auto memory_provider = _scoped_device_provider.get();
+    auto buffer_frame_num = _kernel_manager->getKernelRecordBufferFrameNum();
+
+    const std::vector<RVec3rf>& directions =
+        _rsc.visit([](auto& s) -> const std::vector<RVec3rf>& { return s.ray_directions; });
+    _ray_num = static_cast<RSize>(directions.size());
+    _max_range = _rsc.visit([](auto& s) { return s.max_range; });
 
     // Upload the static ray directions.
     _ray_directions.init({_ray_num}, memory_provider);

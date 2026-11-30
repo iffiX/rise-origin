@@ -38,8 +38,8 @@ class RS_KernelIntersectRegionManager : public RS_KernelDataManager {
         rsc::RSC_IntersectRegionSphereRigidBodyLinked>;
 
     /**
-     * @brief Register the record, build the region host data, and, for the linked variant,
-     *        reference the host structure and resolve its rigid body.
+     * @brief Register the record and, for the linked variant, reference the host structure and
+     *        resolve its rigid body.
      * @throws RS_InvalidCharacterizationException if the characterization does not hold up.
      */
     RS_KernelIntersectRegionManager(
@@ -47,6 +47,11 @@ class RS_KernelIntersectRegionManager : public RS_KernelDataManager {
         const SupportedRSC &region_rsc,
         RGid gid
     );
+
+    /**
+     * @brief Build the empty membership record and the recorder and controller buffers.
+     */
+    void build() override;
 
     /**
      * @brief Commit the region source mem to the kernel context.

@@ -39,6 +39,11 @@ class RS_KernelCosmicBackgroundManager : public RS_KernelEntityManager {
     );
 
     /**
+     * @brief Build nothing. The background state is written at the commit.
+     */
+    void build() override;
+
+    /**
      * @brief Commit the cosmic background to the kernel context.
      */
     void commit() override;

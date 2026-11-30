@@ -258,6 +258,11 @@ class RS_WorldWorker : public RS_WorldModule<RS_WorldWorker> {
     /// When the runtime numbers were last reported up.
     std::chrono::steady_clock::time_point _last_info_report_time{};
 
+    /// Wall clock time and world time at the last pace. The next pace measures from them.
+    bool _is_wallclock_anchored = false;
+    std::chrono::steady_clock::time_point _wallclock_anchor_time;
+    RBigFloat _wallclock_anchor_sim_time = 0;
+
     /// Last delivered verdict. The stepping thread waits for it by fault id.
     RS_WorldFaultVerdict _verdict;
     std::mutex _verdict_mutex;
@@ -272,6 +277,40 @@ class RS_WorldWorker : public RS_WorldModule<RS_WorldWorker> {
     std::string _end_reason;
     std::mutex _run_mutex;
     std::condition_variable _run_cv;
+
+    /**
+     * @brief Wait for the sync, step the world until it ends, then report the end.
+     */
+    void _executeThreadFunc();
+
+    /**
+     * @brief Post every vote of one participant up until it closes, then report the closing.
+     */
+    void _voteThreadFunc(RSE_WorldTransactionParticipantType participant_type);
+
+    /**
+     * @brief Post every message the world logs up until the log closes.
+     */
+    void _messageThreadFunc();
+
+    /**
+     * @brief Block until the wall clock reaches the world's time, when the world is aligned to the
+     *        wall clock. The two managers are stepped while it blocks.
+     */
+    void _paceToWallclock();
+
+    /**
+     * @brief Step the two managers until the time point, sleeping while they have no work to do.
+     */
+    void _stepManagersUntil(std::chrono::steady_clock::time_point end_time);
+
+    /**
+     * @brief Post the faults to the sentinel and wait for its verdict.
+     */
+    RS_WorldFaultVerdict _raiseFaults(std::vector<RS_WorldFault> faults);
+
+    void _writeWorldRecorders();
+    void _flushWorldRecorders();
 
     /**
      * @brief The manager a participant type names.
@@ -310,29 +349,6 @@ class RS_WorldWorker : public RS_WorldModule<RS_WorldWorker> {
      */
     void
     _reportControllersToRemoteServers(RBigFloat time, std::vector<RS_WorldController> controllers);
-
-    /**
-     * @brief Wait for the sync, step the world until it ends, then report the end.
-     */
-    void _runWorld();
-
-    /**
-     * @brief Post every vote of one participant up until it closes, then report the closing.
-     */
-    void _voteThreadFunc(RSE_WorldTransactionParticipantType participant_type);
-
-    /**
-     * @brief Post every message the world logs up until the log closes.
-     */
-    void _messageThreadFunc();
-
-    /**
-     * @brief Post the faults to the sentinel and wait for its verdict.
-     */
-    RS_WorldFaultVerdict _raiseFaults(std::vector<RS_WorldFault> faults);
-
-    void _writeWorldRecorders();
-    void _flushWorldRecorders();
 };
 
 }  // namespace rise

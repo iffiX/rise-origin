@@ -25,7 +25,7 @@ class RS_KernelForceManager : public RS_KernelDataManager {
     using SupportedRSC = RS_Variant<rsc::RSC_Force>;
 
     /**
-     * @brief Bind the signal, reference its emitting structure, and build the host data.
+     * @brief Bind the signal and reference its emitting structure.
      * @throws RS_InvalidCharacterizationException if the characterization does not hold up.
      */
     RS_KernelForceManager(
@@ -33,6 +33,11 @@ class RS_KernelForceManager : public RS_KernelDataManager {
         const SupportedRSC &force_rsc,
         RGid gid
     );
+
+    /**
+     * @brief Build the host and device signal buffers.
+     */
+    void build() override;
 
     /**
      * @brief Commit the built signal to the kernel context.

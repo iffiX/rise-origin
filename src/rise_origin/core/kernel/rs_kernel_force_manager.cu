@@ -15,9 +15,6 @@ RS_KernelForceManager::RS_KernelForceManager(
     : _kernel_manager(kernel_manager), _rsc(force_rsc) {
     const auto &force = _rsc.as<rsc::RSC_Force>();
 
-    _scoped_device_provider =
-        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
-
     // Resolve structure + segment context so commit() can proceed.
     auto &structure_managers = _kernel_manager->getKernelStructureVoxelManagers();
     auto it = structure_managers.find(force.structure_name);
@@ -59,6 +56,14 @@ RS_KernelForceManager::RS_KernelForceManager(
 
     _structure_gid = structure_manager.getGid();
 
+    _signal_registration =
+        RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_SIGNAL, force.name, gid);
+}
+
+void RS_KernelForceManager::build() {
+    _scoped_device_provider =
+        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
+
     // Allocate per-manager host and device buffers backing one unified force
     // signal entry (one 3D vector).
     RBigSize total_size = RS_WorldForceSignal::getRequiredMemorySize(1);
@@ -71,9 +76,6 @@ RS_KernelForceManager::RS_KernelForceManager(
     _host_signal.structure_gid = _structure_gid;
     _device_signal.initFromMemory(_device_signal_buffer, 1);
     _device_signal.structure_gid = _structure_gid;
-
-    _signal_registration =
-        RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_SIGNAL, force.name, gid);
 }
 
 void RS_KernelForceManager::commit() {

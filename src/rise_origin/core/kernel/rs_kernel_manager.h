@@ -5,12 +5,12 @@
 #define RS_KERNEL_MANAGER_H
 
 #include <atomic>
-#include <condition_variable>
 #include <functional>
+#include <future>
+#include <list>
 #include <memory>
-#include <queue>
+#include <mutex>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -23,6 +23,8 @@
 #include "rise_origin/core/rs_world_handle.h"
 #include "rise_origin/core/rs_world_signal.h"
 #include "rise_origin/rsc/rsc_world.h"
+#include "rise_origin/utils/concurrency/rs_mailbox.h"
+#include "rise_origin/utils/concurrency/rs_thread_pool.h"
 #include "rise_origin/utils/data/rs_any.h"
 #include "rise_origin/utils/memory/rs_memory.h"
 #include "rise_origin/utils/rs_def.h"
@@ -79,6 +81,18 @@ RS_ENUM(
 )
 
 /**
+ * @brief Stage of a transaction the kernel manager runs.
+ */
+RS_ENUM(
+    RSE_KernelTransactionStage,
+    RIndex,
+    (RSE_KERNEL_TRANSACTION_QUEUED, 0),
+    (RSE_KERNEL_TRANSACTION_PREPARING, 1),
+    (RSE_KERNEL_TRANSACTION_BUILDING, 2),
+    (RSE_KERNEL_TRANSACTION_PREPARED, 3)
+)
+
+/**
  * @brief Per-controller I/O bundle assembled by the kernel manager (keyed by name).
  */
 struct RS_KernelControllerBundle {
@@ -89,20 +103,20 @@ struct RS_KernelControllerBundle {
 /**
  * @brief Owner of the kernel and of every sub manager that holds one characterization.
  * @details Work on a characterization splits in two phases. Prepare is the sub manager's
- * construction: it resolves references, checks limits and geometry, takes its gid registrations and
- * allocates its buffers, all before the kernel context is touched. Commit is what runs inside the
- * kernel data critical zone, where the built form reaches the context.
+ * constructor and its build: it resolves references, checks limits and geometry, takes its gid
+ * registrations and allocates its buffers, all before the kernel context is touched. Commit is what
+ * runs inside the kernel data critical zone, where the built form reaches the context.
  *
  * Who throws follows from that split, and there are five rules.
  *
- * 1. A sub manager *ONLY* throws while it is being built. Its constructor raises
+ * 1. A sub manager *ONLY* throws while it is being built. Its constructor and its build raise
  *    RS_InvalidCharacterizationException for anything wrong with the characterization it was
  *    handed, a reference that does not resolve, a limit exceeded, geometry outside the world range.
  *    A build that fails on its own terms raises something else, RS_ExecutionException when a host
  *    job will not finish. The command that built it catches either and fails its task.
  * 2. A built sub manager *NEVER* throws. Commit, decommit, reference, dereference and every getter
- *    do the work or log, since they run on the commit thread, on the executor thread and in
- *    destructors, where a throw ends the process.
+ *    do the work or log, since they run on the stepping thread and in destructors, where a throw
+ *    ends the process.
  * 3. A registration or a shared manager's reference object throws in its constructor, for the same
  *    reason as rule 1: it is built during another sub manager's prepare, so its refusal is that
  *    manager's characterization being wrong. Releasing one *NEVER* throws.
@@ -132,27 +146,34 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     /**
      * @brief Take the providers, allocate the context and apply the simulation characterization.
      *        Starts no thread.
+     * @param max_build_task_num How many transactions may build a sub manager at the same time.
+     * @param max_active_task_num How many transactions may be started and not yet flushed or
+     *        rolled back at the same time.
+     * @param max_task_threads How many threads one build, or one record copy, may use.
      */
     void init(
         RS_MemoryProvider *host_provider,
         RS_MemoryProvider *device_provider,
         const rsc::RSC_Simulation &simulation,
-        std::function<void(RSE_WorldMessageLevel, const std::string &)> message_sink = {}
+        std::function<void(RSE_WorldMessageLevel, const std::string &)> message_sink = {},
+        RSize max_build_task_num = 2,
+        RSize max_active_task_num = 4,
+        RSize max_task_threads = 8
     );
 
     /**
-     * @brief Start the commit thread.
+     * @brief Start nothing. The kernel manager has no thread of its own.
      */
     void start();
 
     /**
-     * @brief Terminate the kernel. The commit thread refuses every queued transaction and
-     *        leaves. Idempotent.
+     * @brief Request the kernel to terminate, roll back every running transaction and close the
+     *        mailboxes. Idempotent.
      */
     void stop();
 
     /**
-     * @brief Join the commit thread, then free every sub manager and the context. Idempotent.
+     * @brief Free every sub manager and the context. Idempotent.
      */
     void free();
 
@@ -163,22 +184,6 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
      * waits for a decision.
      */
     std::vector<RS_WorldCommandReport> load(const std::vector<RS_WorldCommand> &commands);
-
-    /*****************************************************************
-     * Guard methods
-     *****************************************************************/
-    /**
-     * @brief Pause/resume command execution. Implies critical data access; take either this or
-     * critical data access, never both.
-     */
-    void pauseCommandExecution();
-    void resumeCommandExecution();
-
-    /**
-     * @brief Acquire/release exclusive access to the kernel data (where the context lives).
-     */
-    void acquireCriticalDataAccess();
-    void releaseCriticalDataAccess();
 
     /*****************************************************************
      * Kernel management methods
@@ -239,26 +244,26 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     /**
      * @brief After transform signals are applied, raise the static voxel moved flag for any that
      *        moved static voxels and reset each transform host signal to identity.
-     * @details Requires the caller to hold command execution.
+     * @details Called by the stepping thread only.
      */
     void finalizeTransformSignals();
 
     /**
      * @brief Copy every region's current membership record into its recorder frames.
-     * @details Requires the caller to hold command execution.
+     * @details Called by the stepping thread only.
      */
     void storeIntersectRegionRecorderRecords();
 
     /**
      * @brief Copy every region's current membership record into its controller buffer.
-     * @details Requires the caller to hold command execution.
+     * @details Called by the stepping thread only.
      */
     void storeIntersectRegionControllerRecords();
 
     /**
      * @brief Route the record-wid-major unique membership pairs to the owning region managers.
      * A single host scan finds each record's contiguous run and hands it to that manager.
-     * @details Requires the caller to hold command execution.
+     * @details Called by the stepping thread only.
      */
     void setIntersectRegionRecords(const std::vector<logic::RS_IntersectRegionPair> &pairs);
 
@@ -346,34 +351,47 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
      */
     [[nodiscard]] const std::string &getBrokenReason() const;
 
+    /**
+     * @brief Request the kernel to pause or to resume. The stepping thread applies the request at
+     *        its next step.
+     */
     void pauseKernel();
     void resumeKernel();
 
     /**
-     * @brief Queue one transaction to prepare. Returns at once.
+     * @brief Apply the pause, resume and terminate requests, then run slices of the running
+     *        transactions until the time budget in seconds is used or none has work to do.
+     * @details Called by the stepping thread only. A slice is one command, one build started or
+     * collected, one flush or one rollback. At least one slice runs when a transaction has work to
+     * do.
+     */
+    void step(RBigFloat time_budget);
+
+    /**
+     * @brief Post one transaction to prepare. Returns at once.
      */
     void submitTransaction(RS_WorldTransaction transaction) override;
 
     /**
-     * @brief Block until a transaction is prepared or refused, then take its report. False once the
-     * commit thread has closed, which is how a reader learns there is nothing more to wait for.
+     * @brief Block until a transaction is prepared or refused, then take its report. Returns false
+     *        once the report mailbox is closed and empty.
      */
     bool takeTransactionReport(RS_WorldTransactionReport &report) override;
 
     /**
-     * @brief Let the commit thread flush the transaction it holds prepared. Returns at once.
+     * @brief Post the decision to flush a prepared transaction. Returns at once.
      */
     void commitTransaction(RBigIndex id) override;
 
     /**
-     * @brief Let the commit thread roll back the transaction it holds prepared. Returns at once.
+     * @brief Post the decision to roll back a prepared transaction. Returns at once.
      */
     void rollbackTransaction(RBigIndex id) override;
 
     /**
      * @brief Take back the transactions whatever state they are in, and return once none of them
-     *        is held: a queued one is refused, a preparing one stops at its next command and rolls
-     *        back, a prepared one is rolled back.
+     *        remains: a queued one is refused, a preparing one is rolled back once its running
+     *        build has ended, a prepared one is rolled back.
      * @return The ids actually taken back.
      */
     std::vector<RBigIndex> cancelTransactions(const std::vector<RBigIndex> &ids) override;
@@ -381,6 +399,8 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     /**
      * @brief Remove the named characterizations and every signal, camera, ray sensor and record
      *        built on a structure among them, outside any transaction, in one flush.
+     * @details Called by the stepping thread only. Every decided transaction is flushed or rolled
+     * back first.
      * @return Every name removed, dependents among them.
      */
     std::vector<RS_WorldCharacterizationName> purge(
@@ -393,8 +413,12 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     RS_MemoryProvider *getDeviceProvider() const;
     RS_MemoryProvider *getHostProvider() const;
     std::shared_ptr<logging::logger> getLogger() const;
-    std::shared_ptr<RS_ThreadPool> getThreadPool() const;
     RSize getKernelRecordBufferFrameNum() const;
+
+    /**
+     * @brief Number of threads the build of a sub manager may use.
+     */
+    RSize getMaxTaskThreads() const;
 
     //----------------------------------------------------------------
     // Singleton data managers
@@ -450,16 +474,6 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     /*****************************************************************
      * Types
      *****************************************************************/
-    // RAII scope raising the command execution depth for one transaction, released on every exit
-    // path.
-    struct CommandExecutionScope {
-        RS_KernelManager *manager;
-        CommandExecutionScope(RS_KernelManager *manager) : manager(manager) {
-            manager->_acquireCommandExecution();
-        }
-        ~CommandExecutionScope() { manager->_releaseCommandExecution(); }
-    };
-
     /// One change a transaction records now and performs at its flush.
     struct PendingChange {
         /// Kind of the change.
@@ -490,6 +504,15 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
         std::unique_ptr<RS_KernelDataManager> manager;
     };
 
+    /// A decision of the supervisor on a transaction.
+    struct TransactionDecision {
+        /// Id of the transaction.
+        RBigIndex id = RS_NULL_BIG_INDEX;
+
+        /// The decision.
+        RSE_WorldTransactionDecision decision = RSE_WORLD_TRANSACTION_DECISION_NONE;
+    };
+
     /// Everything one transaction holds while it runs, dropped when it has landed.
     struct StagingTransaction {
         /// Changes in the order they were recorded.
@@ -497,6 +520,36 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
 
         /// Managers the decommit changes point at.
         std::vector<RetiredManager> retired_managers;
+
+        /// The manager the last command constructed, until its build is done.
+        RS_KernelDataManager *building_manager = nullptr;
+    };
+
+    /// A transaction from its arrival until it is flushed or rolled back.
+    struct RunningTransaction {
+        /// The transaction as the supervisor submitted it.
+        RS_WorldTransaction transaction;
+
+        /// Changes its commands recorded so far.
+        StagingTransaction staging;
+
+        /// Report of the commands run so far.
+        RS_WorldTransactionReport report;
+
+        /// Stage the transaction is in.
+        RSE_KernelTransactionStage stage = RSE_KERNEL_TRANSACTION_QUEUED;
+
+        /// Index of the command to run next.
+        RIndex next_command_index = 0;
+
+        /// Whether a command changes a resource or an essence, so the transaction runs alone.
+        bool is_exclusive = false;
+
+        /// Decision of the supervisor, none until it arrives.
+        RSE_WorldTransactionDecision decision = RSE_WORLD_TRANSACTION_DECISION_NONE;
+
+        /// The build of the manager its last command constructed, invalid when no build is running.
+        std::future<void> build_future;
     };
 
     /*****************************************************************
@@ -506,43 +559,36 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     RS_MemoryProvider *_host_provider = nullptr;
     std::shared_ptr<logging::logger> _logger;
     std::shared_ptr<RS_ThreadPool> _thread_pool;
-    std::unique_ptr<std::thread> _kernel_commit_thread;
 
-    /// Transactions waiting for the commit thread, oldest first.
-    std::queue<RS_WorldTransaction> _transaction_queue;
-    std::mutex _transaction_queue_mutex;
-    std::condition_variable _transaction_queue_cv;
-    bool _is_transaction_queue_closed = false;
+    /// Number of transactions that may build a sub manager at the same time.
+    RSize _max_build_task_num = 2;
 
-    /// The transaction the commit thread runs, RS_NULL_BIG_INDEX between two.
-    RBigIndex _running_transaction_id = RS_NULL_BIG_INDEX;
+    /// Number of transactions that may be started and not yet flushed or rolled back at the same
+    /// time.
+    RSize _max_active_task_num = 4;
 
-    /// Transactions taken back while the commit thread runs them, keyed by id.
-    std::unordered_set<RBigIndex> _cancelled_transaction_ids;
-    std::mutex _transaction_cancel_mutex;
-    std::condition_variable _transaction_cancel_cv;
+    /// Number of threads a build of a sub manager, or a record copy, may use.
+    RSize _max_task_threads = 8;
 
-    /// The decision the commit thread waits for on the transaction it holds prepared.
-    RBigIndex _decided_transaction_id = RS_NULL_BIG_INDEX;
-    RSE_WorldTransactionDecision _transaction_decision = RSE_WORLD_TRANSACTION_DECISION_NONE;
-    std::mutex _transaction_decision_mutex;
-    std::condition_variable _transaction_decision_cv;
+    /// Transactions posted by the supervisor, waiting for the next step.
+    RS_Mailbox<RS_WorldTransaction> _submitted_transaction_mailbox;
 
-    /// Reports of prepared transactions waiting for a reader, oldest first.
-    std::queue<RS_WorldTransactionReport> _report_queue;
-    std::mutex _report_queue_mutex;
-    std::condition_variable _report_queue_cv;
-    bool _is_report_queue_closed = false;
+    /// Decisions posted by the supervisor, waiting for the next step.
+    RS_Mailbox<TransactionDecision> _transaction_decision_mailbox;
 
-    // Finders and the callback raise the pause count; the commit thread raises the execution depth
-    // for a whole transaction. Readers wait while a transaction runs; the commit thread waits while
-    // paused.
-    std::mutex _command_execution_mutex;
-    std::condition_variable _command_execution_cv;
-    RSize _command_pause_count = 0;
-    RSize _command_execution_depth = 0;
+    /// Reports of prepared and refused transactions, waiting for a reader.
+    RS_Mailbox<RS_WorldTransactionReport> _transaction_report_mailbox;
 
-    std::recursive_mutex _kernel_data_mutex;
+    /// Transactions in arrival order, the started ones before the queued ones.
+    std::list<RunningTransaction> _running_transactions;
+
+    /// Mutex of the running transactions and of every name, id and reference table a slice reads
+    /// or writes.
+    std::mutex _running_transaction_mutex;
+
+    /// Requests of other threads, applied by the stepping thread at its next step.
+    std::atomic<bool> _is_pause_requested = {false};
+    std::atomic<bool> _is_terminate_requested = {false};
 
     /// Message sink where output are given to
     std::function<void(RSE_WorldMessageLevel, const std::string &)> _message_sink;
@@ -589,69 +635,72 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     std::unordered_map<std::string, std::unique_ptr<RS_KernelIntersectRegionManager>>
         _kernel_intersect_region_managers;
 
+    /// Name-keyed kernel data managers committed to the kernel context.
+    std::unordered_map<std::string, RS_KernelStructureVoxelManager *>
+        _committed_structure_voxel_managers;
+    std::unordered_map<std::string, RS_KernelCameraPerspectiveManager *>
+        _committed_camera_perspective_managers;
+    std::unordered_map<std::string, RS_KernelCameraStereoManager *>
+        _committed_camera_stereo_managers;
+    std::unordered_map<std::string, RS_KernelRaySensorManager *> _committed_ray_sensor_managers;
+    std::unordered_map<std::string, RS_KernelForceManager *> _committed_force_managers;
+    std::unordered_map<std::string, RS_KernelTorqueManager *> _committed_torque_managers;
+    std::unordered_map<std::string, RS_KernelTransformManager *> _committed_transform_managers;
+    std::unordered_map<std::string, RS_KernelIntersectRegionManager *>
+        _committed_intersect_region_managers;
+
     /*****************************************************************
-     * Command queue
+     * Running transactions
      *****************************************************************/
     /**
-     * @brief Run every queued transaction, one at a time, until the kernel terminates.
+     * @brief Take the posted decisions and transactions into the running transactions.
      */
-    void _kernelCommitThreadFunc();
+    void _takeMailboxes();
 
     /**
-     * @brief Prepare one transaction start to end, report it, then flush it or roll it back on the
-     * decision. A transaction that fails to prepare is rolled back without waiting.
+     * @brief Find the next transaction with work to do, returning the end when there is none.
+     * @details A decided transaction comes first, then the oldest queued one when it may start,
+     * then the started ones in turn. A queued transaction starts only while fewer than
+     * _max_active_task_num are started. One with a resource or an essence command starts only when
+     * no other has started, and no other starts while it runs.
      */
-    void _runTransaction(const RS_WorldTransaction &transaction);
+    std::list<RunningTransaction>::iterator _findRunnableTransaction();
 
     /**
-     * @brief Block until the supervisor decides on the transaction or the kernel terminates, which
-     * counts as a rollback.
+     * @brief Run one slice of a transaction: one command, one build started or collected, one flush
+     *        or one rollback.
      */
-    RSE_WorldTransactionDecision _waitForTransactionDecision(RBigIndex id);
+    void _stepRunningTransaction(std::list<RunningTransaction>::iterator transaction);
 
     /**
-     * @brief Queue one report and wake a waiting reader.
+     * @brief Roll a transaction back, report every command not run yet with the reason, and drop
+     *        the transaction.
+     */
+    void _abortRunningTransaction(
+        std::list<RunningTransaction>::iterator transaction,
+        const std::string &reason
+    );
+
+    /**
+     * @brief Post one report and wake a waiting reader.
      */
     void _pushTransactionReport(RS_WorldTransactionReport report);
-
-    /**
-     * @brief Close the transaction queue and report every transaction still waiting on it as
-     * rolled back.
-     */
-    void _closeTransactionQueue();
-
-    /**
-     * @brief Close the report queue and wake every waiting reader so it can leave.
-     */
-    void _closeReportQueue();
 
     /**
      * @brief Stop because the kernel context is corrupted, keeping the reason.
      */
     void _stopOnBrokenKernelData(const std::string &reason);
 
-    /**
-     * @brief Raise and drop the command execution depth, which readers wait on.
-     */
-    void _acquireCommandExecution();
-    void _releaseCommandExecution();
-
     /*****************************************************************
      * Command bodies
      *****************************************************************/
-    /**
-     * @brief Terminate the kernel.
-     */
-    void _terminateKernel();
-
     /**
      * @brief Set how the context's host data grows as the world takes more of each kind.
      */
     void _configureLayoutGrowthPolicies(RS_KernelContextHostData *host_data);
 
     /**
-     * @brief Run one singular command against the staging and answer for it, on the commit
-     *        thread.
+     * @brief Run one singular command against the staging and return its report.
      * @throws RS_BaseException from the command, which fails the whole transaction.
      */
     RS_WorldCommandReport _runCommand(const RS_WorldCommand &command, StagingTransaction &staging);
@@ -730,7 +779,7 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
 
     /**
      * @brief Every signal, camera, ray sensor and intersect region record built on a structure.
-     * @details Requires the caller to hold command execution.
+     * @details Called by the stepping thread only.
      */
     std::vector<RS_WorldCharacterizationName> _findLocalDependents(RIndex structure_wid);
 
@@ -743,7 +792,7 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     RS_KernelEntityManager *_findEntityManager(const std::string &name);
 
     /**
-     * @brief Record a built manager to commit at the flush.
+     * @brief Record a constructed manager to build, and to commit at the flush.
      */
     void _stageCommit(
         StagingTransaction &staging,
@@ -791,6 +840,20 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     void _restoreRetiredManager(RetiredManager &retired);
 
     /**
+     * @brief Put a committed manager into the committed map its type names.
+     */
+    void _insertCommittedManager(
+        RSE_KernelManagerType type,
+        const std::string &name,
+        RS_KernelDataManager *manager
+    );
+
+    /**
+     * @brief Drop a decommitted manager from the committed map its type names.
+     */
+    void _eraseCommittedManager(RSE_KernelManagerType type, const std::string &name);
+
+    /**
      * @brief Device a controller's records and signals should be read onto, host when the
      * controller is not in the map.
      */
@@ -798,72 +861,6 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
         const std::unordered_map<std::string, RS_DeviceLocation> &controller_devices,
         const std::string &controller_name
     );
-};
-
-/**
- * @brief RAII guard that pauses command execution for its lifetime. Movable, so the pause can be
- *        handed to a caller; an empty guard pauses nothing.
- */
-class RS_KernelManagerCommandExecutionGuard {
-   public:
-    RS_KernelManagerCommandExecutionGuard() = default;
-
-    RS_KernelManagerCommandExecutionGuard(RS_KernelManager *kernel_manager)
-        : _kernel_manager(kernel_manager) {
-        kernel_manager->pauseCommandExecution();
-    }
-
-    RS_KernelManagerCommandExecutionGuard(RS_KernelManagerCommandExecutionGuard &&other) noexcept
-        : _kernel_manager(other._kernel_manager) {
-        other._kernel_manager = nullptr;
-    }
-
-    RS_KernelManagerCommandExecutionGuard &operator=(
-        RS_KernelManagerCommandExecutionGuard &&other
-    ) noexcept {
-        if (this != &other) {
-            if (_kernel_manager) _kernel_manager->resumeCommandExecution();
-            _kernel_manager = other._kernel_manager;
-            other._kernel_manager = nullptr;
-        }
-        return *this;
-    }
-
-    RS_KernelManagerCommandExecutionGuard(const RS_KernelManagerCommandExecutionGuard &) = delete;
-    RS_KernelManagerCommandExecutionGuard &operator=(
-        const RS_KernelManagerCommandExecutionGuard &
-    ) = delete;
-
-    ~RS_KernelManagerCommandExecutionGuard() {
-        if (_kernel_manager) _kernel_manager->resumeCommandExecution();
-    }
-
-    /**
-     * @brief Resume command execution now, leaving the guard empty.
-     */
-    void release() {
-        if (_kernel_manager) _kernel_manager->resumeCommandExecution();
-        _kernel_manager = nullptr;
-    }
-
-   private:
-    RS_KernelManager *_kernel_manager = nullptr;
-};
-
-/**
- * @brief RAII guard that holds exclusive kernel data access for its lifetime.
- */
-class RS_KernelManagerCriticalDataAccessGuard {
-   public:
-    RS_KernelManagerCriticalDataAccessGuard(RS_KernelManager *kernel_manager)
-        : _kernel_manager(kernel_manager) {
-        kernel_manager->acquireCriticalDataAccess();
-    }
-
-    ~RS_KernelManagerCriticalDataAccessGuard() { _kernel_manager->releaseCriticalDataAccess(); }
-
-   private:
-    RS_KernelManager *_kernel_manager;
 };
 
 }  // namespace rise

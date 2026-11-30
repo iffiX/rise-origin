@@ -15,9 +15,6 @@ RS_KernelTransformManager::RS_KernelTransformManager(
     : _kernel_manager(kernel_manager), _rsc(transform_rsc) {
     const auto &transform = _rsc.as<rsc::RSC_Transform>();
 
-    _scoped_device_provider =
-        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
-
     // Resolve structure context so commit() can proceed.
     auto &structure_managers = _kernel_manager->getKernelStructureVoxelManagers();
     auto it = structure_managers.find(transform.structure_name);
@@ -29,6 +26,14 @@ RS_KernelTransformManager::RS_KernelTransformManager(
     _structure_wid = it->second->getWid();
 
     _structure_gid = it->second->getGid();
+
+    _signal_registration =
+        RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_SIGNAL, transform.name, gid);
+}
+
+void RS_KernelTransformManager::build() {
+    _scoped_device_provider =
+        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
 
     // Allocate per-manager host and device buffers backing one unified transform
     // signal entry (one translation, rotation, and pivot).
@@ -47,9 +52,6 @@ RS_KernelTransformManager::RS_KernelTransformManager(
     // host and device before the first apply.
     _writeIdentitySignal(_host_signal);
     _device_signal_buffer.copyFrom(_host_signal_buffer, _host_signal_buffer.size());
-
-    _signal_registration =
-        RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_SIGNAL, transform.name, gid);
 }
 
 void RS_KernelTransformManager::commit() {

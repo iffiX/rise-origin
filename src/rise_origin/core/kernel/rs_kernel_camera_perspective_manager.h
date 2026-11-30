@@ -33,8 +33,8 @@ class RS_KernelCameraPerspectiveManager : public RS_KernelEntityManager {
         RS_Variant<rsc::RSC_CameraPerspectiveFree, rsc::RSC_CameraPerspectiveRigidBodyLinked>;
 
     /**
-     * @brief Bind to the kernel manager, allocate canvas + aux buffers, and, for the
-     *        rigid-body-linked variant, take a reference on the host structure.
+     * @brief Bind to the kernel manager and, for the rigid-body-linked variant, take a reference
+     *        on the host structure.
      * @throws RS_InvalidCharacterizationException if the characterization does not hold up.
      */
     RS_KernelCameraPerspectiveManager(
@@ -42,6 +42,11 @@ class RS_KernelCameraPerspectiveManager : public RS_KernelEntityManager {
         const SupportedRSC &camera_rsc,
         RGid gid
     );
+
+    /**
+     * @brief Build the canvas and aux buffers, the record buffers and the signal buffers.
+     */
+    void build() override;
 
     /**
      * @brief Commit the camera to the kernel context.

@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <thread>
 #include <utility>
 
 #include "rise_origin/core/io/rs_io_manager.h"
@@ -144,16 +143,13 @@ void RS_WorldExecutor::free() {
     _merge_sort.free();
 }
 
-void RS_WorldExecutor::step(
-    std::vector<RS_WorldFault> &faults,
-    RS_KernelManagerCommandExecutionGuard &guard
-) {
+void RS_WorldExecutor::step(std::vector<RS_WorldFault> &faults) {
     bool is_dt_normal = true;
     _runDtUpdate(is_dt_normal);
     if (!is_dt_normal) {
         // The structures at fault go with it, so the sentinel can purge them and the next step
         // compute the time step again.
-        _probeFaults(faults, guard);
+        _probeFaults(faults);
         faults.push_back({RSE_WORLD_FAULT_DEGENERATE_TIME_STEP, {}, "degenerate time step"});
         return;
     }
@@ -187,7 +183,7 @@ void RS_WorldExecutor::step(
     }
 
     if (_sentinel_enabled && _kernel->getHostStep() % _sentinel_update_interval == 0) {
-        _probeFaults(faults, guard);
+        _probeFaults(faults);
         if (!faults.empty()) return;
     }
 
@@ -200,14 +196,13 @@ void RS_WorldExecutor::step(
         _performControl();
         _measureWorldLoad();
         _syncExecutorInfo();
-        _paceToWallclock();
     }
 }
 
 void RS_WorldExecutor::stepPaused() {
     // Refit the dynamic voxel BVHs after one so a teleport is visible on this frame.
     if (_runMechanicalSignalTransformUpdate()) {
-        _runWithCriticalDataAccessGuard([&](auto *, auto *, auto, bool) {
+        _runWithKernel([&](auto *, auto *, auto, bool) {
             _refitDynamicVoxelContactBVH();
             _refitDynamicVoxelRayBVH();
         });
@@ -223,7 +218,7 @@ void RS_WorldExecutor::stepPaused() {
 RFloat RS_WorldExecutor::_runDtUpdate(bool &is_dt_normal) {
     RFloat dt = 0;
     is_dt_normal = true;
-    _runWithCriticalDataAccessGuard([&](auto *k_ptr, auto *p_ptr, auto, bool was_modified) {
+    _runWithKernel([&](auto *k_ptr, auto *p_ptr, auto, bool was_modified) {
         using KernelType = std::remove_pointer_t<std::remove_reference_t<decltype(k_ptr)>>;
 
         bool due = !_has_computed_dt || was_modified ||
@@ -405,19 +400,11 @@ RFloat RS_WorldExecutor::_runDtUpdate(bool &is_dt_normal) {
     return dt;
 }
 
-void RS_WorldExecutor::_probeFaults(
-    std::vector<RS_WorldFault> &faults,
-    RS_KernelManagerCommandExecutionGuard &guard
-) {
+void RS_WorldExecutor::_probeFaults(std::vector<RS_WorldFault> &faults) {
     // Structures at fault, maps (structure gid -> reason string).
     std::unordered_map<RIndex, std::string> offenders;
 
-    // Taken before the probe and handed over with the faults, so no transaction runs on the kernel
-    // between the probe and the sentinel's verdict. The guard inside _runWithCommandExecutionGuard
-    // ends with its body; this one outlives it.
-    RS_KernelManagerCommandExecutionGuard probe_guard(_kernel_manager);
-
-    _runWithCommandExecutionGuard([&](auto *k_ptr, auto *p_ptr, auto, bool) {
+    _runWithKernel([&](auto *k_ptr, auto *p_ptr, auto, bool) {
         using KernelType = std::remove_pointer_t<std::remove_reference_t<decltype(k_ptr)>>;
         auto &ctx = k_ptr->ctx;
 
@@ -569,18 +556,17 @@ void RS_WorldExecutor::_probeFaults(
              reason}
         );
     }
-    if (!faults.empty()) guard = std::move(probe_guard);
 }
 
 void RS_WorldExecutor::_runAdvanceTime() {
-    _runWithCriticalDataAccessGuard([&](auto *k_ptr, auto *p_ptr, auto, bool) {
+    _runWithKernel([&](auto *k_ptr, auto *p_ptr, auto, bool) {
         p_ptr->template run<RSCF_UpdateKernelTime>({1, 1, false});
         k_ptr->updateTimeOnHost();
     });
 }
 
 void RS_WorldExecutor::_runSoftbodyUpdate() {
-    _runWithCriticalDataAccessGuard([&](auto *k_ptr, auto *p_ptr, auto acc_const, bool) {
+    _runWithKernel([&](auto *k_ptr, auto *p_ptr, auto acc_const, bool) {
         static constexpr RSE_FloatType ComputeAccuracy = acc_const.value;
         using KernelType = std::remove_pointer_t<std::remove_reference_t<decltype(k_ptr)>>;
 
@@ -611,7 +597,7 @@ void RS_WorldExecutor::_runSoftbodyUpdate() {
 }
 
 void RS_WorldExecutor::_runRigidbodyCoupling() {
-    _runWithCriticalDataAccessGuard([&](auto *k_ptr, auto *p_ptr, auto acc_const, bool) {
+    _runWithKernel([&](auto *k_ptr, auto *p_ptr, auto acc_const, bool) {
         static constexpr RSE_FloatType ComputeAccuracy = acc_const.value;
         using KernelType = std::remove_pointer_t<std::remove_reference_t<decltype(k_ptr)>>;
         auto &ctx = k_ptr->ctx;
@@ -672,7 +658,7 @@ void RS_WorldExecutor::_runRigidbodyCoupling() {
 }
 
 void RS_WorldExecutor::_runRigidbodyContactAndConstraintUpdate() {
-    _runWithCriticalDataAccessGuard([&](auto *k_ptr, auto *p_ptr, auto acc_const, bool) {
+    _runWithKernel([&](auto *k_ptr, auto *p_ptr, auto acc_const, bool) {
         static constexpr RSE_FloatType ComputeAccuracy = acc_const.value;
         using KernelType = std::remove_pointer_t<std::remove_reference_t<decltype(k_ptr)>>;
         auto &ctx = k_ptr->ctx;
@@ -1016,27 +1002,22 @@ void RS_WorldExecutor::_runRigidbodyContactAndConstraintUpdate() {
 }
 
 void RS_WorldExecutor::_runRecordUpdate() {
-    // Note: guard command execution, not critical data access: the region managers
-    // are walked to fill their records, and a command adds or removes one outside
-    // the critical zone.
-    _runWithCommandExecutionGuard([&](auto *, auto *, auto, bool) {
+    _runWithKernel([&](auto *, auto *, auto, bool) {
         _updateVisionAndRay();
         _updateIntersectRegionRecord();
     });
 }
 
 void RS_WorldExecutor::_runRecorderRecordSaving() {
-    _runWithCriticalDataAccessGuard([&](auto *, auto *, auto, bool) { _storeRecorderRecords(); });
-    // Note: the region managers are walked, so this needs command execution gaurd.
-    _runWithCommandExecutionGuard([&](auto *, auto *, auto, bool) {
+    _runWithKernel([&](auto *, auto *, auto, bool) {
+        _storeRecorderRecords();
         _kernel_manager->storeIntersectRegionRecorderRecords();
     });
 }
 
 void RS_WorldExecutor::_runControllerRecordSaving() {
-    _runWithCriticalDataAccessGuard([&](auto *, auto *, auto, bool) { _storeControllerRecords(); });
-    // Note: the region managers are walked, so this needs command execution gaurd.
-    _runWithCommandExecutionGuard([&](auto *, auto *, auto, bool) {
+    _runWithKernel([&](auto *, auto *, auto, bool) {
+        _storeControllerRecords();
         _kernel_manager->storeIntersectRegionControllerRecords();
     });
 }
@@ -1047,7 +1028,7 @@ void RS_WorldExecutor::_runContactUpdate() {
     bool is_refit_needed = !is_rebuild_needed && (sub_step % _contact_bvh_refit_sub_interval == 0);
     bool is_discovery_needed = is_rebuild_needed || is_refit_needed;
 
-    _runWithCriticalDataAccessGuard([&](auto *k_ptr, auto *p_ptr, auto acc_const, bool) {
+    _runWithKernel([&](auto *k_ptr, auto *p_ptr, auto acc_const, bool) {
         static constexpr RSE_FloatType ComputeAccuracy = acc_const.value;
         using KernelType = std::remove_pointer_t<std::remove_reference_t<decltype(k_ptr)>>;
 
@@ -1075,7 +1056,7 @@ void RS_WorldExecutor::_runContactUpdate() {
 }
 
 void RS_WorldExecutor::_runMechanicalSignalDynamicsUpdate() {
-    _runWithCriticalDataAccessGuard([&](auto *k_ptr, auto *p_ptr, auto acc_const, bool) {
+    _runWithKernel([&](auto *k_ptr, auto *p_ptr, auto acc_const, bool) {
         static constexpr RSE_FloatType ComputeAccuracy = acc_const.value;
         using KernelType = std::remove_pointer_t<std::remove_reference_t<decltype(k_ptr)>>;
         auto &ctx = k_ptr->ctx;
@@ -1126,10 +1107,7 @@ void RS_WorldExecutor::_runMechanicalSignalDynamicsUpdate() {
 
 bool RS_WorldExecutor::_runMechanicalSignalTransformUpdate() {
     bool is_transform_applied = false;
-    // Note: guard command execution, not critical data access: the transform managers are
-    // walked after the signals are applied, and a command adds or removes one outside the
-    // critical zone.
-    _runWithCommandExecutionGuard([&](auto *k_ptr, auto *p_ptr, auto acc_const, bool) {
+    _runWithKernel([&](auto *k_ptr, auto *p_ptr, auto acc_const, bool) {
         static constexpr RSE_FloatType ComputeAccuracy = acc_const.value;
         using KernelType = std::remove_pointer_t<std::remove_reference_t<decltype(k_ptr)>>;
         auto &ctx = k_ptr->ctx;
@@ -1168,13 +1146,10 @@ bool RS_WorldExecutor::_runMechanicalSignalTransformUpdate() {
 void RS_WorldExecutor::_performControl() {
     if (!_local_callback && !_remote_callback) return;
 
-    // The controller table is read before the kernel is paused: a reader holds one manager's
-    // command execution at a time, since a transaction spanning both managers lands only once
-    // each has run its part.
     auto controller_devices = _world->io_manager->getControllerDevices(_device_provider->device);
     auto remote_names = _world->io_manager->getRemoteControllerNames();
 
-    _runWithCommandExecutionGuard([&](auto *k_ptr, auto *, auto, bool) {
+    _runWithKernel([&](auto *k_ptr, auto *, auto, bool) {
         // Complete in-flight operations so the timer measures the copy.
         _device_provider->sync();
 
@@ -1251,7 +1226,7 @@ void RS_WorldExecutor::_measureWorldLoad() {
 }
 
 void RS_WorldExecutor::_syncExecutorInfo() {
-    _runWithCriticalDataAccessGuard([&](auto *k_ptr, auto *, auto, bool) {
+    _runWithKernel([&](auto *k_ptr, auto *, auto, bool) {
         auto &ctx = k_ptr->ctx;
         auto handle_count = [&](const std::string &name) -> RBigSize {
             auto it = _handles.find(name);
@@ -1306,35 +1281,6 @@ void RS_WorldExecutor::_syncExecutorInfo() {
             "world_contact_num", std::to_string(ctx.structure_rigid_contacts.size())
         );
     });
-}
-
-void RS_WorldExecutor::_paceToWallclock() {
-    if (!_kernel->time_is_aligned_to_wallclock) {
-        _is_wallclock_anchored = false;
-        return;
-    }
-
-    // Measure wall time after the callback so its own cost is already spent and only the remaining
-    // real time of this control interval gets slept away.
-    auto now = std::chrono::steady_clock::now();
-    if (_is_wallclock_anchored) {
-        RBigFloat sim_elapsed = _kernel->getHostTime() - _wallclock_anchor_sim_time;
-        auto target = _wallclock_anchor_time +
-                      std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                          std::chrono::duration<double>(double(sim_elapsed))
-                      );
-        if (now < target) {
-            std::this_thread::sleep_for(target - now);
-            now = target;
-        }
-    }
-
-    // Re-anchor every callback so a slow interval never builds a debt that later bursts; a world
-    // running behind real time lands here with now past target and simply re-anchors without
-    // sleeping.
-    _wallclock_anchor_time = now;
-    _wallclock_anchor_sim_time = _kernel->getHostTime();
-    _is_wallclock_anchored = true;
 }
 
 void RS_WorldExecutor::_updateVisionAndRay() {
@@ -2157,27 +2103,10 @@ void RS_WorldExecutor::_refitVoxelBVH(VoxelBVH &bvh) {
 }
 
 template <typename Body>
-void RS_WorldExecutor::_runWithCriticalDataAccessGuard(Body &&body) {
+void RS_WorldExecutor::_runWithKernel(Body &&body) {
     castKernelPtrAndCall(_kernel, [&](auto k_ptr) {
         castProviderPtrAndCall(_device_provider, [&](auto p_ptr) {
             selectComputeAccuracy(_simulation_compute_accuracy, [&](auto acc_const) {
-                // Take critical data access so no commit can mutate the context while we launch.
-                RS_KernelManagerCriticalDataAccessGuard guard(_kernel_manager);
-                bool was_modified = _kernel_manager->isKernelModified();
-                _kernel_manager->syncKernelIfNeeded();
-                body(k_ptr, p_ptr, acc_const, was_modified);
-            });
-        });
-    });
-}
-
-template <typename Body>
-void RS_WorldExecutor::_runWithCommandExecutionGuard(Body &&body) {
-    castKernelPtrAndCall(_kernel, [&](auto k_ptr) {
-        castProviderPtrAndCall(_device_provider, [&](auto p_ptr) {
-            selectComputeAccuracy(_simulation_compute_accuracy, [&](auto acc_const) {
-                // Pause command execution so no command runs while we touch manager state.
-                RS_KernelManagerCommandExecutionGuard guard(_kernel_manager);
                 bool was_modified = _kernel_manager->isKernelModified();
                 _kernel_manager->syncKernelIfNeeded();
                 body(k_ptr, p_ptr, acc_const, was_modified);

@@ -31,6 +31,7 @@
 #include "rise_origin/logic/soft/rs_voxel_m.h"
 #include "rise_origin/logic/soft/rs_voxel_material_m.h"
 #include "rise_origin/rsc/entity/rsc_structure.h"
+#include "rise_origin/utils/concurrency/rs_thread_pool.h"
 #include "rise_origin/utils/data/rs_nary.h"
 #include "rise_origin/utils/math/rs_bound.h"
 
@@ -118,16 +119,21 @@ class RS_KernelStructureVoxelManager : public RS_KernelEntityManager {
     using SupportedRSC = RS_Variant<rsc::RSC_StructureVoxel>;
 
     /**
-     * @brief Bind to the kernel manager, resolve and reference dependent materials, and build the
-     *        voxel/link/rigid-body topology host side.
+     * @brief Bind to the kernel manager, and resolve and reference dependent materials.
      * @throws RS_InvalidCharacterizationException if the characterization does not hold up.
-     * @throws RS_ExecutionException if the voxel hashmap will not take every voxel.
      */
     RS_KernelStructureVoxelManager(
         RS_KernelManager *kernel_manager,
         const SupportedRSC &structure_rsc,
         RGid gid
     );
+
+    /**
+     * @brief Build the voxel, link and rigid body topology, the constraints and the signals.
+     * @throws RS_InvalidCharacterizationException if the characterization does not hold up.
+     * @throws RS_ExecutionException if the voxel hashmap will not take every voxel.
+     */
+    void build() override;
 
     /**
      * @brief Commit the built structure to the kernel context.
@@ -986,6 +992,9 @@ class RS_KernelStructureVoxelManager : public RS_KernelEntityManager {
     std::unique_ptr<RS_MemoryScopedProvider> _scoped_host_provider;
     std::unique_ptr<RS_MemoryScopedProvider> _scoped_device_provider;
 
+    /// Thread pool of the build and of the commit, freed with the generated data.
+    std::unique_ptr<RS_ThreadPool> _thread_pool;
+
     RS_KernelIdRegistration _entity_registration;
     std::vector<RS_KernelMaterialReference> _material_references;
 
@@ -1159,9 +1168,9 @@ class RS_KernelStructureVoxelManager : public RS_KernelEntityManager {
     KernelStructureData<FloatMemAccuracy> _getAll() const;
 
     /**
-     * @brief Keep lightweight query forms and free the heavy build arrays.
+     * @brief Keep lightweight query forms and free the heavy build arrays and the thread pool.
      */
-    void _cleanupGeneratedData();
+    void _cleanupResourceForGenerate();
 
     /**
      * @brief Push the built structure data to the device.

@@ -21,14 +21,9 @@ RS_KernelCameraStereoManager::RS_KernelCameraStereoManager(
     RGid gid
 )
     : _kernel_manager(kernel_manager), _rsc(camera_rsc) {
-    _scoped_device_provider =
-        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
     auto entity_name = _rsc.visit([](auto& c) -> std::string { return c.name; });
     _entity_registration =
         RS_KernelIdRegistration(_kernel_manager, RSE_KERNEL_ID_ENTITY, entity_name, gid);
-
-    auto memory_provider = _scoped_device_provider.get();
-    auto buffer_frame_num = _kernel_manager->getKernelRecordBufferFrameNum();
 
     if (_rsc.is<RSC_CameraStereoRigidBodyLinked>()) {
         auto& stereo = _rsc.as<RSC_CameraStereoRigidBodyLinked>();
@@ -67,6 +62,13 @@ RS_KernelCameraStereoManager::RS_KernelCameraStereoManager(
         _camera_origin_position = stereo.origin_position;
         _camera_orientation = stereo.orientation;
     }
+}
+
+void RS_KernelCameraStereoManager::build() {
+    _scoped_device_provider =
+        std::make_unique<RS_MemoryScopedProvider>(_kernel_manager->getDeviceProvider());
+    auto memory_provider = _scoped_device_provider.get();
+    auto buffer_frame_num = _kernel_manager->getKernelRecordBufferFrameNum();
 
     const auto& base_rsc = _base();
     _width = base_rsc.image_width;

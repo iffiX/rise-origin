@@ -15,8 +15,7 @@ namespace rise {
 class RS_IOHDF5Recorder : public RS_IORecorder {
    public:
     /**
-     * @brief Open the file, overwriting whatever is there, and start writing.
-     * @throws RS_IOException if the file will not open.
+     * @brief Take the name and the path of the file. The file is opened in build.
      */
     RS_IOHDF5Recorder(const std::string& name, const std::string& file_path);
 
@@ -26,9 +25,10 @@ class RS_IOHDF5Recorder : public RS_IORecorder {
     std::string getName() const override;
 
     /**
-     * @brief Does nothing, the file opens in the constructor.
+     * @brief Open the file, overwriting whatever is there, and start writing.
+     * @throws RS_IOException if the file will not open.
      */
-    void start() override;
+    void build() override;
 
     /**
      * @brief Append the frames of one entity or record, all of one record kind, oldest first.
@@ -104,6 +104,7 @@ class RS_IOHDF5Recorder : public RS_IORecorder {
 
     const int chunk_size = 1024;
     std::string _name;
+    std::string _file_path;
     RS_ThreadPool _pool{1};
     HighFive::DataSetAccessProps _dataset_access_props;
     std::unique_ptr<HighFive::File> _hdf5_file;

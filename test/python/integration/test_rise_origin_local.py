@@ -249,7 +249,7 @@ def test_mutators_fail_after_the_world_ends():
     }
 
     # Every mutator is answered with a finished failed task, so nothing is queued against a
-    # world whose kernel commit thread has closed.
+    # world whose kernel manager has closed.
     for name, task in tasks.items():
         assert task.state() == rs.RSE_WORLD_TASK_FAIL, name
         assert task.get().value.error == "world has terminated", name
