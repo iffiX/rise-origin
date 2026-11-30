@@ -53,8 +53,8 @@ void initRSPYRSCFile(nb::module_ &m) {
             bound RSC type, dispatching the root type by the name stored in the file.
 
             Raises:
-                RS_LogicException: When a path cannot be opened or parsed.
-                RS_InvalidCharacterizationException: When the file is not a readable RSC file.
+                RS_IOException: When the file cannot be opened.
+                RS_SerializationException: When the file cannot be parsed as an RSC file.
         )doc"
         )
         .def_static(

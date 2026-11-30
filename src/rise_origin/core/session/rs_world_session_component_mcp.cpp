@@ -1111,14 +1111,18 @@ class RS_MCPImpl {
     template <typename Section>
     static RS_JSON _getSectionJson(const Section &section) {
         RS_JSON parts = RS_JSON::array();
-        for (const auto &variant : section) parts.push_back(_variantToJson(variant));
+        for (std::size_t i = 0; i < section.size(); i++) {
+            parts.push_back(_variantToJson(section.getVariant(i)));
+        }
         return parts;
     }
 
     template <typename Section>
     static RS_JSON _getSectionSummary(const Section &section) {
         RS_JSON parts = RS_JSON::array();
-        for (const auto &variant : section) parts.push_back(variant.visit(PartSummary{}));
+        for (std::size_t i = 0; i < section.size(); i++) {
+            parts.push_back(section.getVariant(i).visit(PartSummary{}));
+        }
         return parts;
     }
 

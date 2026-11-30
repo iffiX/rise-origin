@@ -1257,7 +1257,8 @@ RS_KernelManager::_findRunnableTransaction() {
     return _running_transactions.end();
 }
 
-void RS_KernelManager::_stepRunningTransaction(std::list<RunningTransaction>::iterator transaction
+void RS_KernelManager::_stepRunningTransaction(
+    std::list<RunningTransaction>::iterator transaction
 ) {
     const RBigIndex id = transaction->transaction.id;
     const std::vector<RS_WorldCommand>& commands = transaction->transaction.commands;

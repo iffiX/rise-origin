@@ -193,7 +193,8 @@ void initRSPYSimulation(nb::module_ &m) {
         .def_prop_rw(
             "denoise",
             [](RSC_SimulationVision &self) { return rspyVariantGet(self.denoise); },
-            [](RSC_SimulationVision &self, nb::object arg) { rspyVariantSet(self.denoise, arg); }
+            [](RSC_SimulationVision &self, nb::object arg) { rspyVariantSet(self.denoise, arg); },
+            nb::for_getter(nb::keep_alive<0, 1>())
         );
 
     rspyRSC<RSC_SimulationSentinel, RSC_Base>(m, "RSC_SimulationSentinel")
@@ -235,7 +236,8 @@ void initRSPYSimulation(nb::module_ &m) {
             [](RSC_SimulationUser &self) { return rspyVariantGet(self.authentication); },
             [](RSC_SimulationUser &self, nb::object arg) {
                 rspyVariantSet(self.authentication, arg);
-            }
+            },
+            nb::for_getter(nb::keep_alive<0, 1>())
         );
 
     rspyRSC<RSC_SimulationRemoteSecurity, RSC_Base>(m, "RSC_SimulationRemoteSecurity")
@@ -271,14 +273,16 @@ void initRSPYSimulation(nb::module_ &m) {
             [](RSC_SimulationRemoteCodec &self) { return rspyVariantGet(self.basic_encoder); },
             [](RSC_SimulationRemoteCodec &self, nb::object arg) {
                 rspyVariantSet(self.basic_encoder, arg);
-            }
+            },
+            nb::for_getter(nb::keep_alive<0, 1>())
         )
         .def_prop_rw(
             "video_encoder",
             [](RSC_SimulationRemoteCodec &self) { return rspyVariantGet(self.video_encoder); },
             [](RSC_SimulationRemoteCodec &self, nb::object arg) {
                 rspyVariantSet(self.video_encoder, arg);
-            }
+            },
+            nb::for_getter(nb::keep_alive<0, 1>())
         );
 
     rspyRSC<RSC_SimulationRemote, RSC_Base>(m, "RSC_SimulationRemote")

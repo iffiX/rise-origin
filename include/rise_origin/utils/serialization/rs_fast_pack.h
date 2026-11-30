@@ -696,7 +696,7 @@ class RS_FastPacker {
      * the whole blob.
      * @param path The destination file path.
      * @param magic The magic written at the start of the file.
-     * @throws RS_SerializationException if the file cannot be opened or written.
+     * @throws RS_IOException if the file cannot be opened or written.
      */
     void pack(const std::string_view& path, uint32_t magic) const {
         _ensureStored();
@@ -874,7 +874,8 @@ class RS_FastUnpacker {
     /**
      * @brief Constructs a fast unpacker.
      * @param mem_provider The memory provider used for decompression staging.
-     * @param pool The thread pool used to load fields in parallel, or null for serial.
+     * @param pool A thread pool, not used. Fields are read serially because one file handle
+     * cannot be seeked concurrently.
      */
     explicit RS_FastUnpacker(
         RS_MemoryProvider* mem_provider = &RS_MemoryDefaultProvider::getInstance(),
@@ -941,8 +942,8 @@ class RS_FastUnpacker {
      * @param path The source file path.
      * @param magic The magic expected at the start of the file.
      * @param is_lazy Whether to load fields on demand rather than all up front.
-     * @throws RS_SerializationException if the file cannot be opened, the magic does not match, or
-     * the header cannot be read.
+     * @throws RS_IOException if the file cannot be opened.
+     * @throws RS_SerializationException if the magic does not match or the header cannot be read.
      */
     void unpack(const std::string_view& path, uint32_t magic, bool is_lazy = true) {
         _reset();
@@ -1158,7 +1159,8 @@ class RS_FastUnpacker {
     /// Memory provider used for decompression staging.
     RS_MemoryProvider* _provider;
 
-    /// Thread pool used to load fields in parallel, or null for serial.
+    /// Thread pool, not used. Fields are read serially because one file handle cannot be seeked
+    /// concurrently.
     RS_ThreadPool* _pool = nullptr;
 
     /// Whether the host requires byte swapping for the little endian wire format.

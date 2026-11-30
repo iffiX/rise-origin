@@ -128,25 +128,25 @@ class RSC_World : public RSC_Base {
     RSCRef<RSC_Simulation> simulation = RSC_Simulation();
 
     /// Resources.
-    RSCVec<RSC_ResourceVariant> resources;
+    RSCVec<RSC_ResourceBase, RSC_ResourceVariant> resources;
 
     /// Essences.
-    RSCVec<RSC_EssenceVariant> essences;
+    RSCVec<RSC_EssenceBase, RSC_EssenceVariant> essences;
 
     /// Entities.
-    RSCVec<RSC_EntityVariant> entities;
+    RSCVec<RSC_EntityBase, RSC_EntityVariant> entities;
 
     /// Records.
-    RSCVec<RSC_RecordVariant> records;
+    RSCVec<RSC_RecordBase, RSC_RecordVariant> records;
 
     /// Signals.
-    RSCVec<RSC_SignalVariant> signals;
+    RSCVec<RSC_SignalBase, RSC_SignalVariant> signals;
 
     /// Recorders.
-    RSCVec<RSC_RecorderVariant> recorders;
+    RSCVec<RSC_RecorderBase, RSC_RecorderVariant> recorders;
 
     /// Controllers.
-    RSCVec<RSC_ControllerVariant> controllers;
+    RSCVec<RSC_ControllerBase, RSC_ControllerVariant> controllers;
 
     RSC_World() = default;
 
@@ -155,7 +155,8 @@ class RSC_World : public RSC_Base {
      * @details Each file holds either a single component (resource, essence, entity, record,
      * signal, recorder, controller), which appends to its section, or a world, which appends its
      * components and replaces the simulation.
-     * @throws RS_LogicException when a path cannot be opened or parsed.
+     * @throws RS_IOException when a path cannot be opened.
+     * @throws RS_SerializationException when a file cannot be parsed.
      */
     void assembleFrom(const std::vector<std::string>& paths);
 

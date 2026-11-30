@@ -133,16 +133,16 @@ class RemoteCodec(RSC_SimulationRemoteCodec):
 
 
 class Remote(RSC_SimulationRemote):
-    """The single remote endpoint that serves one connecting client.
+    """The remote endpoint that serves the world's remote clients.
 
     Args:
-        is_enabled: Whether the world serves one remote client.
+        is_enabled: Whether the world serves remote clients.
         is_synchronous: Whether each step blocks for the client's control; False
             sends the latest and never waits.
         bind_address: Network address the server listens on.
         port: Network port the server listens on.
-        control_timeout_seconds: Seconds one synchronous step waits for a client's
-            control before stepping without it.
+        control_timeout_seconds: Seconds a synchronous step waits for a client's
+            control. A client that misses it is disconnected.
         heartbeat_interval_seconds: Seconds a quiet connection waits before sending
             a heartbeat.
         heartbeat_timeout_seconds: Seconds without a frame before the other end is

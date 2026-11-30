@@ -51,6 +51,7 @@ class RiseOrigin {
      * @note The engine is left free to say hello or connect again on any of exceptions.
      * @note A world the host cannot build or serve ends with a failed status and its reason rather
      *       than throwing, so a returned handle may already report the end.
+     * @throws RS_InvalidCharacterizationException when the characterization does not hold up.
      * @throws RS_InvalidArgumentException when the log level is not one this engine knows.
      * @throws RS_ExecutionException when this engine already holds a world, and when another
      *         engine in this process already runs a world. A process runs one world at a time, so

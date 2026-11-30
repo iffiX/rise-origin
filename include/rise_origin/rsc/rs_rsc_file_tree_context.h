@@ -69,7 +69,7 @@ struct RS_RSCFileTreeReadContext {
     /// Loads bulk fields on demand, disengaged in the text format.
     RS_Optional<RS_FastUnpacker> unpacker;
 
-    /// Maps a shared index to its object, filled two-phase before the body is read.
+    /// Maps a shared index to its object, built on the first reference to the index.
     std::unordered_map<RIndex, std::shared_ptr<RSC_Base>> shared_map;
 };
 

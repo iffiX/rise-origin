@@ -2,6 +2,8 @@
 # Copyright 2026 Muhan Li (iffi/iffiX)
 """Tests for shallow_copy / deep_copy on RSC types."""
 
+import copy
+
 import numpy as np
 import pytest
 
@@ -65,3 +67,19 @@ def test_world_deep_copy_preserves_and_isolates():
     clone.entities[0].origin_position = (99.0, 0.0, 0.0)
     assert world.entities[0].origin_position.x == pytest.approx(0.0)
     assert clone.entities[0].origin_position.x == pytest.approx(99.0)
+
+
+def test_copy_module_copy_is_a_deep_copy():
+    s = _structure()
+    world = rsc.World("w", essences=[rsc.essence.Material("m")], entities=[s])
+
+    # copy.copy goes through pickle, so it shares nothing. shallow_copy is the shallow one.
+    copied = copy.copy(world)
+    assert copied.entities[0] is not world.entities[0]
+    assert copied.entities[0].bodies[0] is not s.bodies[0]
+    copied.entities[0].bodies[0].voxel_size = 0.5
+    assert s.bodies[0].voxel_size == pytest.approx(0.01)
+
+    shallow = world.shallow_copy()
+    assert shallow.entities[0] is world.entities[0]
+

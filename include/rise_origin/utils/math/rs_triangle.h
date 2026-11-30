@@ -5,9 +5,9 @@
 #define RS_TRIANGLE_H
 
 #include "rise_origin/utils/math/rs_bound.h"
-#include "rise_origin/utils/rs_def.h"
 #include "rise_origin/utils/math/rs_float.h"
 #include "rise_origin/utils/math/rs_vec.h"
+#include "rise_origin/utils/rs_def.h"
 
 namespace rise {
 

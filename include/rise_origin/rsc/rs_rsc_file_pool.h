@@ -15,8 +15,9 @@ namespace rsc {
 
 /**
  * @brief Singleton owning the one RSC file thread pool, vending pool wired packers and unpackers.
- * @details Compression and field loading run on this shared pool. Callers take a packer or unpacker
- * by value for one save or load and let it die with the call; the pool outlives every operation.
+ * @details Compression runs on this shared pool. Fields are loaded on the calling thread. Callers
+ * take a packer or unpacker by value for one save or load and let it die with the call. The pool
+ * outlives every operation.
  */
 class RS_RSCFilePool {
    public:
@@ -44,7 +45,7 @@ class RS_RSCFilePool {
     static RS_FastUnpacker getUnpacker(const std::string &path);
 
    private:
-    /// Shared pool that compresses and loads fields in parallel.
+    /// Shared pool that compresses fields in parallel.
     RS_ThreadPool _pool;
 
     RS_RSCFilePool() = default;

@@ -16,7 +16,7 @@ endif ()
 ################################################################
 rise_find_sources(RS_RISE_ORIGIN_TEST_SRC
         FILES test_main.cpp
-        DIRS device device/data device/algorithm utils/math utils/concurrency utils/serialization
+        DIRS device device/data device/algorithm utils/math utils/concurrency utils/serialization rsc
         EXTENSIONS cu cpp)
 
 # cpu backend compiles .cu as C++; cuda leaves them to nvcc.

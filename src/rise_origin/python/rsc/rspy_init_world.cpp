@@ -19,7 +19,8 @@ void initRSPYWorld(nb::module_ &m) {
         .def_prop_rw(
             "value",
             [](RSC_ResourceVariant &self) { return rspyVariantGet(self); },
-            [](RSC_ResourceVariant &self, nb::object arg) { rspyVariantSet(self, arg); }
+            [](RSC_ResourceVariant &self, nb::object arg) { rspyVariantSet(self, arg); },
+            nb::for_getter(nb::keep_alive<0, 1>())
         );
 
     rspyRSC<RSC_EssenceVariant>(m, "RSC_EssenceVariant")
@@ -32,7 +33,8 @@ void initRSPYWorld(nb::module_ &m) {
         .def_prop_rw(
             "value",
             [](RSC_EssenceVariant &self) { return rspyVariantGet(self); },
-            [](RSC_EssenceVariant &self, nb::object arg) { rspyVariantSet(self, arg); }
+            [](RSC_EssenceVariant &self, nb::object arg) { rspyVariantSet(self, arg); },
+            nb::for_getter(nb::keep_alive<0, 1>())
         );
 
     rspyRSC<RSC_EntityVariant>(m, "RSC_EntityVariant")
@@ -45,7 +47,8 @@ void initRSPYWorld(nb::module_ &m) {
         .def_prop_rw(
             "value",
             [](RSC_EntityVariant &self) { return rspyVariantGet(self); },
-            [](RSC_EntityVariant &self, nb::object arg) { rspyVariantSet(self, arg); }
+            [](RSC_EntityVariant &self, nb::object arg) { rspyVariantSet(self, arg); },
+            nb::for_getter(nb::keep_alive<0, 1>())
         );
 
     rspyRSC<RSC_RecordVariant>(m, "RSC_RecordVariant")
@@ -58,7 +61,8 @@ void initRSPYWorld(nb::module_ &m) {
         .def_prop_rw(
             "value",
             [](RSC_RecordVariant &self) { return rspyVariantGet(self); },
-            [](RSC_RecordVariant &self, nb::object arg) { rspyVariantSet(self, arg); }
+            [](RSC_RecordVariant &self, nb::object arg) { rspyVariantSet(self, arg); },
+            nb::for_getter(nb::keep_alive<0, 1>())
         );
 
     rspyRSC<RSC_SignalVariant>(m, "RSC_SignalVariant")
@@ -71,7 +75,8 @@ void initRSPYWorld(nb::module_ &m) {
         .def_prop_rw(
             "value",
             [](RSC_SignalVariant &self) { return rspyVariantGet(self); },
-            [](RSC_SignalVariant &self, nb::object arg) { rspyVariantSet(self, arg); }
+            [](RSC_SignalVariant &self, nb::object arg) { rspyVariantSet(self, arg); },
+            nb::for_getter(nb::keep_alive<0, 1>())
         );
 
     rspyRSC<RSC_RecorderVariant>(m, "RSC_RecorderVariant")
@@ -84,7 +89,8 @@ void initRSPYWorld(nb::module_ &m) {
         .def_prop_rw(
             "value",
             [](RSC_RecorderVariant &self) { return rspyVariantGet(self); },
-            [](RSC_RecorderVariant &self, nb::object arg) { rspyVariantSet(self, arg); }
+            [](RSC_RecorderVariant &self, nb::object arg) { rspyVariantSet(self, arg); },
+            nb::for_getter(nb::keep_alive<0, 1>())
         );
 
     rspyRSC<RSC_ControllerVariant>(m, "RSC_ControllerVariant")
@@ -97,7 +103,8 @@ void initRSPYWorld(nb::module_ &m) {
         .def_prop_rw(
             "value",
             [](RSC_ControllerVariant &self) { return rspyVariantGet(self); },
-            [](RSC_ControllerVariant &self, nb::object arg) { rspyVariantSet(self, arg); }
+            [](RSC_ControllerVariant &self, nb::object arg) { rspyVariantSet(self, arg); },
+            nb::for_getter(nb::keep_alive<0, 1>())
         );
 
     rspyRegisterVariantConversions(static_cast<const RSC_ResourceVariant *>(nullptr));
@@ -140,7 +147,8 @@ void initRSPYWorld(nb::module_ &m) {
                 paths: A list or other iterable of RSC file paths to load.
 
             Raises:
-                RS_LogicException: When a path cannot be opened or parsed.
+                RS_IOException: When a path cannot be opened.
+                RS_SerializationException: When a file cannot be parsed.
         )doc"
         );
 

@@ -17,13 +17,18 @@ void RSC_World::assembleFrom(const std::vector<std::string> &paths) {
 
         if (auto *world = dynamic_cast<RSC_World *>(node.get())) {
             if (world->simulation) simulation = world->simulation;
-            for (const auto &resource : world->resources) resources.push_back(resource);
-            for (const auto &essence : world->essences) essences.push_back(essence);
-            for (const auto &entity : world->entities) entities.push_back(entity);
-            for (const auto &record : world->records) records.push_back(record);
-            for (const auto &signal : world->signals) signals.push_back(signal);
-            for (const auto &recorder : world->recorders) recorders.push_back(recorder);
-            for (const auto &controller : world->controllers) controllers.push_back(controller);
+            auto append_nodes = [](auto &section, const auto &other_section) {
+                for (std::size_t i = 0; i < other_section.size(); i++) {
+                    section.push_back(other_section.ref(i));
+                }
+            };
+            append_nodes(resources, world->resources);
+            append_nodes(essences, world->essences);
+            append_nodes(entities, world->entities);
+            append_nodes(records, world->records);
+            append_nodes(signals, world->signals);
+            append_nodes(recorders, world->recorders);
+            append_nodes(controllers, world->controllers);
             continue;
         }
 
@@ -63,9 +68,9 @@ void RSC_World::assembleFrom(const std::vector<std::string> &paths) {
             continue;
         }
 
-        RS_THROW(RS_InvalidCharacterizationException(
-            "RSC file {} is not a world or a world component", path
-        ));
+        RS_THROW(
+            RS_SerializationException("RSC file {} is not a world or a world component", path)
+        );
     }
 }
 
@@ -77,14 +82,19 @@ bool RSC_World::operator==(const RSC_World &other) const {
 }
 
 void RSC_World::_validate(RS_RSCValidator &validator) const {
-    if (simulation) simulation->validate(validator);
-    for (auto &r : resources) r.visit([&](const auto &v) { v.validate(validator); });
-    for (auto &e : essences) e.visit([&](const auto &v) { v.validate(validator); });
-    for (auto &e : entities) e.visit([&](const auto &v) { v.validate(validator); });
-    for (auto &r : records) r.visit([&](const auto &v) { v.validate(validator); });
-    for (auto &s : signals) s.visit([&](const auto &v) { v.validate(validator); });
-    for (auto &r : recorders) r.visit([&](const auto &v) { v.validate(validator); });
-    for (auto &c : controllers) c.visit([&](const auto &v) { v.validate(validator); });
+    if (!simulation) {
+        RS_THROW(
+            RS_InvalidCharacterizationException("Invalid RSC_World, simulation must not be null")
+        );
+    }
+    simulation->validate(validator);
+    for (const auto &resource : resources) resource.validate(validator);
+    for (const auto &essence : essences) essence.validate(validator);
+    for (const auto &entity : entities) entity.validate(validator);
+    for (const auto &record : records) record.validate(validator);
+    for (const auto &signal : signals) signal.validate(validator);
+    for (const auto &recorder : recorders) recorder.validate(validator);
+    for (const auto &controller : controllers) controller.validate(validator);
 }
 
 void RSC_World::_read(const RS_RSCFileTreeReader &tree) {

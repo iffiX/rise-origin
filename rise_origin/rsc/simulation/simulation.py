@@ -233,8 +233,11 @@ class Sentinel(RSC_SimulationSentinel):
     """Numerical-instability watchdog.
 
     Args:
-        is_enabled: Whether the sentinel halts the run on instability.
-        degenerate_min_dt: Smallest global time step treated as normal (s).
+        is_enabled: Whether the sentinel probes the structures periodically. A
+            degenerate time step and a broken kernel are reported either way.
+        degenerate_min_dt: Smallest time step treated as normal (s). A global time
+            step below it is reported degenerate, and so is a structure whose
+            stable time step is below it.
     """
 
     def __init__(

@@ -438,12 +438,12 @@ class RSC_SimulationVision : public RSC_Base {
  */
 class RSC_SimulationSentinel : public RSC_Base {
    public:
-    /// Master enable for the sentinel; when false, divergence is neither detected nor recovered
-    /// from.
+    /// Whether the sentinel probes the structures periodically. A degenerate time step and a broken
+    /// kernel are reported either way.
     bool is_enabled = true;
 
-    /// Smallest global time step treated as normal; below this the step is reported degenerate and
-    /// the sentinel takes over.
+    /// Smallest time step treated as normal. A global time step below it is reported degenerate,
+    /// and so is a structure whose stable time step is below it.
     RFloat degenerate_min_dt = 1e-7;
 
     bool operator==(const RSC_SimulationSentinel& other) const;
@@ -680,11 +680,11 @@ class RSC_SimulationRemoteCodec : public RSC_Base {
 };
 
 /**
- * @brief The single remote endpoint that serves one connecting client.
+ * @brief The remote endpoint that serves the world's remote clients.
  */
 class RSC_SimulationRemote : public RSC_Base {
    public:
-    /// Whether the world serves one remote client.
+    /// Whether the world serves remote clients.
     bool is_enabled = false;
 
     /// Whether each step blocks for the client's control. False sends the latest and never waits.
@@ -696,7 +696,8 @@ class RSC_SimulationRemote : public RSC_Base {
     /// Network port the server listens on.
     RSize port = 5800;
 
-    /// Seconds one synchronous step waits for a client's control before stepping without it.
+    /// Seconds a synchronous step waits for a client's control. A client that misses it is
+    /// disconnected.
     RFloat control_timeout_seconds = 5.0;
 
     /// Seconds a quiet connection waits before sending a heartbeat.

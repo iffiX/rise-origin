@@ -388,8 +388,7 @@ struct RS_FloatConvert {
         unsigned int exponent = (x >> 10) & 0x1Fu;
         unsigned int mantissa = x & 0x03FFu;
 
-        if (exponent == 0x1Fu)
-            return integerToFloating(sign | 0x7F800000u | (mantissa << 13));
+        if (exponent == 0x1Fu) return integerToFloating(sign | 0x7F800000u | (mantissa << 13));
         if (exponent == 0) {
             if (mantissa == 0) return integerToFloating(sign);
             exponent = 1;

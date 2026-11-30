@@ -31,7 +31,7 @@ RS_RSCFileTreeReader RS_RSCFileTreeReader::getChild(const std::string &sub_node_
     if (node) {
         return RS_RSCFileTreeReader(_context, *node, std::move(new_path));
     }
-    RS_THROW(RS_InvalidCharacterizationException(
+    RS_THROW(RS_SerializationException(
         "Failed to find sub tree {} under path {}", sub_node_path, join(".", _path)
     ));
 }
@@ -116,7 +116,7 @@ RS_RSCFileTreeReader::_getSharedEntry(RIndex index, const std::type_info &expect
             const std::string &expected_name = RS_RSCRegistry::getName(expected);
             std::string stored = entry_it->at(RSC_Base::VAR_TYPE_KEY).get<std::string>();
             if (stored != expected_name) {
-                RS_THROW(RS_InvalidCharacterizationException(
+                RS_THROW(RS_SerializationException(
                     "Shared entry {} has type {} but {} was expected", index, stored, expected_name
                 ));
             }
@@ -128,9 +128,34 @@ RS_RSCFileTreeReader::_getSharedEntry(RIndex index, const std::type_info &expect
             );
         }
     }
-    RS_THROW(RS_InvalidCharacterizationException(
-        "Missing shared entry {} referenced by a $shared marker", index
-    ));
+    RS_THROW(
+        RS_SerializationException("Missing shared entry {} referenced by a $shared marker", index)
+    );
+}
+
+void RS_RSCFileTreeReader::_checkBulkElementNum(
+    const std::string &key,
+    const std::vector<RBigSize> &shape,
+    RBigSize stored_element_num
+) const {
+    RBigSize element_num = 1;
+    for (RBigSize dimension : shape) element_num *= dimension;
+    if (stored_element_num != element_num) {
+        RS_THROW(RS_SerializationException(
+            "Bulk array {} under path {} stores {} elements, its shape needs {}",
+            key,
+            join(".", _path),
+            stored_element_num,
+            element_num
+        ));
+    }
+}
+
+RBigSize RS_RSCFileTreeReader::_countBulkJson(const RS_JSON &node) {
+    if (!node.is_array()) return 1;
+    RBigSize element_num = 0;
+    for (const RS_JSON &child : node) element_num += _countBulkJson(child);
+    return element_num;
 }
 
 }  // namespace rsc

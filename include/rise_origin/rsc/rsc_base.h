@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <memory>
 #include <type_traits>
+#include <typeinfo>
 #include <unordered_map>
 #include <vector>
 
@@ -157,16 +158,38 @@ class RSC_Base : public std::enable_shared_from_this<RSC_Base> {
      * Stores a list of sub RSCs as shared pointers so that copying the owning
      * RSC shares every element. Element access dereferences to T& so callers read
      * elements[i].field. T is always an RSC type.
+     *
+     * Allowed, when given, is the variant listing the types the vector accepts. T is then their
+     * abstract base, every element is a node of a listed type, and the vector converts between a
+     * node and the variant. The methods that copy a T by value are not usable on such a vector.
      */
-    template <typename T>
+    template <typename T, typename Allowed = void>
     class RSCVec {
        public:
         using value_type = T;
 
+        /// Whether the vector was declared with the types it accepts.
+        static constexpr bool HAS_ALLOWED = !std::is_void_v<Allowed>;
+
+        /// Placeholder for the variant type of a vector declared with no allowed types.
+        struct NoAllowed {};
+
+        /// The variant listing the allowed types.
+        using Variant = std::conditional_t<HAS_ALLOWED, Allowed, NoAllowed>;
+
         RSCVec() = default;
 
         void push_back(const T& value) { _data.emplace_back(std::make_shared<T>(value)); }
-        void push_back(const RSCRef<T>& ref) { _data.push_back(ref); }
+        void push_back(const RSCRef<T>& ref) {
+            _checkAllowed(ref);
+            _data.push_back(ref);
+        }
+
+        /// Append a new node holding a copy of the alternative the variant holds.
+        void push_back(const Variant& variant) {
+            static_assert(HAS_ALLOWED, "A variant is pushed into a vector declared with Allowed");
+            push_back(RSCRef<T>(std::dynamic_pointer_cast<T>(rscMakeNode(variant))));
+        }
 
         template <typename... Args>
         T& emplace_back(Args&&... args) {
@@ -181,28 +204,53 @@ class RSC_Base : public std::enable_shared_from_this<RSC_Base> {
 
         const RSCRef<T>& ref(std::size_t index) const { return _data[index]; }
 
+        /// Copy the element at index into the variant alternative of its type.
+        Variant getVariant(std::size_t index) const {
+            static_assert(HAS_ALLOWED, "getVariant needs a vector declared with Allowed");
+            return rscGetVariant(*_data[index], static_cast<const Allowed*>(nullptr));
+        }
+
+        /// Position of the type of the element at index among the allowed types.
+        RIndex getAlternativeIndex(std::size_t index) const {
+            static_assert(HAS_ALLOWED, "getAlternativeIndex needs a vector declared with Allowed");
+            return rscFindAlternativeIndex(*_data[index], static_cast<const Allowed*>(nullptr));
+        }
+
         std::size_t size() const { return _data.size(); }
         bool empty() const { return _data.empty(); }
         void clear() { _data.clear(); }
         void reserve(std::size_t capacity) { _data.reserve(capacity); }
         void erase(std::size_t index) { _data.erase(_data.begin() + index); }
         void set(std::size_t index, const T& value) { *_data[index] = value; }
-        void setRef(std::size_t index, const RSCRef<T>& ref) { _data[index] = ref; }
+        void setRef(std::size_t index, const RSCRef<T>& ref) {
+            _checkAllowed(ref);
+            _data[index] = ref;
+        }
         void insert(std::size_t index, const T& value) {
             _data.insert(_data.begin() + index, std::make_shared<T>(value));
         }
         void insertRef(std::size_t index, const RSCRef<T>& ref) {
+            _checkAllowed(ref);
             _data.insert(_data.begin() + index, ref);
         }
 
-        /// Compare element by element by referenced value.
+        /// Compare element by element by referenced value. With allowed types, two elements are
+        /// equal when they are of the same type and equal as that type.
         bool operator==(const RSCVec& other) const {
             if (_data.size() != other._data.size()) {
                 return false;
             }
             for (std::size_t i = 0; i < _data.size(); i++) {
-                if (!(*_data[i] == *other._data[i])) {
-                    return false;
+                if constexpr (HAS_ALLOWED) {
+                    if (!rscIsEqual(
+                            *_data[i], *other._data[i], static_cast<const Allowed*>(nullptr)
+                        )) {
+                        return false;
+                    }
+                } else {
+                    if (!(*_data[i] == *other._data[i])) {
+                        return false;
+                    }
                 }
             }
             return true;
@@ -277,6 +325,25 @@ class RSC_Base : public std::enable_shared_from_this<RSC_Base> {
 
        private:
         std::vector<RSCRef<T>> _data;
+
+        /// Reject a null ref and a node whose type is not allowed. A vector declared with no
+        /// allowed types accepts every ref.
+        void _checkAllowed(const RSCRef<T>& ref) const {
+            if constexpr (HAS_ALLOWED) {
+                if (ref.isNull()) {
+                    RS_THROW(
+                        RS_InvalidCharacterizationException("A null RSC cannot be put in this list")
+                    );
+                }
+                const T& node = *ref;
+                if (rscFindAlternativeIndex(node, static_cast<const Allowed*>(nullptr)) ==
+                    RS_NULL_INDEX) {
+                    RS_THROW(RS_InvalidCharacterizationException(
+                        "RSC type {} is not accepted by this list", typeid(node).name()
+                    ));
+                }
+            }
+        }
     };
 
     /// RSC file key naming the concrete type of a variant element.
@@ -371,6 +438,53 @@ template <typename T>
 struct RS_IsLinearLike<rsc::RSC_Base::RSCVec<T>> {
     static constexpr bool value = true;
 };
+
+/// Position of the node's type among the alternatives of a variant, RS_NULL_INDEX when it is none
+/// of them. The pointer names the variant and is never read.
+template <typename... Types>
+RIndex rscFindAlternativeIndex(const rsc::RSC_Base& node, const RS_Variant<Types...>*) {
+    RIndex index = 0;
+    bool is_found = ((typeid(node) == typeid(Types) ? true : (++index, false)) || ...);
+    return is_found ? index : RS_NULL_INDEX;
+}
+
+/// Copy a node into the variant alternative of its type. The node is of one of the alternatives.
+/// The pointer names the variant and is never read.
+template <typename... Types>
+RS_Variant<Types...> rscGetVariant(const rsc::RSC_Base& node, const RS_Variant<Types...>*) {
+    RS_Variant<Types...> out;
+    ((typeid(node) == typeid(Types) ? (out = static_cast<const Types&>(node), true) : false) ||
+     ...);
+    return out;
+}
+
+/// Make a node holding a copy of the alternative a variant holds, null for a valueless variant.
+template <typename... Types>
+std::shared_ptr<rsc::RSC_Base> rscMakeNode(const RS_Variant<Types...>& variant) {
+    std::shared_ptr<rsc::RSC_Base> node;
+    if (variant.index() == RS_NULL_INDEX) {
+        return node;
+    }
+    variant.visit([&node](const auto& held) {
+        node = std::make_shared<std::decay_t<decltype(held)>>(held);
+    });
+    return node;
+}
+
+/// Whether two nodes are of the same alternative of a variant and equal as that alternative. The
+/// pointer names the variant and is never read.
+template <typename... Types>
+bool rscIsEqual(const rsc::RSC_Base& a, const rsc::RSC_Base& b, const RS_Variant<Types...>*) {
+    if (typeid(a) != typeid(b)) {
+        return false;
+    }
+    bool is_equal = false;
+    ((typeid(a) == typeid(Types)
+          ? (is_equal = static_cast<const Types&>(a) == static_cast<const Types&>(b), true)
+          : false) ||
+     ...);
+    return is_equal;
+}
 
 /// Deep copy the RSC held by a variant, preserving sharing across the copy through the memo.
 template <typename... Types>

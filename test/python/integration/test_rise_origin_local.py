@@ -19,6 +19,9 @@ the default max_time and stop it with terminate. Every test builds its own world
 inline; there are no shared fixtures or helpers by design.
 """
 
+import json
+import os
+
 import pytest
 
 import rise_origin as rs
@@ -74,6 +77,25 @@ def test_invalid_characterization_is_a_data_exception():
     # The two registered exceptions form the same hierarchy as their C++ types,
     # so catching the broad RS_LogicException catches either failure.
     assert issubclass(rs.RS_InvalidCharacterizationException, rs.RS_LogicException)
+
+
+def test_a_world_file_without_a_simulation_is_refused(tmp_path):
+    # A world file without the simulation key holds parts for assemble_from. Loaded alone it has
+    # no simulation, and neither the validator nor the engine accepts it.
+    path = os.path.join(tmp_path, "parts.rsct")
+    rsc.World("parts", entities=[rsc.entity.FloorFlat("ground")]).save(path)
+    with open(path) as file:
+        document = json.load(file)
+    del document["body"]["simulation"]
+    with open(path, "w") as file:
+        json.dump(document, file)
+
+    world = rsc.World.load(path)
+    assert world.simulation is None
+    with pytest.raises(rs.RS_InvalidCharacterizationException):
+        rs.RS_RSCValidator().validate(world)
+    with pytest.raises(rs.RS_InvalidCharacterizationException):
+        rs.RiseOrigin("cpu").hello(world)
 
 
 # ---------------------------------------------------------------------------

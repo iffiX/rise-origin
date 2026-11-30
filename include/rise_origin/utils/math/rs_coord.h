@@ -4,9 +4,9 @@
 #ifndef RS_COORD_H
 #define RS_COORD_H
 
-#include "rise_origin/utils/rs_def.h"
-#include "rise_origin/utils/meta/rs_num_traits.h"
 #include "rise_origin/utils/math/rs_vec.h"
+#include "rise_origin/utils/meta/rs_num_traits.h"
+#include "rise_origin/utils/rs_def.h"
 
 namespace rise {
 /**
@@ -372,38 +372,22 @@ class RS_Coord3D {
 
     /// @brief Return true if this coord is lexicographically less than the given coord.
     HOST_DEVICE_INLINE_QUALIFIER bool operator<(const RS_Coord3D &c) const {
-        return x < c.x   ? true
-               : x > c.x ? false
-               : y < c.y ? true
-               : y > c.y ? false
-                         : z < c.z;
+        return x < c.x ? true : x > c.x ? false : y < c.y ? true : y > c.y ? false : z < c.z;
     }
 
     /// @brief Return true if this Coord is lexicographically less or equal to the given Coord.
     HOST_DEVICE_INLINE_QUALIFIER bool operator<=(const RS_Coord3D &c) const {
-        return x < c.x   ? true
-               : x > c.x ? false
-               : y < c.y ? true
-               : y > c.y ? false
-                         : z <= c.z;
+        return x < c.x ? true : x > c.x ? false : y < c.y ? true : y > c.y ? false : z <= c.z;
     }
 
     /// @brief Return true if this Coord is lexicographically greater than the given Coord.
     HOST_DEVICE_INLINE_QUALIFIER bool operator>(const RS_Coord3D &c) const {
-        return x > c.x   ? true
-               : x < c.x ? false
-               : y > c.y ? true
-               : y < c.y ? false
-                         : z > c.z;
+        return x > c.x ? true : x < c.x ? false : y > c.y ? true : y < c.y ? false : z > c.z;
     }
 
     /// @brief Return true if this Coord is lexicographically greater or equal to the given Coord.
     HOST_DEVICE_INLINE_QUALIFIER bool operator>=(const RS_Coord3D &c) const {
-        return x > c.x   ? true
-               : x < c.x ? false
-               : y > c.y ? true
-               : y < c.y ? false
-                         : z >= c.z;
+        return x > c.x ? true : x < c.x ? false : y > c.y ? true : y < c.y ? false : z >= c.z;
     }
 
     /// @brief Index operator

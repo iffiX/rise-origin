@@ -22,7 +22,7 @@ namespace rise {
 namespace rsc {
 
 /// Magic guard at the head of every binary RSC file, the four bytes "RSCB".
-constexpr uint32_t RS_RSCB_MAGIC = 0x52534342u;
+constexpr uint32_t RS_RSCB_MAGIC = 0x42435352u;
 
 /**
  * @brief On disk format of an RSC file, chosen by file extension.
@@ -93,21 +93,27 @@ class RS_RSCFile {
 
     /**
      * @brief Load a node of type T from path, verifying the file holds that type.
+     * @throws RS_IOException when the file cannot be opened.
+     * @throws RS_SerializationException when the file cannot be parsed as a T.
      */
     template <typename T>
     static T load(const std::string &path) {
-        RS_RSCFileTreeReadContext context;
-        RS_RSCFileHeader header = _open(context, path);
-        std::string expected = RS_RSCRegistry::getName(typeid(T));
-        if (header.type != expected) {
-            RS_THROW(RS_InvalidCharacterizationException(
-                "RSC file holds {} but {} was requested", header.type, expected
-            ));
+        try {
+            RS_RSCFileTreeReadContext context;
+            RS_RSCFileHeader header = _open(context, path);
+            std::string expected = RS_RSCRegistry::getName(typeid(T));
+            if (header.type != expected) {
+                RS_THROW(RS_SerializationException(
+                    "RSC file holds {} but {} was requested", header.type, expected
+                ));
+            }
+            RS_RSCFileTreeReader reader(context);
+            T node;
+            node.read(reader.getChild("body"));
+            return node;
+        } catch (const RS_JSON::exception &error) {
+            RS_THROW(RS_SerializationException("Cannot parse RSC file {}: {}", path, error.what()));
         }
-        RS_RSCFileTreeReader reader(context);
-        T node;
-        node.read(reader.getChild("body"));
-        return node;
     }
 
     /**
@@ -120,6 +126,8 @@ class RS_RSCFile {
 
     /**
      * @brief Load a node from path.
+     * @throws RS_IOException when the file cannot be opened.
+     * @throws RS_SerializationException when the file cannot be parsed as an RSC file.
      */
     static RSC_Base::RSCRef<RSC_Base> loadAny(const std::string &path);
 
@@ -150,9 +158,9 @@ class RS_RSCFile {
     static void _gate(const RS_RSCFileHeader &header);
 
     /**
-     * @brief Upgrade an older body to the current schema in place.
+     * @brief Upgrade an older document to the current schema in place, its shared region included.
      */
-    static void _migrate(RS_JSON &body, const RS_Version &from);
+    static void _migrate(RS_JSON &root, const RS_Version &from);
 
     /**
      * @brief Finish a save, writing the text file or packing the binary file.

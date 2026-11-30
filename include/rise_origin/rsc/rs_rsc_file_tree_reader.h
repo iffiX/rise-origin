@@ -45,7 +45,7 @@ class RS_RSCFileTreeReader {
         if (const RS_JSON *node = _resolve(sub_node_path)) {
             return node->get<T>();
         }
-        RS_THROW(RS_InvalidCharacterizationException(
+        RS_THROW(RS_SerializationException(
             "Failed to find sub_node_path {} under path {}", sub_node_path, join(".", _path)
         ));
     }
@@ -86,16 +86,20 @@ class RS_RSCFileTreeReader {
     /**
      * @brief Load a bulk array into dst, which the caller has sized to the shape. The binary format
      * reads a compressed field, the text format an inline JSON array.
+     * @throws RS_SerializationException when the stored element number differs from the shape.
      */
     template <typename T>
     void getBulk(const std::string &key, T *dst, const std::vector<RBigSize> &shape) const {
         const RS_JSON *node = _resolve(key);
-        if (node && node->is_object() && node->contains("$bulk")) {
+        if (!node) return;
+        if (node->is_object() && node->contains("$bulk")) {
             std::string field = std::to_string(node->at("$bulk").get<RIndex>());
             RS_MemoryPtr raw = _context->unpacker->getField(field);
             RS_FastPackingFieldType type = _context->unpacker->getFieldType(field);
+            _checkBulkElementNum(key, shape, type.data_size == 0 ? 0 : raw.size() / type.data_size);
             _fromBulkMemory(dst, raw, type);
-        } else if (node) {
+        } else {
+            _checkBulkElementNum(key, shape, _countBulkJson(*node));
             RBigSize offset = 0;
             _fromBulkJson(*node, dst, offset);
         }
@@ -125,7 +129,7 @@ class RS_RSCFileTreeReader {
         if (it != _context->shared_map.end()) {
             std::shared_ptr<T> typed = std::dynamic_pointer_cast<T>(it->second);
             if (!typed) {
-                RS_THROW(RS_InvalidCharacterizationException(
+                RS_THROW(RS_SerializationException(
                     "Shared index {} was built as a different type", index
                 ));
             }
@@ -172,15 +176,25 @@ class RS_RSCFileTreeReader {
     _getSharedEntry(RIndex index, const std::type_info &expected) const;
 
     /**
+     * @brief Check the stored element number of the bulk array under key against the shape.
+     * @throws RS_SerializationException when they differ.
+     */
+    void _checkBulkElementNum(
+        const std::string &key,
+        const std::vector<RBigSize> &shape,
+        RBigSize stored_element_num
+    ) const;
+
+    /**
      * @brief Copy field bytes into dst, mapping an enum element from its underlying integer, with a
-     * memcpy on matching width and an element convert otherwise.
+     * memcpy on matching element type and an element convert otherwise.
      */
     template <typename T>
     static void _fromBulkMemory(T *dst, const RS_MemoryPtr &raw, RS_FastPackingFieldType type) {
         using U = typename RS_RSCBulkScalar<T>::type;
         if (type.data_size == 0) return;
         RBigSize count = raw.size() / type.data_size;
-        if (sizeof(U) == type.data_size) {
+        if (type == RS_FastPackingFieldType::getType<U>()) {
             std::memcpy(dst, raw.as<RByte>(), std::size_t(count) * sizeof(T));
         } else {
             const RByte *base = raw.as<RByte>();
@@ -188,6 +202,11 @@ class RS_RSCFileTreeReader {
                 dst[i] = static_cast<T>(_readElement<U>(base + i * type.data_size, type));
         }
     }
+
+    /**
+     * @brief Count the elements of a nested JSON array.
+     */
+    static RBigSize _countBulkJson(const RS_JSON &node);
 
     /**
      * @brief Flatten a nested JSON array into dst.
@@ -224,7 +243,7 @@ class RS_RSCFileTreeReader {
                 if (type.data_size == 8) return U(_loadScalar<double>(pointer));
                 break;
         }
-        RS_THROW(RS_InvalidCharacterizationException("Unsupported packed field element type"));
+        RS_THROW(RS_SerializationException("Unsupported packed field element type"));
     }
 
     template <typename V>

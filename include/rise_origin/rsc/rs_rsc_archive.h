@@ -257,12 +257,13 @@ class RS_RSCArchive {
     }
 
     /**
-     * @brief Read a vector of variants, each element inline as its alternative position and data.
+     * @brief Read a vector with allowed types, each element inline as its alternative position
+     *        and data.
      * @param key The field name, used by the JSON backend and ignored by the byte backend.
      * @param vec The vector to fill.
      */
-    template <typename... Ts>
-    void deserializeVariantVec(std::string_view key, RSC_Base::RSCVec<RS_Variant<Ts...>>& vec) {
+    template <typename T, typename... Ts>
+    void deserializeVariantVec(std::string_view key, RSC_Base::RSCVec<T, RS_Variant<Ts...>>& vec) {
         vec.clear();
         if (_mode == Mode::ReadBytes) {
             uint64_t count = 0;
@@ -362,7 +363,7 @@ class RS_RSCArchive {
     }
 
     /**
-     * @brief Write a single variant inline as a type name and its data.
+     * @brief Write a single variant inline as its alternative position and its data.
      * @param key The field name, used by the JSON backend and ignored by the byte backend.
      * @param variant The variant to write.
      */
@@ -392,23 +393,25 @@ class RS_RSCArchive {
     }
 
     /**
-     * @brief Write a vector of variants, each element inline as its alternative position and data.
+     * @brief Write a vector with allowed types, each element inline as its alternative position
+     *        and data.
      * @param key The field name, used by the JSON backend and ignored by the byte backend.
      * @param vec The vector to write.
      */
-    template <typename... Ts>
-    void serializeVariantVec(std::string_view key, const RSC_Base::RSCVec<RS_Variant<Ts...>>& vec) {
+    template <typename T, typename... Ts>
+    void
+    serializeVariantVec(std::string_view key, const RSC_Base::RSCVec<T, RS_Variant<Ts...>>& vec) {
         if (_is_collecting) {
             for (std::size_t i = 0; i < vec.size(); i++) {
-                vec[i].visit([this](const auto& held) { held.serialize(*this); });
+                vec[i].serialize(*this);
             }
             return;
         }
         if (_mode == Mode::WriteBytes) {
             _fast_serializer(key, static_cast<uint64_t>(vec.size()));
             for (std::size_t i = 0; i < vec.size(); i++) {
-                _fast_serializer("index", static_cast<uint64_t>(vec[i].index()));
-                vec[i].visit([this](const auto& held) { held.serialize(*this); });
+                _fast_serializer("index", static_cast<uint64_t>(vec.getAlternativeIndex(i)));
+                vec[i].serialize(*this);
             }
         } else {
             RS_JSON array = RS_JSON::array();
@@ -417,8 +420,8 @@ class RS_RSCArchive {
                 RS_JSON entry = RS_JSON::object();
                 RS_JSON data = RS_JSON::object();
                 _json_node = &data;
-                vec[i].visit([this](const auto& held) { held.serialize(*this); });
-                entry[RSC_Base::VAR_INDEX_KEY] = vec[i].index();
+                vec[i].serialize(*this);
+                entry[RSC_Base::VAR_INDEX_KEY] = vec.getAlternativeIndex(i);
                 entry[RSC_Base::VAR_DATA_KEY] = std::move(data);
                 array.push_back(std::move(entry));
             }

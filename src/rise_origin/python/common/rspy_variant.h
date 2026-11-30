@@ -9,7 +9,9 @@
 #include "common/rspy_nanobind.h"
 
 /**
- * @brief Read an RS_Variant field as its held alternative by reference, or None when empty.
+ * @brief Read an RS_Variant field as its held alternative by reference, or None when empty. The
+ * returned object references memory of the field's owner, so the getter that returns it is bound
+ * with nb::keep_alive<0, 1>.
  * @param v The variant field.
  */
 template <typename... Alternatives>

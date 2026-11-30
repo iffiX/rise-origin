@@ -69,6 +69,7 @@ languages is written out in full on both sides.
 | [design/class_design.md](design/class_design.md) | Adding or reshaping a class, or answering a request for a redesign. |
 | [design/communication.md](design/communication.md) | Touching a world module, supervisor, sentinel, worker, user or server: the three verbs, which way is call and which way is post, what a handler may never do, who registers with whom. |
 | [design/misc.md](design/misc.md) | A flat pile of settled details: the scoped memory provider, the kernel data critical zone, why `rs_world_executor.cu` stays one file. |
+| [design/rsc.md](design/rsc.md) | Changing an RSC type or its Python binding, or writing code that copies, shares or assigns RSC objects: what a copy shares, what a read returns, what a write reaches. |
 | [agent_work_rule/build.md](agent_work_rule/build.md) | About to build: the target, the ninja rule, the CPU check, one heavy job per command. |
 | [agent_work_rule/experiment.md](agent_work_rule/experiment.md) | Trying a feature or optimizing one heavily: the isolated repo copy, the two artifacts, how to measure. |
 | [design/test.md](design/test.md) | Writing a test: what it may never do, how the file is ordered, what a change owes. |

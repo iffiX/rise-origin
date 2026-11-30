@@ -63,7 +63,7 @@ class RS_RSCRegistry {
         std::string type = element.get<std::string>(RSC_Base::VAR_TYPE_KEY);
         RSC_Base::RSCRef<RSC_Base> node = make(type, element.getChild(RSC_Base::VAR_DATA_KEY));
         if (!tryAssign(out, node)) {
-            RS_THROW(RS_InvalidCharacterizationException("Unexpected RSC type {}", type));
+            RS_THROW(RS_SerializationException("Unexpected RSC type {}", type));
         }
     }
 
@@ -77,6 +77,14 @@ class RS_RSCRegistry {
             element.add(RSC_Base::VAR_TYPE_KEY, getName(typeid(T)));
             held.write(element.addChild(RSC_Base::VAR_DATA_KEY));
         });
+    }
+
+    /**
+     * @brief Write a node as a { type, data } element under the name of its own type.
+     */
+    static void write(const RSC_Base &in, RS_RSCFileTreeWriter element) {
+        element.add(RSC_Base::VAR_TYPE_KEY, getName(typeid(in)));
+        in.write(element.addChild(RSC_Base::VAR_DATA_KEY));
     }
 
     /**

@@ -711,9 +711,7 @@ void RSC_SimulationVision::_read(const RS_RSCFileTreeReader &tree) {
         if (children.empty()) {
             denoise = RSC_SimulationVisionDenoiseNone{};
         } else if (children.size() != 1) {
-            RS_THROW(RS_InvalidCharacterizationException(
-                "denoise must have exactly one alternative child"
-            ));
+            RS_THROW(RS_SerializationException("denoise must have exactly one alternative child"));
         } else {
             auto &[tag, body] = children.front();
             if (tag == "none") {
@@ -727,7 +725,7 @@ void RSC_SimulationVision::_read(const RS_RSCFileTreeReader &tree) {
                 d.read(body);
                 denoise = d;
             } else {
-                RS_THROW(RS_InvalidCharacterizationException("Unknown denoise tag: {}", tag));
+                RS_THROW(RS_SerializationException("Unknown denoise tag: {}", tag));
             }
         }
     }
@@ -921,9 +919,9 @@ void RSC_SimulationUser::_read(const RS_RSCFileTreeReader &tree) {
         if (children.empty()) {
             authentication = RSC_SimulationUserAuthenticationConstant{};
         } else if (children.size() != 1) {
-            RS_THROW(RS_InvalidCharacterizationException(
-                "authentication must have exactly one alternative child"
-            ));
+            RS_THROW(
+                RS_SerializationException("authentication must have exactly one alternative child")
+            );
         } else {
             auto &[tag, body] = children.front();
             if (tag == "constant") {
@@ -1099,9 +1097,9 @@ void RSC_SimulationRemoteCodec::_read(const RS_RSCFileTreeReader &tree) {
         if (children.empty()) {
             basic_encoder = RSC_SimulationRemoteBasicEncoderZstd{};
         } else if (children.size() != 1) {
-            RS_THROW(RS_InvalidCharacterizationException(
-                "basic_encoder must have exactly one alternative child"
-            ));
+            RS_THROW(
+                RS_SerializationException("basic_encoder must have exactly one alternative child")
+            );
         } else {
             auto &[tag, body] = children.front();
             if (tag == "zstd") {
@@ -1109,7 +1107,7 @@ void RSC_SimulationRemoteCodec::_read(const RS_RSCFileTreeReader &tree) {
                 e.read(body);
                 basic_encoder = e;
             } else {
-                RS_THROW(RS_InvalidCharacterizationException("Unknown basic_encoder tag: {}", tag));
+                RS_THROW(RS_SerializationException("Unknown basic_encoder tag: {}", tag));
             }
         }
     }
@@ -1119,9 +1117,9 @@ void RSC_SimulationRemoteCodec::_read(const RS_RSCFileTreeReader &tree) {
         if (children.empty()) {
             video_encoder = RSC_SimulationRemoteVideoEncoderSoftwareAv1{};
         } else if (children.size() != 1) {
-            RS_THROW(RS_InvalidCharacterizationException(
-                "video_encoder must have exactly one alternative child"
-            ));
+            RS_THROW(
+                RS_SerializationException("video_encoder must have exactly one alternative child")
+            );
         } else {
             auto &[tag, body] = children.front();
             if (tag == "software_av1") {
@@ -1129,7 +1127,7 @@ void RSC_SimulationRemoteCodec::_read(const RS_RSCFileTreeReader &tree) {
                 e.read(body);
                 video_encoder = e;
             } else {
-                RS_THROW(RS_InvalidCharacterizationException("Unknown video_encoder tag: {}", tag));
+                RS_THROW(RS_SerializationException("Unknown video_encoder tag: {}", tag));
             }
         }
     }
@@ -1329,7 +1327,7 @@ void RSC_Simulation::_read(const RS_RSCFileTreeReader &tree) {
         try {
             stop_condition = stop_condition_str;
         } catch (const RS_InvalidArgumentException &e) {
-            RS_THROW(RS_InvalidCharacterizationException("Invalid stop condition: {}", e.what()));
+            RS_THROW(RS_SerializationException("Invalid stop condition: {}", e.what()));
         }
     }
 

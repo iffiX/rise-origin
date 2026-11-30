@@ -118,6 +118,7 @@ void RS_WorldExecutor::init(
     _contact_bvh_rebuild_sub_interval = simulation.contact.bvh_rebuild_sub_interval;
     _contact_bvh_refit_sub_interval = simulation.contact.bvh_refit_sub_interval;
     _sentinel_enabled = simulation.sentinel.is_enabled;
+    _sentinel_degenerate_min_dt = simulation.sentinel.degenerate_min_dt;
     _simulation_compute_accuracy = simulation.runtime.compute_accuracy;
 }
 
@@ -326,7 +327,7 @@ RFloat RS_WorldExecutor::_runDtUpdate(bool &is_dt_normal) {
         }
 
         // Degenerate dt: report not-normal and let step() drive the sentinel.
-        if (!(dt >= RFloat(1e-7))) {
+        if (!(dt >= _sentinel_degenerate_min_dt)) {
             is_dt_normal = false;
             dt = 0;
             return;
@@ -474,7 +475,8 @@ void RS_WorldExecutor::_probeFaults(std::vector<RS_WorldFault> &faults) {
             for (RSize seg = 0; seg < result.size(); ++seg) {
                 RFloat f = result[seg];
                 RFloat dt = 1 / (k_ptr->softbody_integration_frequency_multiplier * sqrt(f));
-                if (voxel_active_sizes[seg] > 0 && (!std::isfinite(f) || dt < RFloat(1e-7)))
+                if (voxel_active_sizes[seg] > 0 &&
+                    (!std::isfinite(f) || dt < _sentinel_degenerate_min_dt))
                     offenders.emplace(
                         voxel_active_ids[seg],
                         format("degenerate voxel frequency {} (dt {}s)", f, dt)
@@ -497,7 +499,8 @@ void RS_WorldExecutor::_probeFaults(std::vector<RS_WorldFault> &faults) {
             for (RSize seg = 0; seg < result.size(); ++seg) {
                 RFloat f = result[seg];
                 RFloat dt = 1 / (k_ptr->softbody_integration_frequency_multiplier * sqrt(f));
-                if (link_active_sizes[seg] > 0 && (!std::isfinite(f) || dt < RFloat(1e-7)))
+                if (link_active_sizes[seg] > 0 &&
+                    (!std::isfinite(f) || dt < _sentinel_degenerate_min_dt))
                     offenders.emplace(
                         link_active_ids[seg], format("degenerate link frequency {} (dt {}s)", f, dt)
                     );

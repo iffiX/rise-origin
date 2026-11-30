@@ -14,13 +14,13 @@ void initRSPYRSCBase(nb::module_ &m) {
     // Opaque list like containers for every RSCVec member, registered before any member uses them.
     rspyBindRSCVec<RSC_StructureVoxelBody>(m, "RSCVecStructureVoxelBody");
     rspyBindRSCVec<RSC_StructureVoxelConstraint>(m, "RSCVecStructureVoxelConstraint");
-    rspyBindRSCVec<RSC_EntityVariant>(m, "RSCVecEntity");
-    rspyBindRSCVec<RSC_EssenceVariant>(m, "RSCVecEssence");
-    rspyBindRSCVec<RSC_ResourceVariant>(m, "RSCVecResource");
-    rspyBindRSCVec<RSC_RecordVariant>(m, "RSCVecRecord");
-    rspyBindRSCVec<RSC_SignalVariant>(m, "RSCVecSignal");
-    rspyBindRSCVec<RSC_ControllerVariant>(m, "RSCVecController");
-    rspyBindRSCVec<RSC_RecorderVariant>(m, "RSCVecRecorder");
+    rspyBindRSCVec<RSC_EntityBase, RSC_EntityVariant>(m, "RSCVecEntity");
+    rspyBindRSCVec<RSC_EssenceBase, RSC_EssenceVariant>(m, "RSCVecEssence");
+    rspyBindRSCVec<RSC_ResourceBase, RSC_ResourceVariant>(m, "RSCVecResource");
+    rspyBindRSCVec<RSC_RecordBase, RSC_RecordVariant>(m, "RSCVecRecord");
+    rspyBindRSCVec<RSC_SignalBase, RSC_SignalVariant>(m, "RSCVecSignal");
+    rspyBindRSCVec<RSC_ControllerBase, RSC_ControllerVariant>(m, "RSCVecController");
+    rspyBindRSCVec<RSC_RecorderBase, RSC_RecorderVariant>(m, "RSCVecRecorder");
 
     rspyRSC<RSC_ResourceBase, RSC_Base>(m, "RSC_ResourceBase")
         .def_rw("name", &RSC_ResourceBase::name);

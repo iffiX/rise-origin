@@ -86,6 +86,8 @@ class RiseOriginImpl {
 
     [[nodiscard]] std::pair<std::shared_ptr<RS_WorldHandle>, std::shared_ptr<RS_WorldCallback>>
     hello(RSC_World &&world) {
+        RS_RSCValidator validator;
+        validator.validate(world);
         auto log_level = parseLogLevel(world.simulation->runtime.log_level);
 
         {
@@ -193,14 +195,10 @@ class RiseOriginImpl {
      * @brief Spawn the modules of a local world in order: the supervisor with the world to load,
      *        the sentinel, the servers, then the worker. The worker registers and is loaded.
      * @return The local user's handle and the callback the engine drives each control step.
-     * @throws RS_InvalidCharacterizationException when the characterization does not hold up.
      */
     std::pair<std::shared_ptr<RS_WorldHandle>, std::shared_ptr<RS_WorldCallback>> _buildWorld(
         RSC_World &&world_rsc
     ) {
-        RS_RSCValidator validator;
-        validator.validate(world_rsc);
-
         const RSC_Simulation &sim_rsc = *world_rsc.simulation;
         RS_WorldWorkerConfig config;
         config.name = world_rsc.name;

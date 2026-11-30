@@ -161,6 +161,26 @@ def test_an_added_entity_lands_in_the_world():
         engine.stop()
 
 
+def test_the_running_world_has_its_own_copy_of_what_it_was_given():
+    world = _make_world("own_copy")
+    engine = rs.RiseOrigin("cpu")
+    handle, _ = engine.hello(world)
+    try:
+        handle.wait_for_running()
+        voxel = _make_voxel("added", 0.05)
+        handle.add_entity(voxel).wait()
+
+        # A write to an object after the world was given it does not reach the world.
+        world.entities[0].origin_position = (9.0, 0.0, 0.2)
+        voxel.origin_position = (9.0, 0.0, 0.2)
+        cube = handle.find_entity("cube").value
+        added = handle.find_entity("added").value
+        assert cube.origin_position.x == pytest.approx(0.0)
+        assert added.origin_position.x == pytest.approx(0.05)
+    finally:
+        engine.stop()
+
+
 def test_a_removed_entity_leaves_the_world():
     engine, handle = _make_handle("removing")
     try:

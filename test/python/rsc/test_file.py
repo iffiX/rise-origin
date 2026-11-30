@@ -2,7 +2,9 @@
 # Copyright 2026 Muhan Li (iffi/iffiX)
 """Durable .rsct and .rscb file format tests: fidelity, interchange, bulk, sharing, memory."""
 
+import json
 import os
+import re
 import subprocess
 import sys
 
@@ -133,6 +135,29 @@ def test_absent_optional_array_stays_empty(tmp_path):
     assert list(got.segment_bid) == [0]
 
 
+@pytest.mark.parametrize("stated_x_values", [b"2", b"8"])
+@pytest.mark.parametrize(
+    "filename,save_kwargs", [("floor.rsct", {}), ("floor.rscb", {"is_compressing": False})]
+)
+def test_bulk_array_differing_from_its_shape_raises(
+    tmp_path, filename, save_kwargs, stated_x_values
+):
+    # The file stores 4 x 4 heights. Its x count is rewritten in place, same length, so the stored
+    # array is larger or smaller than the shape the reader sizes its destination from.
+    path = os.path.join(tmp_path, filename)
+    floor = rsc.entity.FloorArray("f", x_values=4, y_values=4, height=[0.5] * 16)
+    floor.save(path, **save_kwargs)
+    with open(path, "rb") as handle:
+        content = handle.read()
+    content, replaced_num = re.subn(rb'("x_values":\s*)4', rb"\g<1>" + stated_x_values, content)
+    assert replaced_num == 1
+    with open(path, "wb") as handle:
+        handle.write(content)
+
+    with pytest.raises(rs.RS_SerializationException):
+        rsc.entity.FloorArray.load(path)
+
+
 # ======================================================================================
 # Sharing and dedup
 # ======================================================================================
@@ -185,8 +210,6 @@ def test_old_style_text_without_shared_region_loads(tmp_path):
     # An older file predates the shared pool region and stored every reference inline. Emulate one by
     # inlining the only shared reference (the simulation) back into the body and dropping the shared
     # region, then confirm the reader still loads it through the inline path.
-    import json
-
     path = os.path.join(tmp_path, "legacy.rsct")
     rsc.World("legacy", entities=[rsc.entity.FloorFlat("ground", height=0.5)]).save(path)
     with open(path) as handle:
@@ -308,21 +331,70 @@ def test_save_peak_memory_within_one_times_arrays(tmp_path, compress):
 # Errors and edges
 # ======================================================================================
 def test_unknown_extension_raises(tmp_path):
-    with pytest.raises(Exception):
+    with pytest.raises(rs.RS_SerializationException):
         rsc.World("x").save(os.path.join(tmp_path, "world.bad"))
+    with pytest.raises(rs.RS_SerializationException):
+        rsc.World.load(os.path.join(tmp_path, "world.bad"))
 
 
 def test_load_type_mismatch_raises(tmp_path):
     path = os.path.join(tmp_path, "voxel.rscb")
     structure = rsc.entity.StructureVoxel("only", material_references=["m"], bodies=[body(2)])
     rsc.World("w", essences=[rsc.essence.Material("m")], entities=[structure]).save(path)
-    with pytest.raises(Exception):
+    with pytest.raises(rs.RS_SerializationException):
         rsc.entity.StructureVoxel.load(path)
 
 
-def test_missing_file_raises():
-    with pytest.raises(Exception):
+def test_missing_file_raises_an_io_exception():
+    with pytest.raises(rs.RS_IOException):
         rsc.World.load("does_not_exist_12345.rscb")
+    with pytest.raises(rs.RS_IOException):
+        rsc.World.load("does_not_exist_12345.rsct")
+
+
+def test_unparsable_file_raises_a_serialization_exception(tmp_path):
+    text_path = os.path.join(tmp_path, "broken.rsct")
+    with open(text_path, "w") as handle:
+        handle.write('{"header": ')
+    with pytest.raises(rs.RS_SerializationException):
+        rsc.World.load(text_path)
+
+    binary_path = os.path.join(tmp_path, "broken.rscb")
+    with open(binary_path, "wb") as handle:
+        handle.write(bytes(64))
+    with pytest.raises(rs.RS_SerializationException):
+        rsc.World.load(binary_path)
+
+
+def test_a_field_of_the_wrong_type_raises_a_serialization_exception(tmp_path):
+    path = os.path.join(tmp_path, "typed.rsct")
+    rsc.World("w", entities=[rsc.entity.FloorFlat("ground", height=0.5)]).save(path)
+    with open(path) as handle:
+        document = json.load(handle)
+    document["body"]["entities"][0]["data"]["height"] = "tall"
+    with open(path, "w") as handle:
+        json.dump(document, handle)
+    with pytest.raises(rs.RS_SerializationException):
+        rsc.World.load(path)
+
+
+def test_a_binary_file_starts_with_its_magic(tmp_path):
+    path = os.path.join(tmp_path, "world.rscb")
+    rsc.World("w").save(path)
+    with open(path, "rb") as handle:
+        assert handle.read(4) == b"RSCB"
+
+
+def test_a_file_that_is_not_an_rsc_file_raises_a_serialization_exception(tmp_path):
+    path = os.path.join(tmp_path, "other.rsct")
+    rsc.World("w").save(path)
+    with open(path) as handle:
+        document = json.load(handle)
+    document["header"]["magic"] = "XYZ"
+    with open(path, "w") as handle:
+        json.dump(document, handle)
+    with pytest.raises(rs.RS_SerializationException):
+        rsc.World.load(path)
 
 
 def test_empty_world_round_trips(tmp_path):

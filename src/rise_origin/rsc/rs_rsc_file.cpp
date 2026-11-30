@@ -37,10 +37,14 @@ void RS_RSCFile::saveAny(const RSC_Base &node, const std::string &path, bool is_
 }
 
 RSC_Base::RSCRef<RSC_Base> RS_RSCFile::loadAny(const std::string &path) {
-    RS_RSCFileTreeReadContext context;
-    RS_RSCFileHeader header = _open(context, path);
-    RS_RSCFileTreeReader reader(context);
-    return RS_RSCRegistry::make(header.type, reader.getChild("body"));
+    try {
+        RS_RSCFileTreeReadContext context;
+        RS_RSCFileHeader header = _open(context, path);
+        RS_RSCFileTreeReader reader(context);
+        return RS_RSCRegistry::make(header.type, reader.getChild("body"));
+    } catch (const RS_JSON::exception &error) {
+        RS_THROW(RS_SerializationException("Cannot parse RSC file {}: {}", path, error.what()));
+    }
 }
 
 RS_Version RS_RSCFile::currentVersion() {
@@ -58,7 +62,7 @@ RS_Version RS_RSCFile::engineVersion() {
 RSE_RSCFileFormat RS_RSCFile::_formatOfPath(const std::string &path) {
     if (endsWith(path, ".rsct")) return RSE_RSC_FILE_FORMAT_TEXT;
     if (endsWith(path, ".rscb")) return RSE_RSC_FILE_FORMAT_BINARY;
-    RS_THROW(RS_InvalidArgumentException("RSC file path {} must end with .rsct or .rscb", path));
+    RS_THROW(RS_SerializationException("RSC file path {} must end with .rsct or .rscb", path));
 }
 
 RS_RSCFileHeader RS_RSCFile::_open(RS_RSCFileTreeReadContext &context, const std::string &path) {
@@ -75,25 +79,25 @@ RS_RSCFileHeader RS_RSCFile::_open(RS_RSCFileTreeReadContext &context, const std
     _gate(header);
     context.version = header.rsc_version;
     if (header.rsc_version < currentVersion()) {
-        _migrate(context.root.at("body"), header.rsc_version);
+        _migrate(context.root, header.rsc_version);
     }
     return header;
 }
 
 void RS_RSCFile::_gate(const RS_RSCFileHeader &header) {
     if (header.magic != "RSC") {
-        RS_THROW(RS_InvalidCharacterizationException("Not an RSC file"));
+        RS_THROW(RS_SerializationException("Not an RSC file"));
     }
     if (header.edition != RS_RSC_EDITION) {
-        RS_THROW(RS_InvalidCharacterizationException(
+        RS_THROW(RS_SerializationException(
             "RSC edition mismatch: file is {}, engine is {}", header.edition, RS_RSC_EDITION
         ));
     }
 }
 
-void RS_RSCFile::_migrate(RS_JSON &body, const RS_Version &from) {
+void RS_RSCFile::_migrate(RS_JSON &root, const RS_Version &from) {
     // TODO: when a new schema version arrives, migrate here.
-    (void)body;
+    (void)root;
     (void)from;
 }
 

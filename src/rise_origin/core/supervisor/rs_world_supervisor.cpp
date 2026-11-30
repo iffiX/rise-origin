@@ -131,28 +131,42 @@ void RS_WorldSupervisor::registerWorker(
     RS_WorldTransaction loaded_transaction;
     if (world) {
         auto &commands = loaded_transaction.commands;
-        for (auto &resource : world->resources) {
-            commands.push_back({RSE_WORLD_COMMAND_ADD_RESOURCE, RS_Any(resource)});
+        for (RIndex i = 0; i < world->resources.size(); i++) {
+            commands.push_back(
+                {RSE_WORLD_COMMAND_ADD_RESOURCE, RS_Any(world->resources.getVariant(i))}
+            );
         }
-        for (auto &essence : world->essences) {
-            commands.push_back({RSE_WORLD_COMMAND_ADD_ESSENCE, RS_Any(essence)});
+        for (RIndex i = 0; i < world->essences.size(); i++) {
+            commands.push_back(
+                {RSE_WORLD_COMMAND_ADD_ESSENCE, RS_Any(world->essences.getVariant(i))}
+            );
         }
-        for (auto &entity : world->entities) {
-            commands.push_back({RSE_WORLD_COMMAND_ADD_ENTITY, RS_Any(entity)});
+        for (RIndex i = 0; i < world->entities.size(); i++) {
+            commands.push_back(
+                {RSE_WORLD_COMMAND_ADD_ENTITY, RS_Any(world->entities.getVariant(i))}
+            );
         }
-        for (auto &record : world->records) {
-            commands.push_back({RSE_WORLD_COMMAND_ADD_RECORD, RS_Any(record)});
+        for (RIndex i = 0; i < world->records.size(); i++) {
+            commands.push_back(
+                {RSE_WORLD_COMMAND_ADD_RECORD, RS_Any(world->records.getVariant(i))}
+            );
         }
-        for (auto &signal : world->signals) {
-            commands.push_back({RSE_WORLD_COMMAND_ADD_SIGNAL, RS_Any(signal)});
+        for (RIndex i = 0; i < world->signals.size(); i++) {
+            commands.push_back(
+                {RSE_WORLD_COMMAND_ADD_SIGNAL, RS_Any(world->signals.getVariant(i))}
+            );
         }
         if (world->simulation->runtime.is_save_record) {
-            for (auto &recorder : world->recorders) {
-                commands.push_back({RSE_WORLD_COMMAND_ADD_RECORDER, RS_Any(recorder)});
+            for (RIndex i = 0; i < world->recorders.size(); i++) {
+                commands.push_back(
+                    {RSE_WORLD_COMMAND_ADD_RECORDER, RS_Any(world->recorders.getVariant(i))}
+                );
             }
         }
-        for (auto &controller : world->controllers) {
-            commands.push_back({RSE_WORLD_COMMAND_ADD_CONTROLLER, RS_Any(controller)});
+        for (RIndex i = 0; i < world->controllers.size(); i++) {
+            commands.push_back(
+                {RSE_WORLD_COMMAND_ADD_CONTROLLER, RS_Any(world->controllers.getVariant(i))}
+            );
         }
     }
     SubmittedTransaction loaded =
@@ -406,31 +420,31 @@ rsc::RSC_World RS_WorldSupervisor::getWorldRSC(const std::string &user_name) {
     const RS_WorldCharacterizationNames names = _database->getObjectNames();
     for (const auto &name : names.resources) {
         RS_Any found = _getCharacterization({RSE_WORLD_RSC_RESOURCE, name});
-        if (found) world.resources.emplace_back(found.as<RSC_ResourceVariant>());
+        if (found) world.resources.push_back(found.as<RSC_ResourceVariant>());
     }
     for (const auto &name : names.essences) {
         RS_Any found = _getCharacterization({RSE_WORLD_RSC_ESSENCE, name});
-        if (found) world.essences.emplace_back(found.as<RSC_EssenceVariant>());
+        if (found) world.essences.push_back(found.as<RSC_EssenceVariant>());
     }
     for (const auto &name : names.entities) {
         RS_Any found = _getCharacterization({RSE_WORLD_RSC_ENTITY, name});
-        if (found) world.entities.emplace_back(found.as<RSC_EntityVariant>());
+        if (found) world.entities.push_back(found.as<RSC_EntityVariant>());
     }
     for (const auto &name : names.records) {
         RS_Any found = _getCharacterization({RSE_WORLD_RSC_RECORD, name});
-        if (found) world.records.emplace_back(found.as<RSC_RecordVariant>());
+        if (found) world.records.push_back(found.as<RSC_RecordVariant>());
     }
     for (const auto &name : names.signals) {
         RS_Any found = _getCharacterization({RSE_WORLD_RSC_SIGNAL, name});
-        if (found) world.signals.emplace_back(found.as<RSC_SignalVariant>());
+        if (found) world.signals.push_back(found.as<RSC_SignalVariant>());
     }
     for (const auto &name : names.recorders) {
         RS_Any found = _getCharacterization({RSE_WORLD_RSC_RECORDER, name});
-        if (found) world.recorders.emplace_back(found.as<RSC_RecorderVariant>());
+        if (found) world.recorders.push_back(found.as<RSC_RecorderVariant>());
     }
     for (const auto &name : names.controllers) {
         RS_Any found = _getCharacterization({RSE_WORLD_RSC_CONTROLLER, name});
-        if (found) world.controllers.emplace_back(found.as<RSC_ControllerVariant>());
+        if (found) world.controllers.push_back(found.as<RSC_ControllerVariant>());
     }
     return world;
 }

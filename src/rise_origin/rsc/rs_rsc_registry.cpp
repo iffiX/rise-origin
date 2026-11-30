@@ -32,7 +32,7 @@ RSC_Base::RSCRef<RSC_Base>
 RS_RSCRegistry::_make(std::string_view type, const RS_RSCFileTreeReader &data) const {
     auto it = _read_map.find(std::string(type));
     if (it == _read_map.end()) {
-        RS_THROW(RS_InvalidCharacterizationException(
+        RS_THROW(RS_SerializationException(
             "Type {} is not one of the RSCs that can be read on their own. A part of a larger RSC "
             "is read with the one that holds it.",
             type

@@ -4,8 +4,8 @@
 #ifndef RS_BOUND3D_H
 #define RS_BOUND3D_H
 
-#include "rise_origin/utils/rs_def.h"
 #include "rise_origin/utils/math/rs_vec.h"
+#include "rise_origin/utils/rs_def.h"
 
 namespace rise {
 
