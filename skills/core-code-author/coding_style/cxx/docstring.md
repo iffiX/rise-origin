@@ -35,6 +35,8 @@ class RS_ControllerPacker;
 - Every member you add, method or notable field, gets the three-line `@brief` block. Not a
   single-line `/** @brief ... */`, not a bare `//` comment.
 - One plain sentence saying what it does. Cut every clause after the noun or the verb phrase.
+- The brief names the thing it sits on. A class or struct brief starts with what the thing is, a
+  method brief starts with its verb, a field brief is the noun the field stores.
 - The prose brief stays within 5 lines. Structured lines such as `@details`, `@return`,
   `@throws` and `@tparam` are not counted.
 - Add `@details`, `@return`, `@throws` or `@tparam` only when they carry something the brief
@@ -63,6 +65,33 @@ RS_WorldTorqueSignal getControllerSignal(RS_DeviceLocation target);
 Siblings read the same way word for word where they do the same kind of thing: "Commit the
 built signal to the kernel context." next to "Decommit the signal from the kernel context."
 next to "Retire the signal's name and structure reference."
+
+## The brief names the thing it sits on
+
+A reader who covers the declaration must still be able to say what kind of thing is declared.
+
+```cpp
+// BAD, the brief names what the class contains and never says what the class is
+/**
+ * @brief Values posted by any thread, kept in the order they arrive until a thread takes them.
+ */
+template <typename Value>
+class RS_Mailbox;
+
+// GOOD
+/**
+ * @brief A mailbox that any thread posts values into. A thread takes them out in the order they
+ *        arrived.
+ */
+template <typename Value>
+class RS_Mailbox;
+```
+
+| The brief sits on | It starts with | Example |
+| --- | --- | --- |
+| A class or a struct | What the thing is | `A task queue owning one thread.` |
+| A method | Its verb. The method is the subject. | `Commit the built signal to the kernel context.` |
+| A field | The noun it stores | `Stage the transaction is in.` |
 
 ## When `@details` earns its place
 

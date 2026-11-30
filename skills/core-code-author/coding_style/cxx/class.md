@@ -45,7 +45,7 @@ class RS_KernelTorqueManager {
 - A device compute function is an `RSCF_` class with one static `run`.
 - Kernel data is allocated in `_initKernelData()` and given back in `_freeKernelData()`,
   guarded by one `_is_kernel_data_inited` flag.
-- Every data manager implements all four lifecycle verbs.
+- Every data manager implements all five lifecycle verbs.
 
 ## The `RSC_` class member set and order
 
@@ -178,20 +178,26 @@ void RS_KernelTorqueManager::decommit() {
 }
 ```
 
-## The four lifecycle verbs
+## The five lifecycle verbs
 
-`RS_KernelDataManager` declares four pure virtual verbs and every data manager implements
-all four, in this order.
+`RS_KernelDataManager` declares five verbs and every data manager implements all five, in
+this order.
 
 | Verb | What it does |
 | --- | --- |
+| `build` | generate the built form and allocate its buffers, reading and writing this manager only |
 | `commit` | put the built form into the kernel context |
 | `decommit` | take the built form out of the kernel context |
 | `retire` | give back every name and every reference, leaving the context untouched |
 | `unretire` | take back what `retire` gave up |
 
-A new manager overrides all four in that order and mirrors the closest existing manager line
+A new manager overrides all five in that order and mirrors the closest existing manager line
 for line.
+
+The constructor and `build` split one rule. What reaches outside the manager stays in the
+constructor: registering the name and the id, taking a reference, reading a manager it depends
+on. What reads and writes this manager only goes into `build`, which the kernel manager may run
+on another thread. Both may throw; nothing after `build` does.
 
 ## The four component verbs
 

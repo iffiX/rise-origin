@@ -83,6 +83,44 @@ out.
 
 Each shape below makes a comment slow to read. The fix keeps every fact.
 
+### A comment names the thing it sits on, and a sentence has a subject
+
+A noun phrase names the class, the member or the block right under it. It never names what that
+thing contains, and it never leaves the reader to work out what is described. A full sentence
+states its subject.
+
+```cpp
+// BAD, the brief names what the class contains and never says what the class is
+/**
+ * @brief Values posted by any thread, kept in the order they arrive until a thread takes them.
+ */
+template <typename Value>
+class RS_Mailbox;
+
+// GOOD
+/**
+ * @brief A mailbox that any thread posts values into. A thread takes them out in the order they
+ *        arrived.
+ */
+template <typename Value>
+class RS_Mailbox;
+
+/// Where the transaction stands.      // BAD, no noun for the member
+/// Stage the transaction is in.       // GOOD
+```
+
+What the comment starts with depends on what it sits on.
+
+| It sits on | It starts with | Example |
+| --- | --- | --- |
+| A class or a struct | What the thing is | `A mailbox that any thread posts values into.` |
+| A method or a function | Its verb. The method is the subject. | `Put a value in and wake a waiting thread.` |
+| A member or a variable | The noun it stores | `Values waiting to be taken, oldest first.` |
+| A statement inside a body | A full sentence with its subject, or an imperative | `Stop the engine before the GIL is destroyed.` |
+
+The test: cover the code under the comment. If a reader cannot say what kind of thing is declared
+there, the comment has no subject.
+
 ### The subject is a thing in the code, and the verb is what it does
 
 Write `stores`, `returns`, `locks`, `owns`, `waits for`. Banned: `knows`, `answers`, `says`,

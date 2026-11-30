@@ -46,7 +46,7 @@ languages is written out in full on both sides.
 | --- | --- |
 | [coding_style/cxx/naming.md](coding_style/cxx/naming.md) | Verb prefixes, `is` and `has` bools, noun last, plural containers, the `RS_` `RSE_` `R` `RSC_` `RSCF_` `RSPY_` families, the house patterns already in core, file names. |
 | [coding_style/cxx/layout.md](coding_style/cxx/layout.md) | Organization first. Where a file goes, the file top and include order, what `.clang-format` settles, members before methods, banner shapes, definition order, no `.bak` overwrite, no tiny helpers, no `std::function` parameters. |
-| [coding_style/cxx/class.md](coding_style/cxx/class.md) | The `RSC_` member set, the getter shape, const references versus a stored back pointer, `RS_ENUM`, the CUDA qualifier macros, the `RSCF_` compute function, manager init and teardown, the four lifecycle verbs. |
+| [coding_style/cxx/class.md](coding_style/cxx/class.md) | The `RSC_` member set, the getter shape, const references versus a stored back pointer, `RS_ENUM`, the CUDA qualifier macros, the `RSCF_` compute function, manager init and teardown, the five lifecycle verbs. |
 | [coding_style/cxx/docstring.md](coding_style/cxx/docstring.md) | The Doxygen `@brief` block on every member, when `@details` earns its place, the 5-line brief limit, no all-caps, no "ours". |
 | [coding_style/cxx/type_and_exception.md](coding_style/cxx/type_and_exception.md) | `RBigSize` for every byte value, the one exception table, and how to choose a kind. |
 

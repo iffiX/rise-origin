@@ -36,14 +36,15 @@ one place.
 
 The split, and who throws:
 
-- **Prepare** is the sub manager's constructor. It resolves references, checks limits and geometry,
-  takes its gid registrations and allocates its buffers, all before the context is touched. A sub
-  manager throws only here, `RS_InvalidCharacterizationException` for a bad characterization and
-  `RS_ExecutionException` for a host job that will not finish.
+- **Prepare** is the sub manager's constructor and its `build`. The constructor resolves references
+  and takes its gid registrations. `build` checks limits and geometry and allocates the buffers. Both
+  run before the context is touched, and a sub manager throws only there,
+  `RS_InvalidCharacterizationException` for a bad characterization and `RS_ExecutionException` for a
+  host job that will not finish.
 - **Commit** is what runs inside the kernel data critical zone, where the built form reaches the
   context. A built sub manager never throws: commit, decommit, reference, dereference and every
-  getter either do the work or log, because they run on the sync thread, on the executor thread and
-  in destructors, where a throw ends the process.
+  getter either do the work or log, because they run on the stepping thread and in destructors,
+  where a throw ends the process.
 - A registration or a shared manager's reference object (`RS_KernelGidRegistration`,
   `RS_KernelMaterialReference`) throws in its constructor, because it is built during another
   manager's prepare. Releasing one never throws.

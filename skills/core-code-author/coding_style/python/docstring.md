@@ -45,6 +45,27 @@ def get_bounds(self, node=None, rotation=None) -> AABB:
 - No all-caps emphasis words. Plain sentence case, identifiers and real acronyms excepted.
 - Never write the standalone word "ours".
 - Use the shortest sentence that names the mechanism, the same rule as a comment.
+- The first line names the thing it sits on. A class docstring starts with what the thing is, a
+  method docstring starts with its verb.
+
+## The first line names the thing it sits on
+
+A reader who covers the `class` or `def` line must still be able to say what kind of thing is
+declared.
+
+```python
+# BAD, names what the class contains and never says what the class is
+class Mailbox:
+    """Values posted by any thread, kept in the order they arrive."""
+
+# GOOD
+class Mailbox:
+    """A mailbox that any thread posts values into, taken out in the order they arrived."""
+
+# GOOD, a method starts with its verb
+def get_bounds(self) -> AABB:
+    """Return cover bounds in this draft's frame."""
+```
 
 ## Where the parameters are documented
 

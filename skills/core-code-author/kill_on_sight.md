@@ -10,6 +10,10 @@ touched for another reason. Each line names the document that explains it.
   thing and stops. Also: a parenthetical aside, an `e.g.` list, a `so that ...`
   tail on a sentence that already said the thing.
   ([coding_style/comment.md](coding_style/comment.md))
+- **A comment with no subject.** A brief that names what a class contains and never says what
+  the class is, or a member comment with no noun for the member. Cover the code: if the comment
+  alone does not say what kind of thing is declared, rewrite it.
+  ([coding_style/comment.md](coding_style/comment.md))
 - **A vague noun standing in for the real one.** `what the world was
   characterized from` where `RSC objects` was meant. Short by hiding is worse
   than long. ([coding_style/comment.md](coding_style/comment.md))

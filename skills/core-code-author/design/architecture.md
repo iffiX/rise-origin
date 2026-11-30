@@ -117,12 +117,13 @@ utils  <-  device  <-  logic  <-  core internals
   kernel manager and the io manager only through `RS_WorldTransactionParticipant` and their reads.
   Every handle passes the call down to its user.
 - The kernel manager and the io manager are peers. Neither includes the other, and neither waits on
-  the other: a participant waits only on its own locks and on the supervisor's decision. Cross
-  participant data, the records a recorder writes, goes through the coordinator as a batch that
-  owns its memory.
-- A reader holds one participant's command execution at a time, never two nested. A participant
-  holds its own command execution from prepare to the decision, and the decision waits for the
-  other participant's vote, so a reader pausing one while it holds the other closes a cycle.
+  the other: each runs its transactions in slices on the worker's stepping thread and never blocks
+  on the supervisor's decision. Cross participant data, the records a recorder writes, goes
+  through the coordinator as a batch that owns its memory.
+- The stepping thread is the only thread that reads or writes the kernel context and the committed
+  tables of the two participants, so the executor takes no guard. Every other thread hands its
+  work to a participant through an `RS_Mailbox`, and only a cancel or a stop takes the
+  participant's running transaction mutex.
 - No data class reaches back up into its owner, and no class touches another class's privates. A
   sub manager holding a bare `RS_KernelManager *` and calling its public methods is a dependency,
   not a reach into privates.
