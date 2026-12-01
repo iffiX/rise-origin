@@ -10,12 +10,15 @@ The tests walk what a component may do, in order:
 4. Writing under the full scope, which reaches everything.
 5. The three name views, which say what is there, what is writable, and what is held.
 6. Holding a name, which follows the command that succeeded.
+7. A world that has gone, where a session is refused and an unsubmitted command fails.
 
 A session is in-process, so a test costs a world rather than a socket. Every
 world is paced to the wall clock and holds a couple of voxels, so nothing drifts
 out of range while a test runs. Each test builds its own world inline; there are
 no shared fixtures by design, matching the other suites.
 """
+
+import threading
 
 import pytest
 
@@ -108,6 +111,34 @@ def test_a_taken_component_name_is_refused():
         engine.stop()
 
 
+def test_a_name_attached_from_many_threads_is_taken_once():
+    engine, session = _make_session("taken_once")
+    try:
+        thread_num = 8
+        barrier = threading.Barrier(thread_num)
+        outcomes = []
+
+        def attach_watcher():
+            barrier.wait()
+            try:
+                _add_component(session, "watcher")
+                outcomes.append("attached")
+            except rs.RS_DuplicateException:
+                outcomes.append("refused")
+
+        threads = [threading.Thread(target=attach_watcher) for _ in range(thread_num)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert outcomes.count("attached") == 1
+        assert outcomes.count("refused") == thread_num - 1
+        assert session.has_component("watcher") is True
+    finally:
+        engine.stop()
+
+
 def test_removing_a_component_detaches_it():
     engine, session = _make_session("detach")
     try:
@@ -123,6 +154,37 @@ def test_removing_an_unknown_component_raises():
     try:
         with pytest.raises(rs.RS_LogicException):
             session.remove_component("nobody")
+    finally:
+        engine.stop()
+
+
+def test_components_are_attached_and_removed_while_steps_run():
+    engine, session = _make_session("attach_under_steps")
+    try:
+        # A controller makes every control step reach the session, and the callback takes the GIL
+        # on each of them.
+        core = session.get_core_component()
+        core.get_handle().add_controller(rsc.controller.ControllerLocal("brain")).wait()
+        step_num = [0]
+        is_stepped = threading.Event()
+
+        def count_step(time, controllers):
+            step_num[0] += 1
+            is_stepped.set()
+
+        core.set_callback(count_step)
+        assert is_stepped.wait(10.0)
+
+        for i in range(50):
+            _add_component(session, f"watcher{i}")
+            session.remove_component(f"watcher{i}")
+            assert session.has_component(f"watcher{i}") is False
+
+        # The steps still arrive after the last removal.
+        step_num_after_removal = step_num[0]
+        is_stepped.clear()
+        assert is_stepped.wait(10.0)
+        assert step_num[0] > step_num_after_removal
     finally:
         engine.stop()
 
@@ -409,3 +471,31 @@ def test_a_name_another_component_removed_is_no_longer_held():
         assert list(owner.get_owned_characterization_names().entities) == []
     finally:
         engine.stop()
+
+
+# ---------------------------------------------------------------------------
+# 7. A world that has gone
+# ---------------------------------------------------------------------------
+
+
+def test_a_session_over_a_stopped_world_is_refused():
+    engine = rs.RiseOrigin("cpu")
+    handle, callback = engine.hello(_make_world("stopped"))
+    handle.wait_for_running()
+    engine.stop()
+    with pytest.raises(rs.RS_CommunicationException):
+        rs.RS_WorldSession(handle, callback)
+
+
+def test_a_command_never_submitted_fails_when_the_world_stops():
+    engine, session = _make_session("unsubmitted")
+    handle = _add_component(session, "watcher")
+
+    # The transaction is never closed, so the command never reaches the world.
+    handle.begin_modification_transaction()
+    task = handle.add_entity(_make_voxel("mine", 0.05))
+    engine.stop()
+
+    task.wait()
+    assert task.state() == rs.RSE_WORLD_TASK_FAIL
+    assert task.get().value.error == "world has terminated"

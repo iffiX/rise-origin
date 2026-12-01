@@ -69,7 +69,8 @@ class RS_WorldSession {
      * @brief Attach a component under its name, giving it its own access.
      * @details The scope decides the component's power over the world. OWNED is the default
      * sandbox; FULL grants read and write over the whole world. Choosing it here is the permission
-     * decision.
+     * decision. One attach runs at a time. A step locks the attached components, so a call from
+     * inside a step deadlocks.
      * @throws RS_InvalidArgumentException if the name is empty, begins with a digit, or carries
      *         anything outside a-z, A-Z, 0-9 and _.
      * @throws RS_DuplicateException if the name is the session's own or is already attached.
@@ -81,6 +82,8 @@ class RS_WorldSession {
 
     /**
      * @brief Detach the named component and forget what it owned.
+     * @details The component gets no step after this returns. A step locks the attached
+     * components, so a call from inside a step deadlocks.
      * @throws RS_NotFoundException if no component is attached under the name.
      */
     void removeComponent(const std::string &name);
@@ -187,6 +190,12 @@ class RS_WorldSession {
 
     /// Whether the components were detached, so run and the destructor cannot detach twice.
     bool _is_detached = false;
+
+    /// Guards the attached components and the detached flag. A step locks it from start to end.
+    mutable std::mutex _component_mutex;
+
+    /// Held for a whole attach, so two components of one name cannot both be attached.
+    std::mutex _attach_mutex;
 
     /// Guards the change queue and the stop flag.
     std::mutex _pending_mutex;

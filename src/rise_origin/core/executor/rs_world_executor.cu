@@ -402,7 +402,7 @@ RFloat RS_WorldExecutor::_runDtUpdate(bool &is_dt_normal) {
 }
 
 void RS_WorldExecutor::_probeFaults(std::vector<RS_WorldFault> &faults) {
-    // Structures at fault, maps (structure gid -> reason string).
+    // Structures at fault, maps (structure wid -> reason string).
     std::unordered_map<RIndex, std::string> offenders;
 
     _runWithKernel([&](auto *k_ptr, auto *p_ptr, auto, bool) {
@@ -419,22 +419,22 @@ void RS_WorldExecutor::_probeFaults(std::vector<RS_WorldFault> &faults) {
         std::vector<RIndex> voxel_active_ids;
         std::vector<RSize> link_active_sizes;
         std::vector<RIndex> link_active_ids;
-        for (auto [size, gid, is_active] :
+        for (auto [size, wid, is_active] :
              zip(ctx.host_data->structure_voxel_layout.getSegmentSizes(),
                  ctx.host_data->structure_voxel_layout.getSegmentIds(),
                  ctx.host_data->structure_voxel_layout.getSegmentIsActive())) {
             if (is_active && size > 0) {
                 voxel_active_sizes.push_back(size);
-                voxel_active_ids.push_back(gid);
+                voxel_active_ids.push_back(wid);
             }
         }
-        for (auto [size, gid, is_active] :
+        for (auto [size, wid, is_active] :
              zip(ctx.host_data->structure_link_layout.getSegmentSizes(),
                  ctx.host_data->structure_link_layout.getSegmentIds(),
                  ctx.host_data->structure_link_layout.getSegmentIsActive())) {
             if (is_active && size > 0) {
                 link_active_sizes.push_back(size);
-                link_active_ids.push_back(gid);
+                link_active_ids.push_back(wid);
             }
         }
 
@@ -526,15 +526,15 @@ void RS_WorldExecutor::_probeFaults(std::vector<RS_WorldFault> &faults) {
             );
             for (RSize seg = 0; seg < result.size(); ++seg) {
                 RBound3f bound = result[seg];
-                RIndex gid = voxel_active_ids[seg];
-                bool is_dynamic = dynamic_wids.count(gid) > 0;
+                RIndex wid = voxel_active_ids[seg];
+                bool is_dynamic = dynamic_wids.count(wid) > 0;
                 RFloat range = is_dynamic ? RFloat(RS_WORLD_MAX_DYNAMIC_RANGE)
                                           : RFloat(RS_WORLD_MAX_STATIC_RANGE);
                 RBound3f world_box(-range, -range, -range, range, range, range);
                 if (voxel_active_sizes[seg] > 0 && bound.isValid() &&
                     !world_box.isContaining(bound))
                     offenders.emplace(
-                        gid,
+                        wid,
                         format(
                             "out of {} world range +/-{} m min ({}, {}, {}) max ({}, {}, {})",
                             is_dynamic ? "dynamic" : "static",
@@ -551,11 +551,11 @@ void RS_WorldExecutor::_probeFaults(std::vector<RS_WorldFault> &faults) {
         }
     });
 
-    for (auto &[gid, reason] : offenders) {
-        RS_LOG(_logger, warn, "Found invalid structure with gid: {}, reason: {}", gid, reason);
+    for (auto &[wid, reason] : offenders) {
+        RS_LOG(_logger, warn, "Found invalid structure with wid: {}, reason: {}", wid, reason);
         faults.push_back(
             {RSE_WORLD_FAULT_STRUCTURE_INVALID,
-             {RSE_WORLD_RSC_ENTITY, _kernel_manager->findEntityName(gid)},
+             {RSE_WORLD_RSC_ENTITY, _kernel_manager->findEntityName(wid)},
              reason}
         );
     }

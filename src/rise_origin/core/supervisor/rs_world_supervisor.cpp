@@ -956,12 +956,18 @@ RS_WorldSupervisor::SubmittedTransaction RS_WorldSupervisor::_prepareTransaction
 }
 
 void RS_WorldSupervisor::_assignTransactionCommandGids(SubmittedTransaction &transaction) {
+    // Gid of every name an earlier command of this transaction adds. The database lists such a
+    // name only once the transaction is decided.
+    std::map<RS_WorldCharacterizationName, RGid> added_gids;
     for (SubmittedCommand &command : transaction.commands) {
         const RSE_WorldCommandType type = command.command.type;
         if (type == RSE_WORLD_COMMAND_UPDATE_RESOURCE || type == RSE_WORLD_COMMAND_UPDATE_ESSENCE) {
-            command.command.gid = _database->findObjectGID(command.name);
+            auto added = added_gids.find(command.name);
+            command.command.gid =
+                added != added_gids.end() ? added->second : _database->findObjectGID(command.name);
         } else if (_isAddCommand(type)) {
             command.command.gid = RS_MODULE_SYNC(_id_generator, getNext);
+            added_gids[command.name] = command.command.gid;
         }
     }
 }

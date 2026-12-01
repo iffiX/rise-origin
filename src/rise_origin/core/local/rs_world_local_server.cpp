@@ -45,9 +45,17 @@ void RS_WorldLocalServer::stop() {
 }
 
 void RS_WorldLocalServer::free() {
+    // A task still pending is finished as failed. A promise destroyed without a value makes its
+    // task throw.
+    std::unordered_map<RBigIndex, std::vector<std::promise<RS_WorldTaskData>>> pending_promises;
     {
         std::lock_guard lock(_pending_promise_mutex);
-        _pending_promises.clear();
+        pending_promises.swap(_pending_promises);
+    }
+    for (auto &entry : pending_promises) {
+        for (auto &promise : entry.second) {
+            promise.set_value(RS_WorldTaskDataFailed{"world has terminated"});
+        }
     }
     _handle.reset();
     _callback.reset();

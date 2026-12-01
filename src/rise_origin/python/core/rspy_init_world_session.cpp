@@ -19,7 +19,15 @@ void initRSPYWorldSession(nb::module_ &m) {
     )
         .def(
             nb::new_([](RSPY_WorldHandle &handle, RSPY_WorldCallback &callback) {
-                return std::make_unique<RS_WorldSession>(handle.handle, callback.callback);
+                // The session is destroyed with the GIL released. Its destructor waits for a
+                // running step, and a step calls Python callbacks.
+                return std::shared_ptr<RS_WorldSession>(
+                    new RS_WorldSession(handle.handle, callback.callback),
+                    [](RS_WorldSession *session) {
+                        nb::gil_scoped_release release;
+                        delete session;
+                    }
+                );
             }),
             nb::arg("handle"),
             nb::arg("callback"),
@@ -31,6 +39,7 @@ void initRSPYWorldSession(nb::module_ &m) {
             "has_component",
             &RS_WorldSession::hasComponent,
             nb::arg("name"),
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Whether a component is registered under the given name.
         )doc"
@@ -40,10 +49,11 @@ void initRSPYWorldSession(nb::module_ &m) {
             &RS_WorldSession::addComponent,
             nb::arg("component"),
             nb::arg("scope") = RSE_WORLD_SESSION_SCOPE_OWNED,
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Attach a component under its own name, giving it its own scoped access. The scope
             decides the component's power over the world: OWNED is the default sandbox, FULL grants
-            read and write over the whole world.
+            read and write over the whole world. Never call it from a step callback.
 
             Args:
                 component: The component to attach.
@@ -59,8 +69,10 @@ void initRSPYWorldSession(nb::module_ &m) {
             "remove_component",
             &RS_WorldSession::removeComponent,
             nb::arg("name"),
+            nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
-            Detach and remove the named component.
+            Detach and remove the named component. The component gets no step after this returns.
+            Never call it from a step callback.
 
             Args:
                 name: The name the component was attached under.

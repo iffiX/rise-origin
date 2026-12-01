@@ -271,7 +271,7 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
      * Executor methods
      *****************************************************************/
     /**
-     * @brief Gids of every structure that can move a voxel, rebuilt only when the structure set
+     * @brief Wids of every structure that can move a voxel, rebuilt only when the structure set
      * changes. The sentinel reads it to pick each structure's world range.
      */
     const std::unordered_set<RIndex> &getDynamicStructureWids();

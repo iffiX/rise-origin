@@ -422,6 +422,30 @@ def test_a_transaction_with_a_material_and_an_entity_lands_both():
         engine.stop()
 
 
+def test_a_transaction_updates_an_essence_it_adds():
+    engine, handle = _make_handle("transaction_update")
+    try:
+        handle.begin_modification_transaction()
+        added = handle.add_essence(rs.RSC_EssenceVariant(rsc.essence.Material("m2")))
+        updated = handle.update_essence(
+            "m2", rs.RSC_EssenceVariant(rsc.essence.Material("m2"))
+        )
+        handle.end_modification_transaction()
+
+        added.wait()
+        updated.wait()
+        assert added.state() == rs.RSE_WORLD_TASK_SUCCESS
+        assert updated.state() == rs.RSE_WORLD_TASK_SUCCESS
+
+        # The update takes the gid the add of the same transaction drew.
+        gid = handle.find_essence_gid("m2")
+        assert gid != rs.RS_NULL_GID
+        assert added.get().value.gid == gid
+        assert updated.get().value.gid == gid
+    finally:
+        engine.stop()
+
+
 def test_a_transaction_can_be_opened_again():
     engine, handle = _make_handle("transaction_twice")
     try:
@@ -489,6 +513,19 @@ def test_a_task_carries_what_it_created():
         assert task.get().value.gid == handle.find_entity_gid("added")
     finally:
         engine.stop()
+
+
+def test_a_task_never_submitted_fails_when_the_world_stops():
+    engine, handle = _make_handle("task_unsubmitted")
+
+    # The transaction is never closed, so the command never reaches the world.
+    handle.begin_modification_transaction()
+    task = handle.add_entity(_make_voxel("added", 0.05))
+    engine.stop()
+
+    assert task.is_finished() is True
+    assert task.state() == rs.RSE_WORLD_TASK_FAIL
+    assert task.get().value.error == "world has terminated"
 
 
 def test_a_task_waited_with_a_deadline_finishes():

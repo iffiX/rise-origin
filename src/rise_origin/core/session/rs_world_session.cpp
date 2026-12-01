@@ -26,9 +26,12 @@ RS_WorldSession::RS_WorldSession(
       _callback(std::move(callback)),
       _session_path(std::move(session_path)),
       _database(std::make_unique<RS_WorldSessionDatabase>()) {
-    _monitor_thread = std::thread([this]() { _monitorThreadFunc(); });
     _loadDatabase();
     _core_component = _makeCoreComponent();
+
+    // The monitor thread starts after everything above that throws. An exception leaving this
+    // constructor with the thread running ends the process.
+    _monitor_thread = std::thread([this]() { _monitorThreadFunc(); });
 
     // The callback is taken last, since a step can arrive the moment it is, and it runs over what
     // is built above.
@@ -51,6 +54,7 @@ RS_WorldSession::~RS_WorldSession() {
 }
 
 bool RS_WorldSession::hasComponent(const std::string &name) const {
+    std::lock_guard lock(_component_mutex);
     return _components.count(name) != 0;
 }
 
@@ -65,20 +69,29 @@ void RS_WorldSession::addComponent(
             "'{}' is the session's own component name and cannot be taken", name
         ));
     }
+    std::lock_guard attach_lock(_attach_mutex);
     if (hasComponent(name)) {
         RS_THROW(RS_DuplicateException("Session component '{}' is already attached", name));
     }
+    // onAttach runs with the component mutex unlocked. It waits for a world task, the task
+    // finishes only when the world steps, and a step locks the mutex.
     component->onAttach(_makeAccess(scope, name));
+    std::lock_guard lock(_component_mutex);
     _components.emplace(name, std::move(component));
 }
 
 void RS_WorldSession::removeComponent(const std::string &name) {
-    auto found = _components.find(name);
-    if (found == _components.end()) {
-        RS_THROW(RS_NotFoundException("Session component '{}' not found", name));
+    std::shared_ptr<RS_WorldSessionComponent> component;
+    {
+        std::lock_guard lock(_component_mutex);
+        auto found = _components.find(name);
+        if (found == _components.end()) {
+            RS_THROW(RS_NotFoundException("Session component '{}' not found", name));
+        }
+        component = std::move(found->second);
+        _components.erase(found);
     }
-    found->second->onDetach();
-    _components.erase(found);
+    component->onDetach();
     _database->dropComponent(name);
 }
 
@@ -274,14 +287,22 @@ std::shared_ptr<RS_WorldSessionComponentGeneric> RS_WorldSession::_makeCoreCompo
 }
 
 void RS_WorldSession::_detachComponents() {
-    // Idempotent so run() and the destructor can both call it without detaching twice.
-    if (_is_detached) return;
-    _is_detached = true;
+    std::vector<std::shared_ptr<RS_WorldSessionComponent>> components;
+    {
+        std::lock_guard lock(_component_mutex);
+        // Idempotent so run() and the destructor can both call it without detaching twice.
+        if (_is_detached) return;
+        _is_detached = true;
+        for (auto &entry : _components) components.push_back(entry.second);
+    }
     _core_component->onDetach();
-    for (auto &entry : _components) entry.second->onDetach();
+    for (auto &component : components) component->onDetach();
 }
 
 void RS_WorldSession::_onCallback(RBigFloat time, std::vector<RS_WorldController> controllers) {
+    // Locked for the whole step. A component gets no step once it is removed or detached.
+    std::lock_guard lock(_component_mutex);
+    if (_is_detached) return;
     _controllers = std::move(controllers);
 
     _core_component->onCallback(time, _pool);

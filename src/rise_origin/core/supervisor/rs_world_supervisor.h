@@ -571,8 +571,8 @@ class RS_WorldSupervisor : public RS_WorldModule<RS_WorldSupervisor> {
     _prepareTransaction(const std::string &user_name, RS_WorldTransaction &&transaction);
 
     /**
-     * @brief Draw a gid from the id generator for every add, and give every update the gid its
-     *        name already holds.
+     * @brief Draw a gid from the id generator for every add, and give every update the gid of its
+     *        name, from an earlier add of this transaction or from the database.
      * @throws RS_CommunicationException when the id generator is gone.
      */
     void _assignTransactionCommandGids(SubmittedTransaction &transaction);

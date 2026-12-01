@@ -99,18 +99,18 @@ void RS_KernelMaterialManager::commit() {
         _is_tables_dirty = false;
     }
 
-    for (RIndex gid : _dirty_vision_materials) {
-        auto slot_it = _vision_slots.find(gid);
+    for (RIndex wid : _dirty_vision_materials) {
+        auto slot_it = _vision_slots.find(wid);
         if (slot_it == _vision_slots.end()) continue;
-        const RSize uc = _material_use_count.count(gid) ? _material_use_count.at(gid) : 0;
+        const RSize uc = _material_use_count.count(wid) ? _material_use_count.at(wid) : 0;
         if (uc > 0) {
-            _initKernelVisionSlotData(gid);
+            _initKernelVisionSlotData(wid);
         } else {
             // A slot created by a reference that never reached a commit has no segment.
             if (slot_it->second.vision_material_base != RS_NULL_HANDLE) {
-                _freeKernelVisionSlotData(gid);
+                _freeKernelVisionSlotData(wid);
             }
-            _vision_slots.erase(gid);
+            _vision_slots.erase(wid);
         }
     }
     _dirty_vision_materials.clear();
