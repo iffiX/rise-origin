@@ -87,8 +87,8 @@ retry it while the logic layer stands as it is.
 - Per-file include pruning is the fix for that, and it is blocked by the `*_c.h` headers not being
   self-contained, as described under "Which way dependencies point".
 - Measured numbers worth reusing: an empty `.cu` including `rs_world_executor.h` costs 26.7 s,
-  adding `rs_world.h` costs 2.2 s more, adding all 22 logic compute headers costs 8.7 s more. So
-  the per-file fixed cost is about 37 s and everything above it is template instantiation.
+  adding all 22 logic compute headers costs 8.7 s more. So the per-file fixed cost is about 35 s
+  and everything above it is template instantiation.
 - Compile cost tracks how big each kernel is, not how many launches there are. `_updateVisionAndRay`
   has 17 launches and takes 183 s; `_runRigidbodyContactUpdate` has 28 and takes 55 s. Never
   estimate compile cost by counting `run<` calls.

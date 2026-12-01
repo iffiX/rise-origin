@@ -91,8 +91,8 @@ Record and signal classes have their own rules in their docstrings, and those wi
 If B is a smaller part of the public class A, name A `SomeTool` and B `SomeToolComponent`,
 and place B directly before A in the file. `VoxelBlockView` sitting next to `OccupancyIndex`
 shows no relation; it should read as `OccupancyIndexBlock`. Real pairs in this tree:
-`RS_KernelControllerBundle` before `RS_KernelManager`, `RS_WorldSupervisorTransaction` before
-`RS_WorldSupervisor`.
+`RS_KernelControllerBundle` before `RS_KernelManager`, `RS_WorldRecordBatchEntry` before
+`RS_WorldRecordBatch`.
 
 Prefer longer method names that say what the method does or returns. `check_point()` reads
 like "checkpoint" and hides that it returns the material sid at a world point.

@@ -43,7 +43,7 @@ Never both in one class.
 | Manages | Data, one kind of it | The verbs over that data |
 | Methods | `add`, `set`, `get`, `find`, `has`, `remove` | `attach`, `run`, `step`, `commit`, `create`, `compile` |
 | Reaches its owner | Never | Holds the tables |
-| Real ones | `RS_WorldSessionDatabase`, `RS_WorldUserDatabase`, `EditorMaterialRequireTable` | `RS_WorldSession`, `RS_KernelManager`, `Editor` |
+| Real ones | `RS_WorldSessionDatabase`, `RS_WorldSupervisorDatabase`, `EditorMaterialRequireTable` | `RS_WorldSession`, `RS_KernelManager`, `Editor` |
 
 `RS_WorldSessionDatabase` is the model. Its whole api is set, remove, find an owner, list one kind,
 read and write json. It runs nothing. `RS_WorldSession` does the running.
@@ -51,25 +51,16 @@ read and write json. It runs nothing. `RS_WorldSession` does the running.
 Dependencies point one way. A table never reaches up into its owner, and no class touches another
 class's privates.
 
-## Step 3, pick the root it nests under
+## Step 3, pick the concept it goes under
 
-There are four roots. Every other class is a component of one of them, by name and by location.
+A new class is a part of a larger concept that already exists. It carries that concept's name and
+sits in its directory. `RS_WorldSupervisorLockTable` is the lock table of `RS_WorldSupervisor`, so
+it has the supervisor's name in front and sits in `supervisor/`.
 
-| Root | What nests inside |
-| --- | --- |
-| `RiseOrigin` | The process entry. `hello(world)` starts a local world, `connect(url, ...)` attends a served one. |
-| `RS_World` | One running world: kernel manager, validator, message log, recorder table, controller table, user database. |
-| `RS_WorldSession` | The component world: pool, raw handle, callback, message broker, session database, components. |
-| `Editor` | The editing world: journal, realization cache, scene index, material tables, folder manager, access wall, root draft. |
-
-- A flat list of parallel nouns (Session, Draft, Cache, Contract, Manager) is refused. Name the root
-  that owns your class before you write it.
-- A new root has to be shown orthogonal to these four first.
+- A flat list of parallel nouns (Session, Draft, Cache, Contract, Manager) is refused. Name the
+  concept that owns your class before you write it.
 - Same rule for files. Do not flatten a package into many top-level files. The create layer groups
   into `data/`, `draft/`, `editor/`, `protocol/`, `algorithm/`, `modules/`, `utils/`.
-- A component of a public class carries the parent's name and sits directly before it:
-  `RS_KernelControllerBundle` before `RS_KernelManager`, `EditorJournalEntry` before
-  `EditorJournal`.
 
 ## Step 4, choose the members
 
