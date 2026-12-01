@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "rise_origin/core/common/rs_world_message_log.h"
 #include "rise_origin/core/common/rs_world_module.h"
 #include "rise_origin/core/rs_world_controller.h"
 #include "rise_origin/core/rs_world_handle.h"
@@ -69,12 +70,13 @@ class RS_WorldRemoteServer : public RS_WorldModule<RS_WorldRemoteServer> {
     void start(RS_WorldModuleWeakReference<RS_WorldSupervisor> supervisor);
 
     /**
-     * @brief Stops accepting, closes every connection, and ends every session.
+     * @brief Stops accepting, closes every connection, stops every session, and resets the
+     *        supervisor reference.
      */
     void stop();
 
     /**
-     * @brief Joins every thread, frees the sessions, and gives up the world.
+     * @brief Joins every thread, stops the queues, and frees the sessions.
      */
     void free();
 
@@ -166,7 +168,8 @@ class RS_WorldRemoteServer : public RS_WorldModule<RS_WorldRemoteServer> {
      * Delivery actions
      *****************************************************************/
     /**
-     * @brief Sends the messages to every client.
+     * @brief Appends the messages to this server's log, then sends every client the messages of
+     *        the log it has not been sent yet.
      */
     void deliverMessages(const std::vector<RS_WorldMessage> &messages);
 
@@ -228,6 +231,9 @@ class RS_WorldRemoteServer : public RS_WorldModule<RS_WorldRemoteServer> {
 
         /// Session this connection serves, empty until the client is admitted.
         std::shared_ptr<RS_WorldRemoteServerSession> session;
+
+        /// Index in the server's message log of the next message to send.
+        RBigIndex next_message_index = 0;
 
         /// Frame being read, its payload grown and reused. It carries no pack.
         IOFrame reading;
@@ -330,6 +336,9 @@ class RS_WorldRemoteServer : public RS_WorldModule<RS_WorldRemoteServer> {
     /// Waits for the world tasks the clients started, records the names, and answers them.
     std::unique_ptr<RS_ThreadQueue> _handle_world_task_queue;
 
+    /// The world's messages as delivered to this server, which every connection is sent from.
+    RS_WorldMessageLog _message_log;
+
     /// Connected clients, and the io loop each of them is served by.
     std::vector<SessionEntry> _sessions;
 
@@ -401,6 +410,11 @@ class RS_WorldRemoteServer : public RS_WorldModule<RS_WorldRemoteServer> {
         RBigIndex request_id,
         RS_Bytes payload
     );
+
+    /**
+     * @brief Queues every message of the server's log that the connection has not sent yet.
+     */
+    void _ioQueueMessages(const std::shared_ptr<IOConnection> &io_connection);
 
     /**
      * @brief Closes the socket and stops the session it served.
@@ -504,7 +518,8 @@ class RS_WorldRemoteServer : public RS_WorldModule<RS_WorldRemoteServer> {
     void _sessionStop(RBigIndex session_id);
 
     /**
-     * @brief Freezes what the account holds, frees the session, then takes it out of the list.
+     * @brief Frees the session, then takes it out of the list. The session releases its user in
+     *        free.
      */
     void _sessionFree(const std::shared_ptr<RS_WorldRemoteServerSession> &session);
 

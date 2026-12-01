@@ -91,13 +91,13 @@ class RS_WorldRemoteServerSession {
     );
 
     /**
-     * @brief Releases the user, closes the log, marks the session gone and wakes the step waiting
-     *        on it.
+     * @brief Closes the log, marks the session gone and wakes the step waiting on it.
      */
     void stop();
 
     /**
-     * @brief Waits for the tasks still running, then gives up the buffers and the tasks.
+     * @brief Waits for the tasks still running, frees the buffers, fails the pending tasks and
+     *        releases the user.
      */
     void free();
 

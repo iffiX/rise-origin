@@ -270,6 +270,34 @@ def test_connection_mirrors_the_world_state():
         server.stop()
 
 
+def test_a_client_joining_late_reads_a_long_log():
+    port = 6001
+    server = rs.RiseOrigin("cpu")
+    server_handle, _ = server.hello(
+        _make_world("long_log", port, [_account("watcher", "secret")])
+    )
+    try:
+        # Every refused add posts one message. Together the messages are larger than a hello may
+        # be, so they reach the client outside it.
+        message_num = 100
+        long_name = "far_" + "x" * 800
+        for _ in range(message_num):
+            server_handle.add_entity(_make_voxel(long_name, 1500.0)).wait()
+        assert len(server_handle.get_messages_matching()) == message_num
+
+        client = rs.RiseOrigin("cpu")
+        handle, _ = client.connect(URL.format(port), "watcher", "secret")
+        try:
+            # The messages follow the hello, so they arrive after connect has returned.
+            assert _waitFor(lambda: len(handle.get_messages_matching()) == message_num)
+            messages = handle.get_messages_matching()
+            assert all(long_name in message.text for message in messages)
+        finally:
+            client.stop()
+    finally:
+        server.stop()
+
+
 def test_connection_finds_an_entity_by_name_and_gid():
     port = 5936
     server = rs.RiseOrigin("cpu")
@@ -822,6 +850,26 @@ def test_a_client_owning_nothing_is_still_stepped():
         server.stop()
 
 
+def test_a_client_stays_in_step_when_a_record_changes_size():
+    port = 6002
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("resized", port, [_account("watcher", "secret")]))
+    try:
+        client = rs.RiseOrigin("cpu")
+        handle, callback = client.connect(URL.format(port), "watcher", "secret")
+        try:
+            # The cube falls into the sphere around the origin and out of it again, so the
+            # region's record grows by one structure and then shrinks back.
+            _make_controller(handle, "brain")
+            stepped = []
+            callback.set_callback(lambda time, controllers: stepped.append(time))
+            assert _waitFor(lambda: len(stepped) > 0 and stepped[-1] > 0.4)
+        finally:
+            client.stop()
+    finally:
+        server.stop()
+
+
 def test_a_paused_world_still_steps_its_clients():
     port = 5948
     server = rs.RiseOrigin("cpu")
@@ -947,6 +995,27 @@ def test_a_transaction_past_its_size_refuses_the_next_call():
             handle.end_modification_transaction()
             handle.add_entity(_make_voxel("after_end", 0.3)).wait()
             assert handle.find_entity_gid("after_end") != rs.RS_NULL_GID
+        finally:
+            client.stop()
+    finally:
+        server.stop()
+
+
+def test_a_begin_inside_a_transaction_keeps_what_it_holds():
+    port = 6003
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("begin_twice", port, [_account("watcher", "secret")]))
+    try:
+        client = rs.RiseOrigin("cpu")
+        handle, _ = client.connect(URL.format(port), "watcher", "secret")
+        try:
+            handle.begin_modification_transaction()
+            added = handle.add_entity(_make_voxel("held", 0.1))
+            handle.begin_modification_transaction()
+            handle.end_modification_transaction()
+
+            assert added.wait_for(5.0) == rs.RSE_WORLD_TASK_SUCCESS
+            assert handle.find_entity_gid("held") != rs.RS_NULL_GID
         finally:
             client.stop()
     finally:
@@ -1353,6 +1422,32 @@ def test_a_find_by_name_raises_what_the_handle_raised():
 
             # The world is still there, so a name it does carry answers as it does locally.
             assert handle.find_entity("cube") is not None
+        finally:
+            client.stop()
+    finally:
+        server.stop()
+
+
+def test_a_refusal_inside_a_transaction_names_what_was_asked():
+    port = 6004
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("named", port, [_account("watcher", "secret")]))
+    try:
+        client = rs.RiseOrigin("cpu")
+        handle, _ = client.connect(URL.format(port), "watcher", "secret")
+        try:
+            handle.add_entity(_make_voxel("going", 0.1)).wait()
+            going = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "going")
+
+            # A name the open transaction is changing reads as not there, and the refusal names it.
+            handle.begin_modification_transaction()
+            removed = handle.remove_entity("going")
+            with pytest.raises(rs.RS_NotFoundException, match="going"):
+                handle.find_direct_dependencies(going)
+            with pytest.raises(rs.RS_NotFoundException, match="going"):
+                handle.find_direct_dependents(going)
+            handle.end_modification_transaction()
+            removed.wait()
         finally:
             client.stop()
     finally:

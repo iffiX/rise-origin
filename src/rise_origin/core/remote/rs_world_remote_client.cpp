@@ -678,13 +678,6 @@ void RS_WorldRemoteClient::_handshakeExchangeHello(
         std::lock_guard lock(_status_mutex);
         _world_status = RSE_WorldStatus(answer.status);
     }
-    {
-        std::lock_guard lock(_message_mutex);
-        for (const RS_WorldRemoteHandleMessage &message : answer.message) {
-            _message.push_back(_getWorldMessage(message));
-        }
-        while (_message.size() > _message_capacity) _message.pop_front();
-    }
     _codec = std::make_unique<RS_RemoteControlCodec>(
         answer.is_encoding_enabled,
         answer.video_encode_min_pixel_num,

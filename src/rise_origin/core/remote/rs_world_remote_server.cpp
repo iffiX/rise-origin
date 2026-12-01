@@ -227,7 +227,7 @@ void RS_WorldRemoteServer::answerHandleRequestAbsent(
     const RS_WorldRemoteHandleParsedRequest &request
 ) {
     const std::string &method = request.method;
-    const std::string &name = request.argument->as<std::string>();
+    const std::string name = getHandleRequestRSCName(request);
 
     RS_WorldRemoteHandleResponse response;
     response.is_ok = true;
@@ -375,6 +375,9 @@ void RS_WorldRemoteServer::reportControllers(
             std::chrono::duration<RFloat> remaining = deadline - std::chrono::steady_clock::now();
             if (sessions[i]->waitControl(RS_MAX(remaining.count(), RFloat(0)))) continue;
 
+            // A client that left during the step is already stopped, skip it.
+            if (!sessions[i]->isConnected()) continue;
+
             // Stopping a client only closes its connection, and leaves freeing to cleanup queue.
             RS_LOG(_logger, warn, "Client {} did not answer in time.", sessions[i]->getId());
             _sessionStop(sessions[i]->getId());
@@ -411,13 +414,7 @@ void RS_WorldRemoteServer::reportControllers(
 void RS_WorldRemoteServer::deliverMessages(const std::vector<RS_WorldMessage> &messages) {
     if (messages.empty()) return;
 
-    RS_WorldRemoteHandleMessageResult data;
-    for (const RS_WorldMessage &message : messages) {
-        data.message.push_back(_getMessageData(message));
-    }
-    RS_Bytes payload;
-    RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
-    serializer("message", data);
+    for (const RS_WorldMessage &message : messages) _message_log.postMessage(message);
 
     std::vector<SessionEntry> sessions;
     {
@@ -428,9 +425,8 @@ void RS_WorldRemoteServer::deliverMessages(const std::vector<RS_WorldMessage> &m
         if (!entry.session->isConnected()) continue;
         entry.session->deliverMessages(messages);
         _ioPostToSession(
-            entry.session->getId(),
-            [this, payload](const std::shared_ptr<IOConnection> &connection) {
-                _ioQueueFrame(connection, RSE_WORLD_REMOTE_MESSAGE_TYPE_MESSAGE, 0, payload);
+            entry.session->getId(), [this](const std::shared_ptr<IOConnection> &connection) {
+                _ioQueueMessages(connection);
             }
         );
     }
@@ -832,6 +828,23 @@ void RS_WorldRemoteServer::_ioQueueFrame(
     frame.payload = std::move(payload);
     connection->frames.push_back(std::move(frame));
     _ioWriteOneFrame(connection);
+}
+
+void RS_WorldRemoteServer::_ioQueueMessages(const std::shared_ptr<IOConnection> &connection) {
+    std::vector<RS_WorldMessage> messages = _message_log.getMessagesMatching(
+        RS_MAX_SIZE, connection->next_message_index, RS_NULL_BIG_INDEX, RSE_WORLD_MESSAGE_INFO
+    );
+    if (messages.empty()) return;
+    connection->next_message_index = messages.back().index + 1;
+
+    RS_WorldRemoteHandleMessageResult data;
+    for (const RS_WorldMessage &message : messages) {
+        data.message.push_back(_getMessageData(message));
+    }
+    RS_Bytes payload;
+    RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
+    serializer("message", data);
+    _ioQueueFrame(connection, RSE_WORLD_REMOTE_MESSAGE_TYPE_MESSAGE, 0, std::move(payload));
 }
 
 void RS_WorldRemoteServer::_ioDropConnection(const std::shared_ptr<IOConnection> &connection) {
@@ -1421,11 +1434,6 @@ void RS_WorldRemoteServer::_sessionAdmit(
     answer.heartbeat_interval_seconds = _config.heartbeat_interval_seconds;
     answer.heartbeat_timeout_seconds = _config.heartbeat_timeout_seconds;
     answer.status = RIndex(session->getStatus());
-    std::vector<RS_WorldMessage> messages =
-        session->getMessagesMatching(RS_MAX_SIZE, 0, RS_NULL_BIG_INDEX, RSE_WORLD_MESSAGE_INFO);
-    for (const RS_WorldMessage &message : messages) {
-        answer.message.push_back(_getMessageData(message));
-    }
 
     RS_Bytes payload;
     RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
@@ -1448,6 +1456,9 @@ void RS_WorldRemoteServer::_sessionAdmit(
             connection->session = session;
             connection->is_admitting = false;
             _ioQueueFrame(connection, RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDSHAKE, 0, payload);
+
+            // The hello goes first. The messages the world logged so far follow it.
+            _ioQueueMessages(connection);
             _ioReadOneFrame(connection);
         }
     );

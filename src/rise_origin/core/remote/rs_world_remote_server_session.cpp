@@ -542,11 +542,10 @@ void RS_WorldRemoteServerSession::putHandleRequest(
     const RS_WorldRemoteHandleParsedRequest &request
 ) {
     if (request.method == "beginModificationTransaction") {
+        // A begin inside an open transaction keeps the calls the transaction already holds.
         {
             std::lock_guard lock(_transaction_mutex);
             _is_transaction_open = true;
-            _transaction_requests.clear();
-            _transaction_rsc_names.clear();
         }
         _server->answerHandleRequest(_id, request_id, "");
         return;

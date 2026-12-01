@@ -94,8 +94,9 @@ void RS_KernelIntersectRegionManager::storeRecorderRecord() {
     }
     frame_buffer.copyFrom(_membership_buffer, used);
 
+    // A buffer never shrinks, so the record takes only the bytes this frame uses.
     auto& record = _recorder_records[_recorder_frame_num];
-    record.initFromMemory(frame_buffer, _membership_size);
+    record.initFromMemory(frame_buffer.slice(0, used), _membership_size);
     record.record_gid = _record_registration.gid();
     _recorder_frame_num++;
 }
@@ -125,7 +126,10 @@ void RS_KernelIntersectRegionManager::storeControllerRecord() {
     _controller_buffer.host.copyFrom(_membership_buffer, used);
     _controller_membership_size = _membership_size;
 
-    _controller_record.initFromMemory(_controller_buffer.host, _controller_membership_size);
+    // A buffer never shrinks, so the record takes only the bytes this step uses.
+    _controller_record.initFromMemory(
+        _controller_buffer.host.slice(0, used), _controller_membership_size
+    );
     _controller_record.record_gid = _record_registration.gid();
 }
 
@@ -140,7 +144,9 @@ RS_WorldIntersectRegionRecord RS_KernelIntersectRegionManager::getControllerReco
         return _controller_record;
     }
     RS_WorldIntersectRegionRecord record;
-    record.initFromMemory(_controller_buffer.device, _controller_membership_size);
+    RBigSize used =
+        RS_WorldIntersectRegionRecord::getRequiredMemorySize(_controller_membership_size);
+    record.initFromMemory(_controller_buffer.device.slice(0, used), _controller_membership_size);
     record.record_gid = _record_registration.gid();
     return record;
 }
@@ -160,7 +166,8 @@ void RS_KernelIntersectRegionManager::setIntersectRegionRecord(
     }
     _membership_size = size;
 
-    _membership_record.initFromMemory(_membership_buffer, size);
+    RBigSize used = RS_WorldIntersectRegionRecord::getRequiredMemorySize(size);
+    _membership_record.initFromMemory(_membership_buffer.slice(0, used), size);
     _membership_record.record_gid = _record_registration.gid();
     if (_membership_record.step != nullptr) *_membership_record.step = step;
     if (_membership_record.time != nullptr) *_membership_record.time = time;

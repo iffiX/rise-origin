@@ -141,9 +141,6 @@ struct RS_WorldRemoteServerHello {
     /// Status the world stood at when the client was admitted.
     RIndex status = 0;
 
-    /// Log as it stood when the client was admitted, so it can read what it missed.
-    std::vector<RS_WorldRemoteHandleMessage> message;
-
     template <typename Serializer>
     void serialize(Serializer& s) {
         s("is_admitted", is_admitted);
@@ -156,7 +153,6 @@ struct RS_WorldRemoteServerHello {
         s("heartbeat_interval_seconds", heartbeat_interval_seconds);
         s("heartbeat_timeout_seconds", heartbeat_timeout_seconds);
         s("status", status);
-        s("message", message);
     }
 };
 
