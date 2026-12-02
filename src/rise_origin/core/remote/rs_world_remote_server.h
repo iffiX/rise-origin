@@ -15,6 +15,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -121,12 +122,13 @@ class RS_WorldRemoteServer : public RS_WorldModule<RS_WorldRemoteServer> {
 
     /**
      * @brief Answers one handle call the session settled itself, an empty error meaning it went
-     *        through.
+     *        through. An error is sent as a refusal with RSE_WORLD_TASK_FAIL_EXECUTION.
      */
     void answerHandleRequest(RBigIndex session_id, RBigIndex request_id, const std::string &error);
 
     /**
-     * @brief Answers one read as if the name were not there, the way a staged name reads.
+     * @brief Answers one read with a refusal for a name that is not there, the way a staged name
+     *        reads.
      */
     void answerHandleRequestAbsent(
         RBigIndex session_id,
@@ -177,6 +179,11 @@ class RS_WorldRemoteServer : public RS_WorldModule<RS_WorldRemoteServer> {
      * @brief Sends the status to every client.
      */
     void deliverWorldStatus(RSE_WorldStatus status, const std::string &status_info);
+
+    /**
+     * @brief Sends the world's info to every client.
+     */
+    void deliverWorldInfo(const std::unordered_map<std::string, std::string> &info);
 
     /**
      * @brief Answers the tasks of the named user's transaction through its session.
@@ -296,8 +303,8 @@ class RS_WorldRemoteServer : public RS_WorldModule<RS_WorldRemoteServer> {
         /// Call this world task answers.
         RBigIndex request_id = 0;
 
-        /// The world task still running.
-        RS_WorldTask task;
+        /// Future of the world task's result.
+        std::shared_future<RS_WorldTaskData> future;
     };
 
     /// Logger, only made when a root logger exists.
@@ -463,12 +470,12 @@ class RS_WorldRemoteServer : public RS_WorldModule<RS_WorldRemoteServer> {
     );
 
     /**
-     * @brief Waits for one world task and answers the call with it.
+     * @brief Waits for one world task and answers the call with its result.
      */
     void _handleQueueWorldTask(
         const std::shared_ptr<RS_WorldRemoteServerSession> &session,
         RBigIndex request_id,
-        RS_WorldTask task
+        std::shared_future<RS_WorldTaskData> future
     );
 
     /**
@@ -537,6 +544,11 @@ class RS_WorldRemoteServer : public RS_WorldModule<RS_WorldRemoteServer> {
      * @brief Writes one message of the world's log as it travels.
      */
     static RS_WorldRemoteHandleMessage _getMessageData(const RS_WorldMessage &message);
+
+    /**
+     * @brief Writes the world's info as the payload of an info frame.
+     */
+    static RS_Bytes _getInfoBytes(const std::unordered_map<std::string, std::string> &info);
 
     /**
      * @brief Returns the steady clock reading frames are timed against, in nanoseconds.

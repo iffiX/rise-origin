@@ -94,6 +94,12 @@ def _make_world(name, recorder_path, hanging_num=1):
     )
 
 
+def _is_found(task):
+    """Wait for a find and answer whether the world found what was asked for."""
+    task.wait()
+    return task.state() == rs.RSE_WORLD_TASK_SUCCESS
+
+
 def _run_until_purged(name, directory):
     """Start the world and wait for its purge; answer the engine, the handle and the message."""
     engine = rs.RiseOrigin("cpu")
@@ -141,9 +147,9 @@ def test_a_structure_leaving_the_world_range_is_purged_with_its_camera():
     with tempfile.TemporaryDirectory() as directory:
         engine, handle, _ = _run_until_purged("purge", directory)
         try:
-            assert handle.find_entity_gid("hanging0") == rs.RS_NULL_GID
-            assert handle.find_entity_gid("cam") == rs.RS_NULL_GID
-            assert handle.find_entity_gid("cube") != rs.RS_NULL_GID
+            assert not _is_found(handle.find_entity_gid("hanging0"))
+            assert not _is_found(handle.find_entity_gid("cam"))
+            assert _is_found(handle.find_entity_gid("cube"))
             assert handle.is_running() is True
         finally:
             engine.stop()
@@ -170,12 +176,12 @@ def test_what_the_purged_structure_was_built_on_stays():
             recorder = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_RECORDER, "rec")
             cube = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "cube")
             hanging = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "hanging0")
-            assert handle.find_essence_gid("m") != rs.RS_NULL_GID
-            assert handle.find_recorder_gid("rec") != rs.RS_NULL_GID
-            dependents = handle.find_direct_dependents(material)
+            assert _is_found(handle.find_essence_gid("m"))
+            assert _is_found(handle.find_recorder_gid("rec"))
+            dependents = handle.find_direct_dependents(material).get()
             assert cube in dependents
             assert hanging not in dependents
-            assert handle.find_direct_dependents(recorder) == []
+            assert handle.find_direct_dependents(recorder).get() == []
         finally:
             engine.stop()
 
@@ -188,7 +194,7 @@ def test_the_world_takes_new_modifications_after_a_purge():
             task = handle.add_entity(_make_structure("after", 0.1, 0.2))
             task.wait()
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-            assert handle.find_entity_gid("after") != rs.RS_NULL_GID
+            assert _is_found(handle.find_entity_gid("after"))
             handle.terminate()
             handle.wait_for_end()
             assert handle.get_status() == rs.RSE_WORLD_END_TERMINATED
@@ -224,8 +230,8 @@ def test_a_signal_on_the_purged_structure_goes_with_it():
             message = handle.wait_for_message(rs.RSE_WORLD_MESSAGE_WARNING)
             while message.text and "purged" not in message.text:
                 message = handle.wait_for_message(rs.RSE_WORLD_MESSAGE_WARNING)
-            assert handle.find_entity_gid("hanging0") == rs.RS_NULL_GID
-            assert handle.find_signal_gid("push") == rs.RS_NULL_GID
+            assert not _is_found(handle.find_entity_gid("hanging0"))
+            assert not _is_found(handle.find_signal_gid("push"))
             assert handle.is_running() is True
         finally:
             engine.stop()
@@ -274,7 +280,7 @@ def test_a_structure_is_purged_while_transactions_keep_arriving():
                 submitter.start()
                 try:
                     is_purged = _wait_until(
-                        lambda: handle.find_entity_gid("hanging0") == rs.RS_NULL_GID
+                        lambda: not _is_found(handle.find_entity_gid("hanging0"))
                     )
                 finally:
                     is_stopped.set()

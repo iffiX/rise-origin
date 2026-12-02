@@ -9,7 +9,8 @@ The tests walk the lifecycle of using the engine, in order:
    before anything runs.
 3. Running a world: letting it finish on its own and stopping one early.
 4. Driving a running world through its handle, where invalid input is rejected.
-5. Guarding a world that has ended, where every handle call short-circuits.
+5. Guarding a world that has ended, where every call that reaches the world raises,
+   terminate does nothing, and what the handle holds still reads.
 6. Running one world per process, where a second world is refused rather than served.
 
 The headless engine steps with no real-time pacing, so a world cannot be parked
@@ -200,7 +201,11 @@ def test_adding_an_invalid_characterization_fails_its_task():
         )
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_FAIL
-        assert "Invalid" in task.get().value.error
+        refusal = task.get_data().value
+        assert "Invalid" in refusal.error
+        assert refusal.reason == rs.RSE_WORLD_TASK_FAIL_INVALID_CHARACTERIZATION
+        with pytest.raises(rs.RS_InvalidCharacterizationException):
+            task.get()
     finally:
         handle.terminate()
         handle.wait_for_end()
@@ -211,7 +216,7 @@ def test_adding_an_invalid_characterization_fails_its_task():
 # ---------------------------------------------------------------------------
 
 
-def test_mutators_fail_after_the_world_ends():
+def test_mutators_raise_after_the_world_ends():
     world = rsc.World(
         "mutators",
         essences=[
@@ -234,8 +239,9 @@ def test_mutators_fail_after_the_world_ends():
     )
     origin = rs.RiseOrigin("cpu")
     handle, _ = origin.hello(world)
-    handle.wait_for_end()
+    assert handle.wait_for_end() is True
     assert handle.is_end() is True
+    assert handle.is_valid() is False
 
     essence = rs.RSC_EssenceVariant(rsc.essence.Material("m2"))
     signal = rs.RSC_SignalVariant(rsc.signal.Force("f", structure_name="cube"))
@@ -243,43 +249,37 @@ def test_mutators_fail_after_the_world_ends():
         rsc.recorder.RecorderHDF5("rec", path="/tmp/guard.h5")
     )
     controller = rs.RSC_ControllerVariant(rsc.controller.ControllerLocal("c"))
-    tasks = {
-        "set_simulation": handle.set_simulation(rsc.simulation.Simulation()),
-        "add_resource": handle.add_resource(
-            rs.RSC_ResourceVariant(rsc.resource.TextureConstant("t"))
+    calls = (
+        ("set_simulation", rsc.simulation.Simulation()),
+        ("add_resource", rs.RSC_ResourceVariant(rsc.resource.TextureConstant("t"))),
+        ("remove_resource", "t"),
+        ("add_essence", essence),
+        ("update_essence", "m2", essence),
+        ("remove_essence", "m2"),
+        ("add_entity", rs.RSC_EntityVariant(rsc.entity.FloorFlat("floor"))),
+        ("remove_entity", "cube"),
+        ("freeze_entity", "cube"),
+        ("unfreeze_entity", "cube"),
+        (
+            "add_record",
+            rs.RSC_RecordVariant(rsc.record.IntersectRegionSphere("z", radius=1.0)),
         ),
-        "remove_resource": handle.remove_resource("t"),
-        "add_essence": handle.add_essence(essence),
-        "update_essence": handle.update_essence("m2", essence),
-        "remove_essence": handle.remove_essence("m2"),
-        "add_entity": handle.add_entity(
-            rs.RSC_EntityVariant(rsc.entity.FloorFlat("floor"))
-        ),
-        "remove_entity": handle.remove_entity("cube"),
-        "freeze_entity": handle.freeze_entity("cube"),
-        "unfreeze_entity": handle.unfreeze_entity("cube"),
-        "add_record": handle.add_record(
-            rs.RSC_RecordVariant(rsc.record.IntersectRegionSphere("z", radius=1.0))
-        ),
-        "remove_record": handle.remove_record("z"),
-        "add_signal": handle.add_signal(signal),
-        "remove_signal": handle.remove_signal("f"),
-        "add_recorder": handle.add_recorder(recorder),
-        "remove_recorder": handle.remove_recorder("rec"),
-        "add_controller": handle.add_controller(controller),
-        "remove_controller": handle.remove_controller("c"),
-    }
+        ("remove_record", "z"),
+        ("add_signal", signal),
+        ("remove_signal", "f"),
+        ("add_recorder", recorder),
+        ("remove_recorder", "rec"),
+        ("add_controller", controller),
+        ("remove_controller", "c"),
+    )
 
-    # Every mutator is answered with a finished failed task, so nothing is queued against a
-    # world whose kernel manager has closed.
-    for name, task in tasks.items():
-        assert task.state() == rs.RSE_WORLD_TASK_FAIL, name
-        assert task.get().value.error == "world has terminated", name
-
-    assert handle.is_entity_frozen("cube") is False
+    # No task is made for a world that ended, so nothing is queued against it.
+    for name, *arguments in calls:
+        with pytest.raises(rs.RS_ClosedException):
+            getattr(handle, name)(*arguments)
 
 
-def test_finders_still_answer_after_the_world_ends():
+def test_finders_raise_after_the_world_ends():
     world = rsc.World(
         "finders",
         essences=[
@@ -302,20 +302,35 @@ def test_finders_still_answer_after_the_world_ends():
     )
     origin = rs.RiseOrigin("cpu")
     handle, _ = origin.hello(world)
-    handle.wait_for_end()
+    assert handle.wait_for_end() is True
     assert handle.is_end() is True
 
-    # The supervisor's database outlives the worker, so the world's contents stay readable.
-    assert "cube" in list(handle.get_world_characterization_names().entities)
-    assert "cube" in [entity.name for entity in handle.get_world().entities]
-    assert isinstance(handle.find_entity("cube"), rs.RSC_EntityVariant)
-    assert isinstance(handle.find_essence("m"), rs.RSC_EssenceVariant)
-    assert handle.find_entity_gid("cube") != rs.RS_NULL_GID
-    with pytest.raises(rs.RS_NotFoundException):
-        handle.find_resource("t")
+    cube = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "cube")
+    calls = (
+        ("get_world",),
+        ("get_world_characterization_names",),
+        ("get_modifiable_characterization_names",),
+        ("get_owned_characterization_names",),
+        ("find_direct_dependencies", cube),
+        ("find_direct_dependents", cube),
+        ("find_entity", "cube"),
+        ("find_essence", "m"),
+        ("find_entity_gid", "cube"),
+        ("find_entity_name", 0),
+        ("is_entity_frozen", "cube"),
+    )
+    for name, *arguments in calls:
+        with pytest.raises(rs.RS_ClosedException):
+            getattr(handle, name)(*arguments)
+
+    # What the handle holds itself still reads.
+    assert handle.name() == "finders"
+    assert handle.get_status() == rs.RSE_WorldStatus.RSE_WORLD_END_SUCCESS
+    assert handle.get_info("nothing") == ""
+    assert handle.wait_for_message().index == rs.RS_NULL_BIG_INDEX
 
 
-def test_lifecycle_controls_are_noops_after_the_world_ends():
+def test_lifecycle_controls_after_the_world_ends():
     world = rsc.World(
         "controls",
         essences=[
@@ -338,17 +353,23 @@ def test_lifecycle_controls_are_noops_after_the_world_ends():
     )
     origin = rs.RiseOrigin("cpu")
     handle, _ = origin.hello(world)
-    handle.wait_for_end()
+    assert handle.wait_for_end() is True
     assert handle.is_end() is True
 
-    # Pause, resume, terminate, and the transaction frame all short-circuit on an
-    # ended world; they must return without raising and leave it ended.
-    handle.pause()
-    handle.resume()
-    handle.terminate()
-    handle.begin_modification_transaction()
-    handle.end_modification_transaction()
+    for name in (
+        "pause",
+        "resume",
+        "begin_modification_transaction",
+        "end_modification_transaction",
+    ):
+        with pytest.raises(rs.RS_ClosedException):
+            getattr(handle, name)()
+
+    # A world that ended needs no terminate.
+    assert handle.terminate().state() == rs.RSE_WORLD_TASK_SUCCESS
     assert handle.is_end() is True
+    assert handle.wait_for_end() is True
+    assert handle.wait_for_running() is False
 
 
 # ---------------------------------------------------------------------------

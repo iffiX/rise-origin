@@ -132,14 +132,14 @@ struct RS_WorldTransactionResult {
  * @details A transaction lands in two steps. The participant prepares every command as far as it
  * can be undone and reports its vote. The supervisor collects the votes of every participant the
  * transaction touches and commits all of them or rolls all of them back. A commit after a yes vote
- * does not fail.
+ * does not fail. A participant that stops rolls back what it was running and casts no vote on it.
  */
 class RS_WorldTransactionParticipant {
    public:
     virtual ~RS_WorldTransactionParticipant() = default;
 
     /**
-     * @brief Queue one transaction to prepare. Returns at once.
+     * @brief Queue one transaction to prepare. Returns at once. A stopped participant drops it.
      */
     virtual void submitTransaction(RS_WorldTransaction transaction) = 0;
 

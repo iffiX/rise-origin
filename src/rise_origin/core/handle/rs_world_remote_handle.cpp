@@ -11,65 +11,62 @@
 namespace rise {
 
 RS_WorldRemoteHandle::RS_WorldRemoteHandle(std::shared_ptr<RS_WorldRemoteClient> client)
-    : _client(std::move(client)) {}
+    : _client(std::move(client)), _status_receiver(_client->getStatusReceiver()) {}
 
 /*****************************************************************
- * Identity
+ * Handle
  *****************************************************************/
-std::string RS_WorldRemoteHandle::name() {
-    return _getResult<RS_WorldRemoteHandleStringResult>(_call("name")).value;
-}
-
-/*****************************************************************
- * Info
- *****************************************************************/
-std::string RS_WorldRemoteHandle::getInfo(const std::string &info_name) {
-    RS_WorldRemoteHandleNameArgument argument;
-    argument.name = info_name;
-    return _getResult<RS_WorldRemoteHandleStringResult>(_call("getInfo", argument)).value;
-}
-
 bool RS_WorldRemoteHandle::isLocal() { return false; }
+
+bool RS_WorldRemoteHandle::isValid() { return _status_receiver->isValid(); }
+
+/*****************************************************************
+ * World info
+ *****************************************************************/
+std::string RS_WorldRemoteHandle::name() { return _client->getWorldName(); }
+
+std::string RS_WorldRemoteHandle::getInfo(const std::string &info_name) {
+    return _status_receiver->getInfo(info_name);
+}
 
 /*****************************************************************
  * State
  *****************************************************************/
 bool RS_WorldRemoteHandle::isPending() {
-    RSE_WorldStatus status = _client->getWorldStatus();
-    return status == RSE_WORLD_PENDING;
+    return _status_receiver->getStatus() == RSE_WORLD_PENDING;
 }
 
-bool RS_WorldRemoteHandle::isRunning() { return _client->getWorldStatus() == RSE_WORLD_RUNNING; }
-
-bool RS_WorldRemoteHandle::isPaused() { return _client->getWorldStatus() == RSE_WORLD_PAUSED; }
-
-bool RS_WorldRemoteHandle::isEnd() { return isWorldEnd(_client->getWorldStatus()); }
-
-void RS_WorldRemoteHandle::pause() { _call("pause"); }
-
-void RS_WorldRemoteHandle::resume() { _call("resume"); }
-
-void RS_WorldRemoteHandle::terminate() { _call("terminate"); }
-
-RSE_WorldStatus RS_WorldRemoteHandle::getStatus() { return _client->getWorldStatus(); }
-
-bool RS_WorldRemoteHandle::waitForRunning() {
-    RSE_WorldStatus status = _client->getWorldStatus();
-    while (status != RSE_WORLD_RUNNING && !isWorldEnd(status) && _client->isConnected()) {
-        status = _client->waitForWorldStatusChange(status);
-    }
-    return status == RSE_WORLD_RUNNING;
+bool RS_WorldRemoteHandle::isRunning() {
+    return _status_receiver->getStatus() == RSE_WORLD_RUNNING;
 }
 
-void RS_WorldRemoteHandle::waitForEnd() {
-    RSE_WorldStatus status = _client->getWorldStatus();
-    while (!isWorldEnd(status) && _client->isConnected()) {
-        status = _client->waitForWorldStatusChange(status);
+bool RS_WorldRemoteHandle::isPaused() { return _status_receiver->getStatus() == RSE_WORLD_PAUSED; }
+
+bool RS_WorldRemoteHandle::isEnd() { return isWorldEnd(_status_receiver->getStatus()); }
+
+RS_WorldTask<void> RS_WorldRemoteHandle::pause() { return RS_WorldTask<void>(_callTask("pause")); }
+
+RS_WorldTask<void> RS_WorldRemoteHandle::resume() {
+    return RS_WorldTask<void>(_callTask("resume"));
+}
+
+RS_WorldTask<void> RS_WorldRemoteHandle::terminate() {
+    try {
+        return RS_WorldTask<void>(_callTask("terminate"));
+    } catch (const RS_ClosedException &) {
+        // A world that ended and a handle that was closed need no terminate.
+        return RS_WorldTask<void>::makeFinished(RS_WorldTaskDataSuccess{});
     }
 }
+
+RSE_WorldStatus RS_WorldRemoteHandle::getStatus() { return _status_receiver->getStatus(); }
+
+bool RS_WorldRemoteHandle::waitForRunning() { return _status_receiver->waitForRunning(); }
+
+bool RS_WorldRemoteHandle::waitForEnd() { return _status_receiver->waitForEnd(); }
 
 RSE_WorldStatus RS_WorldRemoteHandle::waitForStatusChange(RSE_WorldStatus last_status) {
-    return _client->waitForWorldStatusChange(last_status);
+    return _status_receiver->waitForStatusChange(last_status);
 }
 
 /*****************************************************************
@@ -110,334 +107,329 @@ void RS_WorldRemoteHandle::beginModificationTransaction() { _call("beginModifica
 void RS_WorldRemoteHandle::endModificationTransaction() { _call("endModificationTransaction"); }
 
 /*****************************************************************
- * Root
+ * Whole world
  *****************************************************************/
-rsc::RSC_World RS_WorldRemoteHandle::getWorld() {
-    RS_WorldRemoteHandleRSCResult result =
-        _getResult<RS_WorldRemoteHandleRSCResult>(_call("getWorld"));
-    return rsc::RS_RSCArchive::fromBytes<rsc::RSC_World>(result.rsc.toView());
+RS_WorldTask<rsc::RSC_World> RS_WorldRemoteHandle::getWorld() {
+    return RS_WorldTask<rsc::RSC_World>(_callTask("getWorld"));
 }
 
-RS_WorldCharacterizationNames RS_WorldRemoteHandle::getWorldCharacterizationNames() {
-    return _getResult<RS_WorldCharacterizationNames>(_call("getWorldCharacterizationNames"));
+RS_WorldTask<RS_WorldCharacterizationNames> RS_WorldRemoteHandle::getWorldCharacterizationNames() {
+    return RS_WorldTask<RS_WorldCharacterizationNames>(_callTask("getWorldCharacterizationNames"));
 }
 
-RS_WorldCharacterizationNames RS_WorldRemoteHandle::getModifiableCharacterizationNames() {
-    return _getResult<RS_WorldCharacterizationNames>(_call("getModifiableCharacterizationNames"));
+RS_WorldTask<RS_WorldCharacterizationNames>
+RS_WorldRemoteHandle::getModifiableCharacterizationNames() {
+    return RS_WorldTask<RS_WorldCharacterizationNames>(
+        _callTask("getModifiableCharacterizationNames")
+    );
 }
 
-RS_WorldCharacterizationNames RS_WorldRemoteHandle::getOwnedCharacterizationNames() {
-    return _getResult<RS_WorldCharacterizationNames>(_call("getOwnedCharacterizationNames"));
+RS_WorldTask<RS_WorldCharacterizationNames> RS_WorldRemoteHandle::getOwnedCharacterizationNames() {
+    return RS_WorldTask<RS_WorldCharacterizationNames>(_callTask("getOwnedCharacterizationNames"));
 }
 
-std::vector<RS_WorldCharacterizationName> RS_WorldRemoteHandle::findDirectDependencies(
+RS_WorldTask<std::vector<RS_WorldCharacterizationName>>
+RS_WorldRemoteHandle::findDirectDependencies(const RS_WorldCharacterizationName &name) {
+    RS_WorldRemoteHandleCharacterizationNameArgument argument;
+    argument.name = name;
+    return RS_WorldTask<std::vector<RS_WorldCharacterizationName>>(
+        _callTask("findDirectDependencies", argument)
+    );
+}
+
+RS_WorldTask<std::vector<RS_WorldCharacterizationName>> RS_WorldRemoteHandle::findDirectDependents(
     const RS_WorldCharacterizationName &name
 ) {
     RS_WorldRemoteHandleCharacterizationNameArgument argument;
     argument.name = name;
-    return _getResult<RS_WorldRemoteHandleCharacterizationNameListResult>(
-               _call("findDirectDependencies", argument)
-    )
-        .names;
+    return RS_WorldTask<std::vector<RS_WorldCharacterizationName>>(
+        _callTask("findDirectDependents", argument)
+    );
 }
 
-std::vector<RS_WorldCharacterizationName> RS_WorldRemoteHandle::findDirectDependents(
+RS_WorldTask<void> RS_WorldRemoteHandle::removeWithDependents(
     const RS_WorldCharacterizationName &name
 ) {
     RS_WorldRemoteHandleCharacterizationNameArgument argument;
     argument.name = name;
-    return _getResult<RS_WorldRemoteHandleCharacterizationNameListResult>(
-               _call("findDirectDependents", argument)
-    )
-        .names;
+    return RS_WorldTask<void>(_callTask("removeWithDependents", argument));
 }
 
-RS_WorldTask RS_WorldRemoteHandle::removeWithDependents(const RS_WorldCharacterizationName &name) {
-    RS_WorldRemoteHandleCharacterizationNameArgument argument;
-    argument.name = name;
-    return _callTask("removeWithDependents", argument);
-}
-
-RS_WorldTask RS_WorldRemoteHandle::setSimulation(const rsc::RSC_Simulation &simulation) {
+RS_WorldTask<void> RS_WorldRemoteHandle::setSimulation(const rsc::RSC_Simulation &simulation) {
     RS_WorldRemoteHandleRSCArgument argument;
     argument.rsc = rsc::RS_RSCArchive::toBytesAny(simulation);
-    return _callTask("setSimulation", argument);
+    return RS_WorldTask<void>(_callTask("setSimulation", argument));
 }
 
 /*****************************************************************
  * Resource
  *****************************************************************/
-RS_WorldTask RS_WorldRemoteHandle::addResource(const rsc::RSC_ResourceVariant &resource) {
+RS_WorldTask<RGid> RS_WorldRemoteHandle::addResource(const rsc::RSC_ResourceVariant &resource) {
     return _callAddTask("addResource", resource);
 }
 
-RS_WorldTask RS_WorldRemoteHandle::removeResource(const std::string &name) {
+RS_WorldTask<void> RS_WorldRemoteHandle::removeResource(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _callTask("removeResource", argument);
+    return RS_WorldTask<void>(_callTask("removeResource", argument));
 }
 
-rsc::RSC_ResourceVariant RS_WorldRemoteHandle::findResource(const std::string &name) {
-    return _callFind<rsc::RSC_ResourceVariant>("findResource", name);
-}
-
-RGid RS_WorldRemoteHandle::findResourceGID(const std::string &name) {
+RS_WorldTask<rsc::RSC_ResourceVariant> RS_WorldRemoteHandle::findResource(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _getResult<RS_WorldRemoteHandleIndexResult>(_call("findResourceGID", argument)).value;
+    return RS_WorldTask<rsc::RSC_ResourceVariant>(_callTask("findResource", argument));
 }
 
-std::string RS_WorldRemoteHandle::findResourceName(RGid gid) {
+RS_WorldTask<RGid> RS_WorldRemoteHandle::findResourceGID(const std::string &name) {
+    RS_WorldRemoteHandleNameArgument argument;
+    argument.name = name;
+    return RS_WorldTask<RGid>(_callTask("findResourceGID", argument));
+}
+
+RS_WorldTask<std::string> RS_WorldRemoteHandle::findResourceName(RGid gid) {
     RS_WorldRemoteHandleGidArgument argument;
     argument.gid = gid;
-    return _getResult<RS_WorldRemoteHandleStringResult>(_call("findResourceName", argument)).value;
+    return RS_WorldTask<std::string>(_callTask("findResourceName", argument));
 }
 
 /*****************************************************************
  * Essence
  *****************************************************************/
-RS_WorldTask RS_WorldRemoteHandle::addEssence(const rsc::RSC_EssenceVariant &essence) {
+RS_WorldTask<RGid> RS_WorldRemoteHandle::addEssence(const rsc::RSC_EssenceVariant &essence) {
     return _callAddTask("addEssence", essence);
 }
 
-RS_WorldTask RS_WorldRemoteHandle::updateEssence(
+RS_WorldTask<RGid> RS_WorldRemoteHandle::updateEssence(
     const std::string &name,
     const rsc::RSC_EssenceVariant &essence
 ) {
     RS_WorldRemoteHandleNameAndRSCArgument argument;
     argument.name = name;
     argument.rsc = rsc::RS_RSCArchive::toBytesVariant(essence);
-    return _callTask("updateEssence", argument);
+    return RS_WorldTask<RGid>(_callTask("updateEssence", argument));
 }
 
-RS_WorldTask RS_WorldRemoteHandle::removeEssence(const std::string &name) {
+RS_WorldTask<void> RS_WorldRemoteHandle::removeEssence(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _callTask("removeEssence", argument);
+    return RS_WorldTask<void>(_callTask("removeEssence", argument));
 }
 
-rsc::RSC_EssenceVariant RS_WorldRemoteHandle::findEssence(const std::string &name) {
-    return _callFind<rsc::RSC_EssenceVariant>("findEssence", name);
-}
-
-RGid RS_WorldRemoteHandle::findEssenceGID(const std::string &name) {
+RS_WorldTask<rsc::RSC_EssenceVariant> RS_WorldRemoteHandle::findEssence(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _getResult<RS_WorldRemoteHandleIndexResult>(_call("findEssenceGID", argument)).value;
+    return RS_WorldTask<rsc::RSC_EssenceVariant>(_callTask("findEssence", argument));
 }
 
-std::string RS_WorldRemoteHandle::findEssenceName(RGid gid) {
+RS_WorldTask<RGid> RS_WorldRemoteHandle::findEssenceGID(const std::string &name) {
+    RS_WorldRemoteHandleNameArgument argument;
+    argument.name = name;
+    return RS_WorldTask<RGid>(_callTask("findEssenceGID", argument));
+}
+
+RS_WorldTask<std::string> RS_WorldRemoteHandle::findEssenceName(RGid gid) {
     RS_WorldRemoteHandleGidArgument argument;
     argument.gid = gid;
-    return _getResult<RS_WorldRemoteHandleStringResult>(_call("findEssenceName", argument)).value;
+    return RS_WorldTask<std::string>(_callTask("findEssenceName", argument));
 }
 
 /*****************************************************************
  * Entity
  *****************************************************************/
-RS_WorldTask RS_WorldRemoteHandle::addEntity(const rsc::RSC_EntityVariant &entity) {
+RS_WorldTask<RGid> RS_WorldRemoteHandle::addEntity(const rsc::RSC_EntityVariant &entity) {
     return _callAddTask("addEntity", entity);
 }
 
-RS_WorldTask RS_WorldRemoteHandle::removeEntity(const std::string &name) {
+RS_WorldTask<void> RS_WorldRemoteHandle::removeEntity(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _callTask("removeEntity", argument);
+    return RS_WorldTask<void>(_callTask("removeEntity", argument));
 }
 
-RS_WorldTask RS_WorldRemoteHandle::freezeEntity(const std::string &name) {
+RS_WorldTask<void> RS_WorldRemoteHandle::freezeEntity(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _callTask("freezeEntity", argument);
+    return RS_WorldTask<void>(_callTask("freezeEntity", argument));
 }
 
-RS_WorldTask RS_WorldRemoteHandle::unfreezeEntity(const std::string &name) {
+RS_WorldTask<void> RS_WorldRemoteHandle::unfreezeEntity(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _callTask("unfreezeEntity", argument);
+    return RS_WorldTask<void>(_callTask("unfreezeEntity", argument));
 }
 
-bool RS_WorldRemoteHandle::isEntityFrozen(const std::string &name) {
+RS_WorldTask<bool> RS_WorldRemoteHandle::isEntityFrozen(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _getResult<RS_WorldRemoteHandleBoolResult>(_call("isEntityFrozen", argument)).value;
+    return RS_WorldTask<bool>(_callTask("isEntityFrozen", argument));
 }
 
-rsc::RSC_EntityVariant RS_WorldRemoteHandle::findEntity(const std::string &name) {
-    return _callFind<rsc::RSC_EntityVariant>("findEntity", name);
-}
-
-RGid RS_WorldRemoteHandle::findEntityGID(const std::string &name) {
+RS_WorldTask<rsc::RSC_EntityVariant> RS_WorldRemoteHandle::findEntity(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _getResult<RS_WorldRemoteHandleIndexResult>(_call("findEntityGID", argument)).value;
+    return RS_WorldTask<rsc::RSC_EntityVariant>(_callTask("findEntity", argument));
 }
 
-std::string RS_WorldRemoteHandle::findEntityName(RGid gid) {
+RS_WorldTask<RGid> RS_WorldRemoteHandle::findEntityGID(const std::string &name) {
+    RS_WorldRemoteHandleNameArgument argument;
+    argument.name = name;
+    return RS_WorldTask<RGid>(_callTask("findEntityGID", argument));
+}
+
+RS_WorldTask<std::string> RS_WorldRemoteHandle::findEntityName(RGid gid) {
     RS_WorldRemoteHandleGidArgument argument;
     argument.gid = gid;
-    return _getResult<RS_WorldRemoteHandleStringResult>(_call("findEntityName", argument)).value;
+    return RS_WorldTask<std::string>(_callTask("findEntityName", argument));
 }
 
 /*****************************************************************
  * Record
  *****************************************************************/
-RS_WorldTask RS_WorldRemoteHandle::addRecord(const rsc::RSC_RecordVariant &record) {
+RS_WorldTask<RGid> RS_WorldRemoteHandle::addRecord(const rsc::RSC_RecordVariant &record) {
     return _callAddTask("addRecord", record);
 }
 
-RS_WorldTask RS_WorldRemoteHandle::removeRecord(const std::string &name) {
+RS_WorldTask<void> RS_WorldRemoteHandle::removeRecord(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _callTask("removeRecord", argument);
+    return RS_WorldTask<void>(_callTask("removeRecord", argument));
 }
 
-rsc::RSC_RecordVariant RS_WorldRemoteHandle::findRecord(const std::string &name) {
-    return _callFind<rsc::RSC_RecordVariant>("findRecord", name);
-}
-
-RGid RS_WorldRemoteHandle::findRecordGID(const std::string &name) {
+RS_WorldTask<rsc::RSC_RecordVariant> RS_WorldRemoteHandle::findRecord(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _getResult<RS_WorldRemoteHandleIndexResult>(_call("findRecordGID", argument)).value;
+    return RS_WorldTask<rsc::RSC_RecordVariant>(_callTask("findRecord", argument));
 }
 
-std::string RS_WorldRemoteHandle::findRecordName(RGid gid) {
+RS_WorldTask<RGid> RS_WorldRemoteHandle::findRecordGID(const std::string &name) {
+    RS_WorldRemoteHandleNameArgument argument;
+    argument.name = name;
+    return RS_WorldTask<RGid>(_callTask("findRecordGID", argument));
+}
+
+RS_WorldTask<std::string> RS_WorldRemoteHandle::findRecordName(RGid gid) {
     RS_WorldRemoteHandleGidArgument argument;
     argument.gid = gid;
-    return _getResult<RS_WorldRemoteHandleStringResult>(_call("findRecordName", argument)).value;
+    return RS_WorldTask<std::string>(_callTask("findRecordName", argument));
 }
 
 /*****************************************************************
  * Signal
  *****************************************************************/
-RS_WorldTask RS_WorldRemoteHandle::addSignal(const rsc::RSC_SignalVariant &signal) {
+RS_WorldTask<RGid> RS_WorldRemoteHandle::addSignal(const rsc::RSC_SignalVariant &signal) {
     return _callAddTask("addSignal", signal);
 }
 
-RS_WorldTask RS_WorldRemoteHandle::removeSignal(const std::string &name) {
+RS_WorldTask<void> RS_WorldRemoteHandle::removeSignal(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _callTask("removeSignal", argument);
+    return RS_WorldTask<void>(_callTask("removeSignal", argument));
 }
 
-rsc::RSC_SignalVariant RS_WorldRemoteHandle::findSignal(const std::string &name) {
-    return _callFind<rsc::RSC_SignalVariant>("findSignal", name);
-}
-
-RGid RS_WorldRemoteHandle::findSignalGID(const std::string &name) {
+RS_WorldTask<rsc::RSC_SignalVariant> RS_WorldRemoteHandle::findSignal(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _getResult<RS_WorldRemoteHandleIndexResult>(_call("findSignalGID", argument)).value;
+    return RS_WorldTask<rsc::RSC_SignalVariant>(_callTask("findSignal", argument));
 }
 
-std::string RS_WorldRemoteHandle::findSignalName(RGid gid) {
+RS_WorldTask<RGid> RS_WorldRemoteHandle::findSignalGID(const std::string &name) {
+    RS_WorldRemoteHandleNameArgument argument;
+    argument.name = name;
+    return RS_WorldTask<RGid>(_callTask("findSignalGID", argument));
+}
+
+RS_WorldTask<std::string> RS_WorldRemoteHandle::findSignalName(RGid gid) {
     RS_WorldRemoteHandleGidArgument argument;
     argument.gid = gid;
-    return _getResult<RS_WorldRemoteHandleStringResult>(_call("findSignalName", argument)).value;
+    return RS_WorldTask<std::string>(_callTask("findSignalName", argument));
 }
 
 /*****************************************************************
  * Recorder
  *****************************************************************/
-RS_WorldTask RS_WorldRemoteHandle::addRecorder(const rsc::RSC_RecorderVariant &recorder) {
+RS_WorldTask<RGid> RS_WorldRemoteHandle::addRecorder(const rsc::RSC_RecorderVariant &recorder) {
     return _callAddTask("addRecorder", recorder);
 }
 
-RS_WorldTask RS_WorldRemoteHandle::removeRecorder(const std::string &name) {
+RS_WorldTask<void> RS_WorldRemoteHandle::removeRecorder(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _callTask("removeRecorder", argument);
+    return RS_WorldTask<void>(_callTask("removeRecorder", argument));
 }
 
-rsc::RSC_RecorderVariant RS_WorldRemoteHandle::findRecorder(const std::string &name) {
-    return _callFind<rsc::RSC_RecorderVariant>("findRecorder", name);
-}
-
-RGid RS_WorldRemoteHandle::findRecorderGID(const std::string &name) {
+RS_WorldTask<rsc::RSC_RecorderVariant> RS_WorldRemoteHandle::findRecorder(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _getResult<RS_WorldRemoteHandleIndexResult>(_call("findRecorderGID", argument)).value;
+    return RS_WorldTask<rsc::RSC_RecorderVariant>(_callTask("findRecorder", argument));
 }
 
-std::string RS_WorldRemoteHandle::findRecorderName(RGid gid) {
+RS_WorldTask<RGid> RS_WorldRemoteHandle::findRecorderGID(const std::string &name) {
+    RS_WorldRemoteHandleNameArgument argument;
+    argument.name = name;
+    return RS_WorldTask<RGid>(_callTask("findRecorderGID", argument));
+}
+
+RS_WorldTask<std::string> RS_WorldRemoteHandle::findRecorderName(RGid gid) {
     RS_WorldRemoteHandleGidArgument argument;
     argument.gid = gid;
-    return _getResult<RS_WorldRemoteHandleStringResult>(_call("findRecorderName", argument)).value;
+    return RS_WorldTask<std::string>(_callTask("findRecorderName", argument));
 }
 
 /*****************************************************************
  * Controller
  *****************************************************************/
-RS_WorldTask RS_WorldRemoteHandle::addController(const rsc::RSC_ControllerVariant &controller) {
+RS_WorldTask<RGid> RS_WorldRemoteHandle::addController(
+    const rsc::RSC_ControllerVariant &controller
+) {
     return _callAddTask("addController", controller);
 }
 
-RS_WorldTask RS_WorldRemoteHandle::removeController(const std::string &name) {
+RS_WorldTask<void> RS_WorldRemoteHandle::removeController(const std::string &name) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _callTask("removeController", argument);
+    return RS_WorldTask<void>(_callTask("removeController", argument));
 }
 
-rsc::RSC_ControllerVariant RS_WorldRemoteHandle::findController(const std::string &name) {
-    return _callFind<rsc::RSC_ControllerVariant>("findController", name);
-}
-
-RGid RS_WorldRemoteHandle::findControllerGID(const std::string &name) {
+RS_WorldTask<rsc::RSC_ControllerVariant> RS_WorldRemoteHandle::findController(
+    const std::string &name
+) {
     RS_WorldRemoteHandleNameArgument argument;
     argument.name = name;
-    return _getResult<RS_WorldRemoteHandleIndexResult>(_call("findControllerGID", argument)).value;
+    return RS_WorldTask<rsc::RSC_ControllerVariant>(_callTask("findController", argument));
 }
 
-std::string RS_WorldRemoteHandle::findControllerName(RGid gid) {
+RS_WorldTask<RGid> RS_WorldRemoteHandle::findControllerGID(const std::string &name) {
+    RS_WorldRemoteHandleNameArgument argument;
+    argument.name = name;
+    return RS_WorldTask<RGid>(_callTask("findControllerGID", argument));
+}
+
+RS_WorldTask<std::string> RS_WorldRemoteHandle::findControllerName(RGid gid) {
     RS_WorldRemoteHandleGidArgument argument;
     argument.gid = gid;
-    return _getResult<RS_WorldRemoteHandleStringResult>(_call("findControllerName", argument))
-        .value;
+    return RS_WorldTask<std::string>(_callTask("findControllerName", argument));
 }
 
 /*****************************************************************
  * Calls
  *****************************************************************/
-RS_Bytes RS_WorldRemoteHandle::_call(const std::string &method) {
+void RS_WorldRemoteHandle::_call(const std::string &method) {
+    _status_receiver->requireValid();
     RS_WorldRemoteHandleRequest request;
     request.method = method;
-    return _call(request);
-}
-
-RS_WorldTask RS_WorldRemoteHandle::_callTask(const std::string &method) {
-    RS_WorldRemoteHandleRequest request;
-    request.method = method;
-    return _client->callHandleTask(request);
-}
-
-RS_Bytes RS_WorldRemoteHandle::_call(const RS_WorldRemoteHandleRequest &request) {
     RS_WorldRemoteHandleResponse response;
     _client->callHandle(request, response);
-    if (!response.is_ok) _rethrowHandleException(request.method, response);
-    return response.result;
-}
-
-void RS_WorldRemoteHandle::_rethrowHandleException(
-    const std::string &method,
-    const RS_WorldRemoteHandleResponse &response
-) {
-    const std::string &kind = response.error_kind;
-    if (kind == "RS_NotFoundException") RS_THROW(RS_NotFoundException(response.error));
-    if (kind == "RS_DuplicateException") RS_THROW(RS_DuplicateException(response.error));
-    if (kind == "RS_InvalidAccessException") RS_THROW(RS_InvalidAccessException(response.error));
-    if (kind == "RS_InvalidCharacterizationException")
-        RS_THROW(RS_InvalidCharacterizationException(response.error));
-    if (kind == "RS_InvalidArgumentException")
-        RS_THROW(RS_InvalidArgumentException(response.error));
-    if (kind == "RS_InvalidOperationException")
-        RS_THROW(RS_InvalidOperationException(response.error));
-    if (kind == "RS_NotSupportedException") RS_THROW(RS_NotSupportedException(response.error));
-    if (kind == "RS_SerializationException") RS_THROW(RS_SerializationException(response.error));
-    if (kind == "RS_ExecutionException") RS_THROW(RS_ExecutionException(response.error));
+    if (response.is_ok) return;
     RS_THROW(RS_CommunicationException(
         "Handle method [{}] failed on the server: {}", method, response.error
     ));
+}
+
+std::shared_future<RS_WorldTaskData> RS_WorldRemoteHandle::_callTask(const std::string &method) {
+    _status_receiver->requireValid();
+    RS_WorldRemoteHandleRequest request;
+    request.method = method;
+    return _client->callHandleTask(request);
 }
 
 }  // namespace rise

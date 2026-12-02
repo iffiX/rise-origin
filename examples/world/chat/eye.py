@@ -85,7 +85,7 @@ class WorldEye:
             camera_name: The camera entity's name in the world.
         """
         try:
-            found = handle.find_entity(camera_name)
+            found = handle.find_entity(camera_name).get()
         except Exception:  # noqa: BLE001 - a missing camera is not an error here
             return False
         entity = getattr(found, "value", found)

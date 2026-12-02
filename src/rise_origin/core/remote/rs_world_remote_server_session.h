@@ -134,15 +134,14 @@ class RS_WorldRemoteServerSession {
      * World methods
      *****************************************************************/
     /**
-     * @brief Returns the named piece of kernel information, empty when the world is not live.
-     * @throws RS_CommunicationException when the supervisor is gone.
-     */
-    std::string getInfo(const std::string &info_name);
-
-    /**
      * @brief The status of the world as last delivered.
      */
     RSE_WorldStatus getStatus();
+
+    /**
+     * @brief The info of the world as last delivered, keyed by info name.
+     */
+    std::unordered_map<std::string, std::string> getWorldInfo();
 
     /**
      * @brief Pauses the world.
@@ -211,55 +210,55 @@ class RS_WorldRemoteServerSession {
     );
 
     /**
-     * @brief Whether the entity is frozen, false when the world is not live.
+     * @brief Whether the entity is frozen, false when no entity carries the name.
      * @throws RS_CommunicationException when the supervisor is gone.
      */
     bool isEntityFrozen(const std::string &name);
 
     /**
-     * @brief Returns the resource of the name, empty when the world is not live.
+     * @brief Returns the resource of the name.
      * @throws RS_NotFoundException when no resource carries the name.
      * @throws RS_CommunicationException when the supervisor is gone.
      */
     rsc::RSC_ResourceVariant findResource(const std::string &name);
 
     /**
-     * @brief Returns the essence of the name, empty when the world is not live.
+     * @brief Returns the essence of the name.
      * @throws RS_NotFoundException when no essence carries the name.
      * @throws RS_CommunicationException when the supervisor is gone.
      */
     rsc::RSC_EssenceVariant findEssence(const std::string &name);
 
     /**
-     * @brief Returns the entity of the name, empty when the world is not live.
+     * @brief Returns the entity of the name.
      * @throws RS_NotFoundException when no entity carries the name.
      * @throws RS_CommunicationException when the supervisor is gone.
      */
     rsc::RSC_EntityVariant findEntity(const std::string &name);
 
     /**
-     * @brief Returns the record of the name, empty when the world is not live.
+     * @brief Returns the record of the name.
      * @throws RS_NotFoundException when no record carries the name.
      * @throws RS_CommunicationException when the supervisor is gone.
      */
     rsc::RSC_RecordVariant findRecord(const std::string &name);
 
     /**
-     * @brief Returns the signal of the name, empty when the world is not live.
+     * @brief Returns the signal of the name.
      * @throws RS_NotFoundException when no signal carries the name.
      * @throws RS_CommunicationException when the supervisor is gone.
      */
     rsc::RSC_SignalVariant findSignal(const std::string &name);
 
     /**
-     * @brief Returns the recorder of the name, empty when the world is not live.
+     * @brief Returns the recorder of the name.
      * @throws RS_NotFoundException when no recorder carries the name.
      * @throws RS_CommunicationException when the supervisor is gone.
      */
     rsc::RSC_RecorderVariant findRecorder(const std::string &name);
 
     /**
-     * @brief Returns the controller of the name, empty when the world is not live.
+     * @brief Returns the controller of the name.
      * @throws RS_NotFoundException when no controller carries the name.
      * @throws RS_CommunicationException when the supervisor is gone.
      */
@@ -370,97 +369,102 @@ class RS_WorldRemoteServerSession {
      * @throws RS_InvalidAccessException when the user neither holds the name nor administers.
      * @throws RS_CommunicationException when the supervisor is gone.
      */
-    RS_WorldTask removeWithDependents(const RS_WorldCharacterizationName &name);
+    std::shared_future<RS_WorldTaskData> removeWithDependents(
+        const RS_WorldCharacterizationName &name
+    );
 
     /**
-     * @brief Queues a change of the simulation settings and returns the task that answers it.
+     * @brief Queues a change of the simulation settings and returns the future of its result.
      */
-    RS_WorldTask setSimulation(const rsc::RSC_Simulation &simulation);
+    std::shared_future<RS_WorldTaskData> setSimulation(const rsc::RSC_Simulation &simulation);
 
     /**
-     * @brief Queues the addition of the resource and returns the task that answers it.
+     * @brief Queues the addition of the resource and returns the future of its result.
      */
-    RS_WorldTask addResource(const rsc::RSC_ResourceVariant &resource);
+    std::shared_future<RS_WorldTaskData> addResource(const rsc::RSC_ResourceVariant &resource);
 
     /**
-     * @brief Queues the removal of the named resource and returns the task that answers it.
+     * @brief Queues the removal of the named resource and returns the future of its result.
      */
-    RS_WorldTask removeResource(const std::string &name);
+    std::shared_future<RS_WorldTaskData> removeResource(const std::string &name);
 
     /**
-     * @brief Queues the addition of the essence and returns the task that answers it.
+     * @brief Queues the addition of the essence and returns the future of its result.
      */
-    RS_WorldTask addEssence(const rsc::RSC_EssenceVariant &essence);
+    std::shared_future<RS_WorldTaskData> addEssence(const rsc::RSC_EssenceVariant &essence);
 
     /**
-     * @brief Queues the update of the named essence and returns the task that answers it.
+     * @brief Queues the update of the named essence and returns the future of its result.
      */
-    RS_WorldTask updateEssence(const std::string &name, const rsc::RSC_EssenceVariant &essence);
+    std::shared_future<RS_WorldTaskData>
+    updateEssence(const std::string &name, const rsc::RSC_EssenceVariant &essence);
 
     /**
-     * @brief Queues the removal of the named essence and returns the task that answers it.
+     * @brief Queues the removal of the named essence and returns the future of its result.
      */
-    RS_WorldTask removeEssence(const std::string &name);
+    std::shared_future<RS_WorldTaskData> removeEssence(const std::string &name);
 
     /**
-     * @brief Queues the addition of the entity and returns the task that answers it.
+     * @brief Queues the addition of the entity and returns the future of its result.
      */
-    RS_WorldTask addEntity(const rsc::RSC_EntityVariant &entity);
+    std::shared_future<RS_WorldTaskData> addEntity(const rsc::RSC_EntityVariant &entity);
 
     /**
-     * @brief Queues the removal of the named entity and returns the task that answers it.
+     * @brief Queues the removal of the named entity and returns the future of its result.
      */
-    RS_WorldTask removeEntity(const std::string &name);
+    std::shared_future<RS_WorldTaskData> removeEntity(const std::string &name);
 
     /**
-     * @brief Queues the freeze of the named entity and returns the task that answers it.
+     * @brief Queues the freeze of the named entity and returns the future of its result.
      */
-    RS_WorldTask freezeEntity(const std::string &name);
+    std::shared_future<RS_WorldTaskData> freezeEntity(const std::string &name);
 
     /**
-     * @brief Queues the unfreeze of the named entity and returns the task that answers it.
+     * @brief Queues the unfreeze of the named entity and returns the future of its result.
      */
-    RS_WorldTask unfreezeEntity(const std::string &name);
+    std::shared_future<RS_WorldTaskData> unfreezeEntity(const std::string &name);
 
     /**
-     * @brief Queues the addition of the record and returns the task that answers it.
+     * @brief Queues the addition of the record and returns the future of its result.
      */
-    RS_WorldTask addRecord(const rsc::RSC_RecordVariant &record);
+    std::shared_future<RS_WorldTaskData> addRecord(const rsc::RSC_RecordVariant &record);
 
     /**
-     * @brief Queues the removal of the named record and returns the task that answers it.
+     * @brief Queues the removal of the named record and returns the future of its result.
      */
-    RS_WorldTask removeRecord(const std::string &name);
+    std::shared_future<RS_WorldTaskData> removeRecord(const std::string &name);
 
     /**
-     * @brief Queues the addition of the signal and returns the task that answers it.
+     * @brief Queues the addition of the signal and returns the future of its result.
      */
-    RS_WorldTask addSignal(const rsc::RSC_SignalVariant &signal);
+    std::shared_future<RS_WorldTaskData> addSignal(const rsc::RSC_SignalVariant &signal);
 
     /**
-     * @brief Queues the removal of the named signal and returns the task that answers it.
+     * @brief Queues the removal of the named signal and returns the future of its result.
      */
-    RS_WorldTask removeSignal(const std::string &name);
+    std::shared_future<RS_WorldTaskData> removeSignal(const std::string &name);
 
     /**
-     * @brief Queues the addition of the recorder and returns the task that answers it.
+     * @brief Queues the addition of the recorder and returns the future of its result.
      */
-    RS_WorldTask addRecorder(const rsc::RSC_RecorderVariant &recorder);
+    std::shared_future<RS_WorldTaskData> addRecorder(const rsc::RSC_RecorderVariant &recorder);
 
     /**
-     * @brief Queues the removal of the named recorder and returns the task that answers it.
+     * @brief Queues the removal of the named recorder and returns the future of its result.
      */
-    RS_WorldTask removeRecorder(const std::string &name);
+    std::shared_future<RS_WorldTaskData> removeRecorder(const std::string &name);
 
     /**
-     * @brief Queues the addition of the controller and returns the task that answers it.
+     * @brief Queues the addition of the controller and returns the future of its result.
      */
-    RS_WorldTask addController(const rsc::RSC_ControllerVariant &controller);
+    std::shared_future<RS_WorldTaskData> addController(
+        const rsc::RSC_ControllerVariant &controller
+    );
 
     /**
-     * @brief Queues the removal of the named controller and returns the task that answers it.
+     * @brief Queues the removal of the named controller and returns the future of its result.
      */
-    RS_WorldTask removeController(const std::string &name);
+    std::shared_future<RS_WorldTaskData> removeController(const std::string &name);
 
     /*****************************************************************
      * Message methods
@@ -491,9 +495,15 @@ class RS_WorldRemoteServerSession {
     void deliverMessages(const std::vector<RS_WorldMessage> &messages);
 
     /**
-     * @brief Sets the status this user sees. An end status also closes the message log.
+     * @brief Sets the status this user sees. An end status also closes the message log and
+     *        finishes the tasks still pending as never answered.
      */
     void deliverWorldStatus(RSE_WorldStatus status, const std::string &status_info);
+
+    /**
+     * @brief Sets the world's info this user sees.
+     */
+    void deliverWorldInfo(const std::unordered_map<std::string, std::string> &info);
 
     /*****************************************************************
      * Control exchange methods
@@ -641,6 +651,7 @@ class RS_WorldRemoteServerSession {
     /// The status of the world as last delivered, and its info.
     RSE_WorldStatus _world_status = RSE_WORLD_PENDING;
     std::string _world_status_info;
+    std::unordered_map<std::string, std::string> _world_info;
     std::mutex _world_status_mutex;
 
     /// Next transaction id handed out.
@@ -753,21 +764,28 @@ class RS_WorldRemoteServerSession {
     RS_WorldTransaction _createTransaction();
 
     /**
-     * @brief Appends a command to the transaction and returns the task that answers it.
+     * @brief Appends a command to the transaction and returns the future of its result.
      */
-    RS_WorldTask _addCommand(RS_WorldTransaction &transaction, RS_WorldCommand command);
+    std::shared_future<RS_WorldTaskData>
+    _addCommand(RS_WorldTransaction &transaction, RS_WorldCommand command);
 
     /**
      * @brief Hands the transaction to the supervisor as this user. Every task it owes is answered
-     *        once the result is delivered, or at once when the supervisor is gone.
+     *        once the result is delivered, or finished as never answered when the world has
+     *        ended.
      */
     void _submitTransaction(RS_WorldTransaction transaction);
 
     /**
-     * @brief Appends the command to the open transaction, or submits it as a transaction of its
-     *        own, and returns its task.
+     * @brief Finishes every task still pending with RS_ClosedException.
      */
-    RS_WorldTask _queueCommand(RSE_WorldCommandType type, RS_Any argument);
+    void _closePendingPromises();
+
+    /**
+     * @brief Appends the command to the open transaction, or submits it as a transaction of its
+     *        own, and returns the future of its result.
+     */
+    std::shared_future<RS_WorldTaskData> _queueCommand(RSE_WorldCommandType type, RS_Any argument);
 
     /**
      * @brief Takes the promises of a transaction out of the table, empty when it has none.

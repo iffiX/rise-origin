@@ -34,42 +34,42 @@ class RS_WorldSessionHandle : public RS_WorldForwardHandle {
      */
     [[nodiscard]] RSE_WorldSessionScope scope() const { return _scope; }
 
-    // Root.
-    RS_WorldCharacterizationNames getModifiableCharacterizationNames() override;
-    RS_WorldCharacterizationNames getOwnedCharacterizationNames() override;
-    RS_WorldTask removeWithDependents(const RS_WorldCharacterizationName &name) override;
+    // Whole world.
+    RS_WorldTask<RS_WorldCharacterizationNames> getModifiableCharacterizationNames() override;
+    RS_WorldTask<RS_WorldCharacterizationNames> getOwnedCharacterizationNames() override;
+    RS_WorldTask<void> removeWithDependents(const RS_WorldCharacterizationName &name) override;
 
     // Resource.
-    RS_WorldTask addResource(const rsc::RSC_ResourceVariant &resource) override;
-    RS_WorldTask removeResource(const std::string &name) override;
+    RS_WorldTask<RGid> addResource(const rsc::RSC_ResourceVariant &resource) override;
+    RS_WorldTask<void> removeResource(const std::string &name) override;
 
     // Essence.
-    RS_WorldTask addEssence(const rsc::RSC_EssenceVariant &essence) override;
-    RS_WorldTask
+    RS_WorldTask<RGid> addEssence(const rsc::RSC_EssenceVariant &essence) override;
+    RS_WorldTask<RGid>
     updateEssence(const std::string &name, const rsc::RSC_EssenceVariant &essence) override;
-    RS_WorldTask removeEssence(const std::string &name) override;
+    RS_WorldTask<void> removeEssence(const std::string &name) override;
 
     // Entity.
-    RS_WorldTask addEntity(const rsc::RSC_EntityVariant &entity) override;
-    RS_WorldTask removeEntity(const std::string &name) override;
-    RS_WorldTask freezeEntity(const std::string &name) override;
-    RS_WorldTask unfreezeEntity(const std::string &name) override;
+    RS_WorldTask<RGid> addEntity(const rsc::RSC_EntityVariant &entity) override;
+    RS_WorldTask<void> removeEntity(const std::string &name) override;
+    RS_WorldTask<void> freezeEntity(const std::string &name) override;
+    RS_WorldTask<void> unfreezeEntity(const std::string &name) override;
 
     // Record.
-    RS_WorldTask addRecord(const rsc::RSC_RecordVariant &record) override;
-    RS_WorldTask removeRecord(const std::string &name) override;
+    RS_WorldTask<RGid> addRecord(const rsc::RSC_RecordVariant &record) override;
+    RS_WorldTask<void> removeRecord(const std::string &name) override;
 
     // Signal.
-    RS_WorldTask addSignal(const rsc::RSC_SignalVariant &signal) override;
-    RS_WorldTask removeSignal(const std::string &name) override;
+    RS_WorldTask<RGid> addSignal(const rsc::RSC_SignalVariant &signal) override;
+    RS_WorldTask<void> removeSignal(const std::string &name) override;
 
     // Recorder.
-    RS_WorldTask addRecorder(const rsc::RSC_RecorderVariant &recorder) override;
-    RS_WorldTask removeRecorder(const std::string &name) override;
+    RS_WorldTask<RGid> addRecorder(const rsc::RSC_RecorderVariant &recorder) override;
+    RS_WorldTask<void> removeRecorder(const std::string &name) override;
 
     // Controller.
-    RS_WorldTask addController(const rsc::RSC_ControllerVariant &controller) override;
-    RS_WorldTask removeController(const std::string &name) override;
+    RS_WorldTask<RGid> addController(const rsc::RSC_ControllerVariant &controller) override;
+    RS_WorldTask<void> removeController(const std::string &name) override;
 
    protected:
     /// The session this handle reports every change to.
@@ -82,10 +82,10 @@ class RS_WorldSessionHandle : public RS_WorldForwardHandle {
     RSE_WorldSessionScope _scope;
 
     /**
-     * @brief Returns the error when the name is outside this component's scope, empty when it is
-     *        not.
+     * @brief Returns the refusal when the name is outside this component's scope, a refusal with
+     *        an empty error when it is not.
      */
-    std::string _getScopeError(RSE_WorldRSCType type, const std::string &name);
+    RS_WorldTaskDataFailed _getScopeRefusal(RSE_WorldRSCType type, const std::string &name);
 };
 
 }  // namespace rise

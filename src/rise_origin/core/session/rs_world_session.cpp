@@ -117,25 +117,6 @@ void RS_WorldSession::run(bool is_blocking) {
     }
 }
 
-RS_WorldTask RS_WorldSession::_queueTakeOwnership(
-    RSE_WorldRSCType type,
-    const std::string &name,
-    const std::string &component_name,
-    const RS_WorldTask &task
-) {
-    if (name.empty()) return task;
-    return _queueChange(type, name, component_name, task, true);
-}
-
-RS_WorldTask RS_WorldSession::_queueDropOwnership(
-    RSE_WorldRSCType type,
-    const std::string &name,
-    const RS_WorldTask &task
-) {
-    if (name.empty()) return task;
-    return _queueChange(type, name, {}, task, false);
-}
-
 std::string RS_WorldSession::_findOwner(RSE_WorldRSCType type, const std::string &name) {
     return _database->findOwner(type, name);
 }
@@ -155,40 +136,32 @@ RS_WorldCharacterizationNames RS_WorldSession::_findOwnership(const std::string 
 }
 
 void RS_WorldSession::_monitorThreadFunc() {
-    while (true) {
-        OwnershipChange change;
-        {
-            std::unique_lock lock(_pending_mutex);
-            _pending_cv.wait(lock, [this]() {
-                return _is_monitor_stopped || !_pending_changes.empty();
-            });
-            if (_pending_changes.empty()) return;
-            change = std::move(_pending_changes.front());
-            _pending_changes.pop_front();
+    OwnershipChange change;
+    while (_ownership_change_mailbox.waitAndTakeFirst(change)) {
+        try {
+            RS_WorldTaskData data = change.task.getData();
+            _recordChange(change.type, change.name, change.component_name, data, change.is_added);
+
+            // The caller's task finishes here, so waiting for it reads ownership already
+            // recorded.
+            change.promise.set_value(std::move(data));
+        } catch (const RS_BaseException &) {
+            // The task can never be answered, and the caller's task finishes the same way.
+            change.promise.set_exception(std::current_exception());
         }
-
-        RS_WorldTaskData data = change.task.get();
-        _recordChange(change.type, change.name, change.component_name, data, change.is_added);
-
-        // The caller's task finishes here, so waiting for it reads ownership already recorded.
-        change.promise.set_value(std::move(data));
     }
 }
 
 void RS_WorldSession::_stopMonitor() {
-    {
-        std::lock_guard lock(_pending_mutex);
-        _is_monitor_stopped = true;
-    }
-    _pending_cv.notify_all();
+    _ownership_change_mailbox.close();
     if (_monitor_thread.joinable()) _monitor_thread.join();
 }
 
-RS_WorldTask RS_WorldSession::_queueChange(
+RS_WorldTask<> RS_WorldSession::_queueChange(
     RSE_WorldRSCType type,
     const std::string &name,
     const std::string &component_name,
-    const RS_WorldTask &task,
+    const RS_WorldTask<> &task,
     bool is_added
 ) {
     OwnershipChange change;
@@ -197,13 +170,9 @@ RS_WorldTask RS_WorldSession::_queueChange(
     change.component_name = component_name;
     change.task = task;
     change.is_added = is_added;
-    RS_WorldTask answer(change.promise.get_future().share());
+    RS_WorldTask<> answer(change.promise.get_future().share());
 
-    {
-        std::lock_guard lock(_pending_mutex);
-        _pending_changes.push_back(std::move(change));
-    }
-    _pending_cv.notify_one();
+    if (!_ownership_change_mailbox.post(std::move(change))) return task;
     return answer;
 }
 
@@ -234,8 +203,8 @@ void RS_WorldSession::_loadDatabase() {
         }
     }
 
-    RS_WorldCharacterizationNames world = _raw->getWorldCharacterizationNames();
-    RS_WorldCharacterizationNames owned = _raw->getOwnedCharacterizationNames();
+    RS_WorldCharacterizationNames world = _raw->getWorldCharacterizationNames().get();
+    RS_WorldCharacterizationNames owned = _raw->getOwnedCharacterizationNames().get();
     _loadDatabaseKind(RSE_WORLD_RSC_RESOURCE, world.resources, owned.resources);
     _loadDatabaseKind(RSE_WORLD_RSC_ESSENCE, world.essences, owned.essences);
     _loadDatabaseKind(RSE_WORLD_RSC_ENTITY, world.entities, owned.entities);

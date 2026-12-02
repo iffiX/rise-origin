@@ -22,24 +22,25 @@ class RS_WorldForwardHandle : public RS_WorldHandle {
    public:
     explicit RS_WorldForwardHandle(std::shared_ptr<RS_WorldHandle> raw);
 
-    // Identity.
-    std::string name() override;
-
-    // Info.
-    std::string getInfo(const std::string &info_name) override;
+    // Handle.
     bool isLocal() override;
+    bool isValid() override;
+
+    // World info.
+    std::string name() override;
+    std::string getInfo(const std::string &info_name) override;
 
     // State.
     bool isPending() override;
     bool isRunning() override;
     bool isPaused() override;
     bool isEnd() override;
-    void pause() override;
-    void resume() override;
-    void terminate() override;
+    RS_WorldTask<void> pause() override;
+    RS_WorldTask<void> resume() override;
+    RS_WorldTask<void> terminate() override;
     RSE_WorldStatus getStatus() override;
     bool waitForRunning() override;
-    void waitForEnd() override;
+    bool waitForEnd() override;
     RSE_WorldStatus waitForStatusChange(RSE_WorldStatus last_status) override;
 
     // Messages.
@@ -59,73 +60,73 @@ class RS_WorldForwardHandle : public RS_WorldHandle {
     void beginModificationTransaction() override;
     void endModificationTransaction() override;
 
-    // Root.
-    rsc::RSC_World getWorld() override;
-    RS_WorldCharacterizationNames getWorldCharacterizationNames() override;
-    RS_WorldCharacterizationNames getModifiableCharacterizationNames() override;
-    RS_WorldCharacterizationNames getOwnedCharacterizationNames() override;
-    std::vector<RS_WorldCharacterizationName> findDirectDependencies(
+    // Whole world.
+    RS_WorldTask<rsc::RSC_World> getWorld() override;
+    RS_WorldTask<RS_WorldCharacterizationNames> getWorldCharacterizationNames() override;
+    RS_WorldTask<RS_WorldCharacterizationNames> getModifiableCharacterizationNames() override;
+    RS_WorldTask<RS_WorldCharacterizationNames> getOwnedCharacterizationNames() override;
+    RS_WorldTask<std::vector<RS_WorldCharacterizationName>> findDirectDependencies(
         const RS_WorldCharacterizationName &name
     ) override;
-    std::vector<RS_WorldCharacterizationName> findDirectDependents(
+    RS_WorldTask<std::vector<RS_WorldCharacterizationName>> findDirectDependents(
         const RS_WorldCharacterizationName &name
     ) override;
-    RS_WorldTask removeWithDependents(const RS_WorldCharacterizationName &name) override;
-    RS_WorldTask setSimulation(const rsc::RSC_Simulation &simulation) override;
+    RS_WorldTask<void> removeWithDependents(const RS_WorldCharacterizationName &name) override;
+    RS_WorldTask<void> setSimulation(const rsc::RSC_Simulation &simulation) override;
 
     // Resource.
-    RS_WorldTask addResource(const rsc::RSC_ResourceVariant &resource) override;
-    RS_WorldTask removeResource(const std::string &name) override;
-    rsc::RSC_ResourceVariant findResource(const std::string &name) override;
-    RGid findResourceGID(const std::string &name) override;
-    std::string findResourceName(RGid gid) override;
+    RS_WorldTask<RGid> addResource(const rsc::RSC_ResourceVariant &resource) override;
+    RS_WorldTask<void> removeResource(const std::string &name) override;
+    RS_WorldTask<rsc::RSC_ResourceVariant> findResource(const std::string &name) override;
+    RS_WorldTask<RGid> findResourceGID(const std::string &name) override;
+    RS_WorldTask<std::string> findResourceName(RGid gid) override;
 
     // Essence.
-    RS_WorldTask addEssence(const rsc::RSC_EssenceVariant &essence) override;
-    RS_WorldTask
+    RS_WorldTask<RGid> addEssence(const rsc::RSC_EssenceVariant &essence) override;
+    RS_WorldTask<RGid>
     updateEssence(const std::string &name, const rsc::RSC_EssenceVariant &essence) override;
-    RS_WorldTask removeEssence(const std::string &name) override;
-    rsc::RSC_EssenceVariant findEssence(const std::string &name) override;
-    RGid findEssenceGID(const std::string &name) override;
-    std::string findEssenceName(RGid gid) override;
+    RS_WorldTask<void> removeEssence(const std::string &name) override;
+    RS_WorldTask<rsc::RSC_EssenceVariant> findEssence(const std::string &name) override;
+    RS_WorldTask<RGid> findEssenceGID(const std::string &name) override;
+    RS_WorldTask<std::string> findEssenceName(RGid gid) override;
 
     // Entity.
-    RS_WorldTask addEntity(const rsc::RSC_EntityVariant &entity) override;
-    RS_WorldTask removeEntity(const std::string &name) override;
-    RS_WorldTask freezeEntity(const std::string &name) override;
-    RS_WorldTask unfreezeEntity(const std::string &name) override;
-    bool isEntityFrozen(const std::string &name) override;
-    rsc::RSC_EntityVariant findEntity(const std::string &name) override;
-    RGid findEntityGID(const std::string &name) override;
-    std::string findEntityName(RGid gid) override;
+    RS_WorldTask<RGid> addEntity(const rsc::RSC_EntityVariant &entity) override;
+    RS_WorldTask<void> removeEntity(const std::string &name) override;
+    RS_WorldTask<void> freezeEntity(const std::string &name) override;
+    RS_WorldTask<void> unfreezeEntity(const std::string &name) override;
+    RS_WorldTask<bool> isEntityFrozen(const std::string &name) override;
+    RS_WorldTask<rsc::RSC_EntityVariant> findEntity(const std::string &name) override;
+    RS_WorldTask<RGid> findEntityGID(const std::string &name) override;
+    RS_WorldTask<std::string> findEntityName(RGid gid) override;
 
     // Record.
-    RS_WorldTask addRecord(const rsc::RSC_RecordVariant &record) override;
-    RS_WorldTask removeRecord(const std::string &name) override;
-    rsc::RSC_RecordVariant findRecord(const std::string &name) override;
-    RGid findRecordGID(const std::string &name) override;
-    std::string findRecordName(RGid gid) override;
+    RS_WorldTask<RGid> addRecord(const rsc::RSC_RecordVariant &record) override;
+    RS_WorldTask<void> removeRecord(const std::string &name) override;
+    RS_WorldTask<rsc::RSC_RecordVariant> findRecord(const std::string &name) override;
+    RS_WorldTask<RGid> findRecordGID(const std::string &name) override;
+    RS_WorldTask<std::string> findRecordName(RGid gid) override;
 
     // Signal.
-    RS_WorldTask addSignal(const rsc::RSC_SignalVariant &signal) override;
-    RS_WorldTask removeSignal(const std::string &name) override;
-    rsc::RSC_SignalVariant findSignal(const std::string &name) override;
-    RGid findSignalGID(const std::string &name) override;
-    std::string findSignalName(RGid gid) override;
+    RS_WorldTask<RGid> addSignal(const rsc::RSC_SignalVariant &signal) override;
+    RS_WorldTask<void> removeSignal(const std::string &name) override;
+    RS_WorldTask<rsc::RSC_SignalVariant> findSignal(const std::string &name) override;
+    RS_WorldTask<RGid> findSignalGID(const std::string &name) override;
+    RS_WorldTask<std::string> findSignalName(RGid gid) override;
 
     // Recorder.
-    RS_WorldTask addRecorder(const rsc::RSC_RecorderVariant &recorder) override;
-    RS_WorldTask removeRecorder(const std::string &name) override;
-    rsc::RSC_RecorderVariant findRecorder(const std::string &name) override;
-    RGid findRecorderGID(const std::string &name) override;
-    std::string findRecorderName(RGid gid) override;
+    RS_WorldTask<RGid> addRecorder(const rsc::RSC_RecorderVariant &recorder) override;
+    RS_WorldTask<void> removeRecorder(const std::string &name) override;
+    RS_WorldTask<rsc::RSC_RecorderVariant> findRecorder(const std::string &name) override;
+    RS_WorldTask<RGid> findRecorderGID(const std::string &name) override;
+    RS_WorldTask<std::string> findRecorderName(RGid gid) override;
 
     // Controller.
-    RS_WorldTask addController(const rsc::RSC_ControllerVariant &controller) override;
-    RS_WorldTask removeController(const std::string &name) override;
-    rsc::RSC_ControllerVariant findController(const std::string &name) override;
-    RGid findControllerGID(const std::string &name) override;
-    std::string findControllerName(RGid gid) override;
+    RS_WorldTask<RGid> addController(const rsc::RSC_ControllerVariant &controller) override;
+    RS_WorldTask<void> removeController(const std::string &name) override;
+    RS_WorldTask<rsc::RSC_ControllerVariant> findController(const std::string &name) override;
+    RS_WorldTask<RGid> findControllerGID(const std::string &name) override;
+    RS_WorldTask<std::string> findControllerName(RGid gid) override;
 
    protected:
     /// Whether a characterization type carries a name member.

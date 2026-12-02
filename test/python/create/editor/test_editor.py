@@ -965,9 +965,9 @@ class TestEditorApplyWorldUpdate:
             try:
                 assert handle.wait_for_running()
                 editor.apply_world_update(update, handle)
-                added = handle.find_entity("second/second").value
+                added = handle.find_entity("second/second").get().value
                 assert added is not None
-                moved = handle.find_entity("first/first").value
+                moved = handle.find_entity("first/first").get().value
                 assert float(moved.origin_position.y) == pytest.approx(2.0, abs=1e-5)
             finally:
                 handle.terminate()

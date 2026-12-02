@@ -281,7 +281,7 @@ class RS_WorldSessionComponentVR : public RS_WorldSessionComponent {
     std::atomic<VRState> _vr_state{VRState::IDLE};
 
     // The adds that stage the VR characterization, polled so a failed one is reported.
-    std::vector<RS_WorldTask> _pending_vr_tasks;
+    std::vector<RS_WorldTask<>> _pending_vr_tasks;
 
     // True while a convert and publish pipeline is in flight, so the borrowed staging is not
     // overwritten in use.
@@ -298,7 +298,7 @@ class RS_WorldSessionComponentVR : public RS_WorldSessionComponent {
     std::string _target_structure[2];
     RVec3rf _hand_prev_position[2];
     RQuat3rf _hand_prev_orientation[2];
-    std::vector<RS_WorldTask> _pending_tasks[2];
+    std::vector<RS_WorldTask<>> _pending_tasks[2];
 
     void _syncVRCharacterization();
     void _syncManipulationCharacterization(RIndex hand);

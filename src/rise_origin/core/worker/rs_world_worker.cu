@@ -641,12 +641,12 @@ void RS_WorldWorker::_reportWorldInfo() {
         "world_static_voxel_num",
         "world_dynamic_voxel_num",
     };
-    std::unordered_map<std::string, std::string> infos;
+    std::unordered_map<std::string, std::string> info;
     for (const char *info_name : info_names) {
-        infos[info_name] = _world->kernel_manager->getInfo(info_name);
+        info[info_name] = _world->kernel_manager->getInfo(info_name);
     }
     try {
-        RS_MODULE_POST(_supervisor, reportWorldInfo, _id, infos);
+        RS_MODULE_POST(_supervisor, reportWorldInfo, _id, info);
     } catch (const RS_CommunicationException &) {
     }
 }

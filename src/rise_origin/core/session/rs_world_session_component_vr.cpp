@@ -2794,7 +2794,8 @@ void RS_WorldSessionComponentVR::onDetach() {
 
 void RS_WorldSessionComponentVR::_syncVRCharacterization() {
     bool is_running = _xr->isRunning();
-    bool is_resident = _access->handle()->findEntityGID(_camera_name) != RS_NULL_GID;
+    bool is_resident =
+        _access->handle()->findEntityGID(_camera_name).getData().is<RS_WorldTaskDataSuccess>();
     switch (_vr_state.load()) {
         case VRState::IDLE:
             if (is_running && is_resident) {
@@ -2807,15 +2808,15 @@ void RS_WorldSessionComponentVR::_syncVRCharacterization() {
                 }
                 _pending_vr_tasks.clear();
                 _access->handle()->beginModificationTransaction();
-                _pending_vr_tasks.push_back(_access->handle()->addEntity(_makeCamera()));
-                _pending_vr_tasks.push_back(
+                _pending_vr_tasks.emplace_back(_access->handle()->addEntity(_makeCamera()));
+                _pending_vr_tasks.emplace_back(
                     _access->handle()->addController(_makeController(_vr_controller_name))
                 );
                 for (RIndex hand = 0; hand < 2; ++hand) {
-                    _pending_vr_tasks.push_back(_access->handle()->addController(
+                    _pending_vr_tasks.emplace_back(_access->handle()->addController(
                         _makeController(_ray_controller_name[hand])
                     ));
-                    _pending_vr_tasks.push_back(_access->handle()->addEntity(
+                    _pending_vr_tasks.emplace_back(_access->handle()->addEntity(
                         _makeRaySensor(_ray_sensor_name[hand], _ray_controller_name[hand])
                     ));
                 }
@@ -2828,7 +2829,7 @@ void RS_WorldSessionComponentVR::_syncVRCharacterization() {
             // partial add down instead of holding here forever waiting for an entity never made.
             bool is_any_failed = false;
             bool is_all_finished = true;
-            for (const RS_WorldTask& task : _pending_vr_tasks) {
+            for (const RS_WorldTask<>& task : _pending_vr_tasks) {
                 RSE_WorldTaskState state = task.state();
                 if (state == RSE_WORLD_TASK_FAIL) is_any_failed = true;
                 if (state == RSE_WORLD_TASK_PENDING) is_all_finished = false;
@@ -2837,12 +2838,12 @@ void RS_WorldSessionComponentVR::_syncVRCharacterization() {
 
             if (is_any_failed) {
                 if (auto logger = logging::get("root")) {
-                    for (const RS_WorldTask& task : _pending_vr_tasks) {
+                    for (const RS_WorldTask<>& task : _pending_vr_tasks) {
                         if (task.state() != RSE_WORLD_TASK_FAIL) continue;
                         logger->error(
                             "VR component '{}' cannot take its place in the world: {}",
                             _name,
-                            task.get().as<RS_WorldTaskDataFailed>().error
+                            task.getData().as<RS_WorldTaskDataFailed>().error
                         );
                     }
                 }
@@ -2890,8 +2891,10 @@ void RS_WorldSessionComponentVR::_syncManipulationCharacterization(RIndex hand) 
             RIndex segment_bid = RS_NULL_INDEX;
             RFloat distance = 0;
             if (!_readRayHit(hand, gid, distance, body_sid, segment_bid)) break;
-            std::string name = handle->findEntityName(gid);
-            if (name.empty() || handle->findEntityGID(name) == RS_NULL_GID) break;
+            RS_WorldTaskData found = handle->findEntityName(gid).getData();
+            if (found.is<RS_WorldTaskDataFailed>()) break;
+            std::string name = found.as<RS_WorldTaskDataSuccess>().value.as<std::string>();
+            if (handle->findEntityGID(name).getData().is<RS_WorldTaskDataFailed>()) break;
             _target_gid[hand] = gid;
             _target_body_sid[hand] = body_sid;
             _target_segment_bid[hand] = segment_bid;
@@ -2914,9 +2917,11 @@ void RS_WorldSessionComponentVR::_syncManipulationCharacterization(RIndex hand) 
             // One transaction so the controller and both signals land together; hold the add tasks.
             _pending_tasks[hand].clear();
             handle->beginModificationTransaction();
-            _pending_tasks[hand].push_back(handle->addController(_makeController(controller_name)));
-            _pending_tasks[hand].push_back(handle->addSignal(rsc::RSC_SignalVariant(transform)));
-            _pending_tasks[hand].push_back(handle->addSignal(rsc::RSC_SignalVariant(force)));
+            _pending_tasks[hand].emplace_back(
+                handle->addController(_makeController(controller_name))
+            );
+            _pending_tasks[hand].emplace_back(handle->addSignal(rsc::RSC_SignalVariant(transform)));
+            _pending_tasks[hand].emplace_back(handle->addSignal(rsc::RSC_SignalVariant(force)));
             handle->endModificationTransaction();
             _manip_state[hand] = ManipulationState::ENGAGING;
             break;
@@ -2927,7 +2932,7 @@ void RS_WorldSessionComponentVR::_syncManipulationCharacterization(RIndex hand) 
             // failure left holding the add tasks would skip it and leak the partial add.
             bool is_any_failed = false;
             bool is_all_finished = true;
-            for (const RS_WorldTask& task : _pending_tasks[hand]) {
+            for (const RS_WorldTask<>& task : _pending_tasks[hand]) {
                 RSE_WorldTaskState state = task.state();
                 if (state == RSE_WORLD_TASK_FAIL) is_any_failed = true;
                 if (state == RSE_WORLD_TASK_PENDING) is_all_finished = false;
@@ -2940,7 +2945,9 @@ void RS_WorldSessionComponentVR::_syncManipulationCharacterization(RIndex hand) 
             break;
         }
         case ManipulationState::ENGAGED: {
-            if (is_trigger && handle->findEntityGID(_target_structure[hand]) != RS_NULL_GID) {
+            if (is_trigger && handle->findEntityGID(_target_structure[hand])
+                                  .getData()
+                                  .is<RS_WorldTaskDataSuccess>()) {
                 // Freeze while grabbing so the transform snaps the body without gravity sag; a push
                 // keeps physics live. Freezing a foreign structure needs the full scope, so without
                 // it the grab still drags the body and only the anti-sag freeze is skipped.
@@ -2968,19 +2975,19 @@ void RS_WorldSessionComponentVR::_syncManipulationCharacterization(RIndex hand) 
                 // Remove both signals and the controller together; a leaked force would keep
                 // pushing.
                 handle->beginModificationTransaction();
-                _pending_tasks[hand].push_back(
+                _pending_tasks[hand].emplace_back(
                     handle->removeSignal(makeWorldSessionSubName(controller_name, "transform"))
                 );
-                _pending_tasks[hand].push_back(
+                _pending_tasks[hand].emplace_back(
                     handle->removeSignal(makeWorldSessionSubName(controller_name, "force"))
                 );
-                _pending_tasks[hand].push_back(handle->removeController(controller_name));
+                _pending_tasks[hand].emplace_back(handle->removeController(controller_name));
                 handle->endModificationTransaction();
                 _target_gid[hand] = RS_NULL_GID;
                 _target_structure[hand].clear();
             }
             bool is_all_finished = true;
-            for (const RS_WorldTask& task : _pending_tasks[hand]) {
+            for (const RS_WorldTask<>& task : _pending_tasks[hand]) {
                 if (task.state() == RSE_WORLD_TASK_PENDING) is_all_finished = false;
             }
             if (is_all_finished) {

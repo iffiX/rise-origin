@@ -92,7 +92,7 @@ def test_removing_a_recorder_mid_write_leaves_a_closed_file():
             refused = handle.remove_recorder("rec")
             refused.wait()
             assert refused.state() == rs.RSE_WORLD_TASK_FAIL
-            assert "region" in refused.get().value.error
+            assert "region" in refused.get_data().value.error
 
             handle.begin_modification_transaction()
             record_task = handle.remove_record("region")
@@ -102,7 +102,9 @@ def test_removing_a_recorder_mid_write_leaves_a_closed_file():
             task.wait()
             assert record_task.state() == rs.RSE_WORLD_TASK_SUCCESS
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-            assert "rec" not in handle.get_world_characterization_names().recorders
+            assert (
+                "rec" not in handle.get_world_characterization_names().get().recorders
+            )
             assert handle.is_running() is True
         finally:
             handle.terminate()
@@ -143,7 +145,7 @@ def test_a_recorder_name_can_be_taken_again_after_it_is_removed():
             for task in tasks:
                 task.wait()
                 assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-            assert "rec" in handle.get_world_characterization_names().recorders
+            assert "rec" in handle.get_world_characterization_names().get().recorders
             _wait_for_a_written_file(second)
         finally:
             handle.terminate()
@@ -253,8 +255,8 @@ def test_an_entity_a_record_hangs_off_is_removed_only_after_the_record():
         task = handle.remove_entity("cube")
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_FAIL
-        assert "linked_region" in task.get().value.error
-        assert "cube" in handle.get_world_characterization_names().entities
+        assert "linked_region" in task.get_data().value.error
+        assert "cube" in handle.get_world_characterization_names().get().entities
         assert handle.is_running() is True
 
         # Dropping the record releases the reference, and the cube goes.
@@ -265,7 +267,7 @@ def test_an_entity_a_record_hangs_off_is_removed_only_after_the_record():
         task = handle.remove_entity("cube")
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-        assert "cube" not in handle.get_world_characterization_names().entities
+        assert "cube" not in handle.get_world_characterization_names().get().entities
         assert handle.is_running() is True
     finally:
         handle.terminate()
@@ -339,11 +341,11 @@ def _wait_for_a_purged_entity(handle, name, timeout_seconds=20.0):
     """Block until the world stops listing the entity, then answer every name."""
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
-        names = handle.get_world_characterization_names()
+        names = handle.get_world_characterization_names().get()
         if name not in names.entities:
             return names
         time.sleep(0.02)
-    return handle.get_world_characterization_names()
+    return handle.get_world_characterization_names().get()
 
 
 def _wait_for_a_written_file(path, min_size=1024, timeout_seconds=10.0):

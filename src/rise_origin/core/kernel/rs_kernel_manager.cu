@@ -278,10 +278,13 @@ void RS_KernelManager::stop() {
     {
         std::lock_guard lock(_running_transaction_mutex);
         _takeMailboxes();
+        // A stopping manager casts no vote. The supervisor drops what was in flight once the
+        // report mailbox is closed.
         while (!_running_transactions.empty()) {
             auto transaction = _running_transactions.begin();
             if (transaction->build_future.valid()) transaction->build_future.wait();
-            _abortRunningTransaction(transaction, "world has terminated");
+            _rollbackRunningTransaction(transaction);
+            _running_transactions.erase(transaction);
         }
     }
     _transaction_report_mailbox.close();
@@ -981,14 +984,8 @@ void RS_KernelManager::step(RBigFloat time_budget) {
 }
 
 void RS_KernelManager::submitTransaction(RS_WorldTransaction transaction) {
-    RS_WorldTransactionReport refused;
-    refused.id = transaction.id;
-    refused.reports.resize(transaction.commands.size());
-    if (_submitted_transaction_mailbox.post(std::move(transaction))) return;
-
-    // The mailbox is closed, so nothing would run or report this transaction.
-    for (auto& report : refused.reports) report.reason = "world has terminated";
-    _pushTransactionReport(std::move(refused));
+    // A closed mailbox drops the transaction, and a stopped manager casts no vote on it.
+    _submitted_transaction_mailbox.post(std::move(transaction));
 }
 
 bool RS_KernelManager::takeTransactionReport(RS_WorldTransactionReport& report) {
@@ -1369,25 +1366,35 @@ void RS_KernelManager::_stepRunningTransaction(
     _running_transactions.splice(first_queued_transaction, _running_transactions, transaction);
 }
 
+void RS_KernelManager::_rollbackRunningTransaction(
+    std::list<RunningTransaction>::iterator transaction
+) {
+    if (transaction->stage == RSE_KERNEL_TRANSACTION_QUEUED) return;
+    try {
+        _rollbackTransaction(transaction->staging);
+    } catch (const std::exception& e) {
+        // A rollback touches the context, so a throw here is a corrupted context.
+        RS_LOG(
+            _logger,
+            error,
+            "While rolling back transaction {}: {}.",
+            transaction->transaction.id,
+            e.what()
+        );
+        _stopOnBrokenKernelData(e.what());
+    }
+}
+
 void RS_KernelManager::_abortRunningTransaction(
     std::list<RunningTransaction>::iterator transaction,
     const std::string& reason
 ) {
-    const RBigIndex id = transaction->transaction.id;
-    if (transaction->stage != RSE_KERNEL_TRANSACTION_QUEUED) {
-        try {
-            _rollbackTransaction(transaction->staging);
-        } catch (const std::exception& e) {
-            // A rollback touches the context, so a throw here is a corrupted context.
-            RS_LOG(_logger, error, "While rolling back transaction {}: {}.", id, e.what());
-            _stopOnBrokenKernelData(e.what());
-        }
-    }
+    _rollbackRunningTransaction(transaction);
 
     // A prepared transaction has been reported already.
     if (transaction->stage != RSE_KERNEL_TRANSACTION_PREPARED) {
         RS_WorldTransactionReport& report = transaction->report;
-        report.id = id;
+        report.id = transaction->transaction.id;
         report.reports.resize(transaction->transaction.commands.size());
         for (RIndex i = transaction->next_command_index; i < RIndex(report.reports.size()); ++i) {
             report.reports[i] = RS_WorldCommandReport{};

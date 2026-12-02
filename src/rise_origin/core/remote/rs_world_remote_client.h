@@ -19,6 +19,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "rise_origin/core/common/rs_world_status_receiver.h"
 #include "rise_origin/core/rs_world_controller.h"
 #include "rise_origin/core/rs_world_handle.h"
 #include "rise_origin/utils/data/rs_bytes.h"
@@ -80,6 +81,17 @@ class RS_WorldRemoteClient {
      */
     [[nodiscard]] RBigIndex getSessionId() const;
 
+    /**
+     * @brief Returns the name of the world, as the server gave it in the handshake.
+     */
+    [[nodiscard]] const std::string &getWorldName() const;
+
+    /**
+     * @brief Returns the receiver of the world's status and info, which also tells whether the
+     *        handle over this client is still valid.
+     */
+    [[nodiscard]] const std::shared_ptr<RS_WorldStatusReceiver> &getStatusReceiver() const;
+
     /*****************************************************************
      * Control, called by the callback thread
      *****************************************************************/
@@ -94,28 +106,23 @@ class RS_WorldRemoteClient {
      *****************************************************************/
     /**
      * @brief Calls one method on the world handle and waits for its answer.
+     * @throws RS_ClosedException when the answer can never arrive because the world ended or the
+     *         client was disconnected.
+     * @throws RS_CommunicationException when the answer can never arrive because the connection
+     *         failed.
      */
     void
     callHandle(const RS_WorldRemoteHandleRequest &request, RS_WorldRemoteHandleResponse &response);
 
     /**
-     * @brief Calls one command on the world handle and returns the task that finishes with it.
+     * @brief Calls one method on the world handle and returns the future of its result, read out
+     *        of the answer by the method's name.
      */
-    RS_WorldTask callHandleTask(const RS_WorldRemoteHandleRequest &request);
+    std::shared_future<RS_WorldTaskData> callHandleTask(const RS_WorldRemoteHandleRequest &request);
 
     /*****************************************************************
-     * World status and messages, mirrored from the server
+     * World messages, mirrored from the server
      *****************************************************************/
-    /**
-     * @brief Returns the status the world last reported.
-     */
-    [[nodiscard]] RSE_WorldStatus getWorldStatus() const;
-
-    /**
-     * @brief Blocks until the world reports a status other than last_status, and returns it.
-     */
-    RSE_WorldStatus waitForWorldStatusChange(RSE_WorldStatus last_status);
-
     /**
      * @brief Returns the messages the world logged, in the shape the handle asks for.
      */
@@ -147,7 +154,8 @@ class RS_WorldRemoteClient {
     void setWorldMessageBufferSize(RSize max_messages);
 
     /**
-     * @brief Blocks until a message at severity level or above arrives, and returns it.
+     * @brief Blocks until a message at severity level or above arrives, and returns it. Returns a
+     *        message with index RS_NULL_BIG_INDEX when the handle stopped being valid first.
      */
     RS_WorldMessage waitForWorldMessage(RSE_WorldMessageLevel level);
 
@@ -155,6 +163,17 @@ class RS_WorldRemoteClient {
     /*****************************************************************
      * State
      *****************************************************************/
+    /**
+     * @brief One handle call still waiting for its answer.
+     */
+    struct PendingTask {
+        /// Handle method that was called, which says how the answer is read.
+        std::string method;
+
+        /// Promise of the call's result.
+        std::promise<RS_WorldTaskData> promise;
+    };
+
     /**
      * @brief What one pack is doing.
      */
@@ -199,6 +218,12 @@ class RS_WorldRemoteClient {
 
     /// Session id the server gave.
     RBigIndex _session_id = 0;
+
+    /// Name of the world, from the handshake.
+    std::string _world_name;
+
+    /// The world's status and info as the server last sent them, shared with the handle.
+    std::shared_ptr<RS_WorldStatusReceiver> _status_receiver;
 
     /// Whether the server is still connected.
     std::atomic<bool> _is_connected{false};
@@ -275,8 +300,9 @@ class RS_WorldRemoteClient {
     /// Answers of the handle calls still waiting, keyed by their request id.
     std::unordered_map<RBigIndex, RS_WorldRemoteHandleResponse> _pending_response;
 
-    /// Commands still waiting for their answer, keyed by their request id.
-    std::unordered_map<RBigIndex, std::promise<RS_WorldTaskData>> _pending_task;
+    /// Calls made through callHandleTask still waiting for their answer, keyed by their request
+    /// id.
+    std::unordered_map<RBigIndex, PendingTask> _pending_task;
 
     /// Guards the waiting handle calls.
     std::mutex _pending_mutex;
@@ -288,17 +314,8 @@ class RS_WorldRemoteClient {
     std::atomic<RBigIndex> _next_request_id{1};
 
     //----------------------------------------------------------------
-    // World status and messages
+    // World messages
     //----------------------------------------------------------------
-    /// Status the world last reported, mirrored so the state calls need no round trip.
-    RSE_WorldStatus _world_status = RSE_WORLD_PENDING;
-
-    /// Guards the mirrored status.
-    mutable std::mutex _status_mutex;
-
-    /// Wakes a status waiter when the world reports a new one.
-    std::condition_variable _status_ready_cv;
-
     /// Mirror of the world's log, oldest first, bounded by the capacity below.
     std::deque<RS_WorldMessage> _message;
 
@@ -411,6 +428,17 @@ class RS_WorldRemoteClient {
      * @brief Wakes everything waiting on the server, so nothing waits on a connection that ended.
      */
     void _wakeEveryWaiter();
+
+    /**
+     * @brief Finishes a task that can never be answered with what a call on the handle throws.
+     */
+    void _failPendingTask(std::promise<RS_WorldTaskData> &promise);
+
+    /**
+     * @brief Reads the result of a handle call out of its answer, by the method that was called.
+     */
+    static RS_WorldTaskData
+    _getTaskData(const std::string &method, const RS_WorldRemoteHandleResponse &response);
 
     /**
      * @brief Returns the steady clock reading frames are timed against, in nanoseconds.

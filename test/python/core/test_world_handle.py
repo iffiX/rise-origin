@@ -8,17 +8,19 @@ The tests walk what the handle answers, in order:
 2. Adding and removing, where a name that is taken fails rather than raises.
 3. Freezing an entity, which holds it out of the step until it is let back in.
 4. Transactions, which hold their calls until the closing bracket.
-5. Tasks, which carry the state of the command they stand for.
+5. Tasks, which carry the state of the call they stand for and the reason of a refusal.
 6. The message log, which the handle bounds and reads back.
 7. Status, which pause and resume move.
 8. Dependencies, which the handle answers one level at a time and removes in order.
 9. Load, where transactions arriving one after another leave the world stepping.
+10. The handle once it is no longer valid, which still reads and no longer calls.
 
 Every world is paced to the wall clock and holds a couple of voxels, so nothing
 drifts out of range while a test runs. Each test builds its own world inline;
 there are no shared fixtures by design, matching the other suites.
 """
 
+import datetime
 import threading
 import time
 
@@ -71,6 +73,12 @@ def _make_handle(name):
     return engine, handle
 
 
+def _is_found(task):
+    """Wait for a find and answer whether the world found what was asked for."""
+    task.wait()
+    return task.state() == rs.RSE_WORLD_TASK_SUCCESS
+
+
 def _keep_materials_in_flight(handle, is_stopped, tasks, in_flight_num):
     """Add and remove one material after another until stopped.
 
@@ -117,7 +125,7 @@ def test_handle_carries_the_world_name():
 def test_handle_returns_the_world_it_runs():
     engine, handle = _make_handle("whole")
     try:
-        world = handle.get_world()
+        world = handle.get_world().get()
         assert world.name == "whole"
         assert [entity.name for entity in world.entities] == ["cube"]
     finally:
@@ -127,10 +135,9 @@ def test_handle_returns_the_world_it_runs():
 def test_handle_finds_an_entity_by_name_and_gid():
     engine, handle = _make_handle("finding")
     try:
-        gid = handle.find_entity_gid("cube")
-        assert gid != rs.RS_NULL_GID
-        assert handle.find_entity_name(gid) == "cube"
-        assert handle.find_entity("cube") is not None
+        gid = handle.find_entity_gid("cube").get()
+        assert handle.find_entity_name(gid).get() == "cube"
+        assert handle.find_entity("cube").get() is not None
     finally:
         engine.stop()
 
@@ -139,7 +146,7 @@ def test_finding_an_unknown_entity_raises():
     engine, handle = _make_handle("finding_unknown")
     try:
         with pytest.raises(rs.RS_LogicException):
-            handle.find_entity("nobody")
+            handle.find_entity("nobody").get()
     finally:
         engine.stop()
 
@@ -155,8 +162,8 @@ def test_an_added_entity_lands_in_the_world():
         task = handle.add_entity(_make_voxel("added", 0.05))
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-        assert handle.find_entity_gid("added") != rs.RS_NULL_GID
-        assert "added" in list(handle.get_world_characterization_names().entities)
+        assert _is_found(handle.find_entity_gid("added"))
+        assert "added" in list(handle.get_world_characterization_names().get().entities)
     finally:
         engine.stop()
 
@@ -173,8 +180,8 @@ def test_the_running_world_has_its_own_copy_of_what_it_was_given():
         # A write to an object after the world was given it does not reach the world.
         world.entities[0].origin_position = (9.0, 0.0, 0.2)
         voxel.origin_position = (9.0, 0.0, 0.2)
-        cube = handle.find_entity("cube").value
-        added = handle.find_entity("added").value
+        cube = handle.find_entity("cube").get().value
+        added = handle.find_entity("added").get().value
         assert cube.origin_position.x == pytest.approx(0.0)
         assert added.origin_position.x == pytest.approx(0.05)
     finally:
@@ -188,7 +195,9 @@ def test_a_removed_entity_leaves_the_world():
         task = handle.remove_entity("added")
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-        assert "added" not in list(handle.get_world_characterization_names().entities)
+        assert "added" not in list(
+            handle.get_world_characterization_names().get().entities
+        )
     finally:
         engine.stop()
 
@@ -213,11 +222,9 @@ def test_a_floor_and_a_cosmic_background_get_gids():
         for task, name in ((floor, "floor"), (sky, "sky")):
             task.wait()
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-            created = task.get().value
-            assert isinstance(created, rs.RS_WorldTaskDataCreated)
-            assert created.gid != rs.RS_NULL_GID
-            assert handle.find_entity_gid(name) == created.gid
-            assert handle.find_entity_name(created.gid) == name
+            gid = task.get()
+            assert handle.find_entity_gid(name).get() == gid
+            assert handle.find_entity_name(gid).get() == name
     finally:
         engine.stop()
 
@@ -226,13 +233,12 @@ def test_an_updated_essence_keeps_its_gid():
     engine, handle = _make_handle("update_keeps_gid")
     try:
         handle.add_essence(rs.RSC_EssenceVariant(rsc.essence.Material("m2"))).wait()
-        gid = handle.find_essence_gid("m2")
-        assert gid != rs.RS_NULL_GID
+        gid = handle.find_essence_gid("m2").get()
         task = handle.update_essence("m2", rs.RSC_EssenceVariant(rsc.essence.Material("m2")))
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-        assert task.get().value.gid == gid
-        assert handle.find_essence_gid("m2") == gid
+        assert task.get() == gid
+        assert handle.find_essence_gid("m2").get() == gid
     finally:
         engine.stop()
 
@@ -312,7 +318,7 @@ def test_two_adds_from_two_threads_both_land():
 
         for name in ("a", "b"):
             assert tasks[name].state() == rs.RSE_WORLD_TASK_SUCCESS
-        names = list(handle.get_world_characterization_names().entities)
+        names = list(handle.get_world_characterization_names().get().entities)
         assert sorted(names) == ["a", "b", "cube"]
     finally:
         engine.stop()
@@ -336,11 +342,11 @@ def test_removing_an_unknown_entity_fails_its_task():
 def test_a_frozen_entity_reports_itself_frozen():
     engine, handle = _make_handle("freezing")
     try:
-        assert handle.is_entity_frozen("cube") is False
+        assert handle.is_entity_frozen("cube").get() is False
         handle.freeze_entity("cube").wait()
-        assert handle.is_entity_frozen("cube") is True
+        assert handle.is_entity_frozen("cube").get() is True
         handle.unfreeze_entity("cube").wait()
-        assert handle.is_entity_frozen("cube") is False
+        assert handle.is_entity_frozen("cube").get() is False
     finally:
         engine.stop()
 
@@ -376,7 +382,7 @@ def test_a_transaction_lands_all_at_once():
         for task in tasks:
             task.wait()
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-        names = list(handle.get_world_characterization_names().entities)
+        names = list(handle.get_world_characterization_names().get().entities)
         assert sorted(names) == ["cube", "held0", "held1", "held2"]
     finally:
         engine.stop()
@@ -411,8 +417,8 @@ def test_a_transaction_with_a_material_and_an_entity_lands_both():
         for task in tasks:
             task.wait()
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-        assert handle.find_essence_gid("m2") != rs.RS_NULL_GID
-        assert handle.find_entity_gid("on_m2") != rs.RS_NULL_GID
+        assert _is_found(handle.find_essence_gid("m2"))
+        assert _is_found(handle.find_entity_gid("on_m2"))
 
         # An add that holds no material runs after it like any other.
         task = handle.add_entity(_make_voxel("after", 0.3))
@@ -438,10 +444,9 @@ def test_a_transaction_updates_an_essence_it_adds():
         assert updated.state() == rs.RSE_WORLD_TASK_SUCCESS
 
         # The update takes the gid the add of the same transaction drew.
-        gid = handle.find_essence_gid("m2")
-        assert gid != rs.RS_NULL_GID
-        assert added.get().value.gid == gid
-        assert updated.get().value.gid == gid
+        gid = handle.find_essence_gid("m2").get()
+        assert added.get() == gid
+        assert updated.get() == gid
     finally:
         engine.stop()
 
@@ -459,6 +464,36 @@ def test_a_transaction_can_be_opened_again():
         engine.stop()
 
 
+def test_ending_a_transaction_that_was_never_begun_does_nothing():
+    engine, handle = _make_handle("transaction_unbegun")
+    try:
+        handle.end_modification_transaction()
+        task = handle.add_entity(_make_voxel("added", 0.05))
+        task.wait()
+        assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+    finally:
+        engine.stop()
+
+
+def test_a_transaction_is_ended_only_by_the_thread_that_began_it():
+    engine, handle = _make_handle("transaction_owner")
+    try:
+        handle.begin_modification_transaction()
+        task = handle.add_entity(_make_voxel("held", 0.05))
+
+        # Another thread's end does nothing, so the command stays held.
+        other = threading.Thread(target=handle.end_modification_transaction)
+        other.start()
+        other.join()
+        assert task.state() == rs.RSE_WORLD_TASK_PENDING
+
+        handle.end_modification_transaction()
+        task.wait()
+        assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
+    finally:
+        engine.stop()
+
+
 def test_a_transaction_with_a_refused_add_lands_nothing():
     engine, handle = _make_handle("transaction_refused")
     try:
@@ -472,7 +507,7 @@ def test_a_transaction_with_a_refused_add_lands_nothing():
         for task in (first, second, third):
             task.wait()
             assert task.state() == rs.RSE_WORLD_TASK_FAIL
-        names = list(handle.get_world_characterization_names().entities)
+        names = list(handle.get_world_characterization_names().get().entities)
         assert names == ["cube"]
     finally:
         engine.stop()
@@ -489,9 +524,9 @@ def test_a_transaction_removes_and_adds_one_name():
         for task in (removed, added):
             task.wait()
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-        names = list(handle.get_world_characterization_names().entities)
+        names = list(handle.get_world_characterization_names().get().entities)
         assert names == ["cube"]
-        assert handle.find_entity_gid("cube") == added.get().value.gid
+        assert handle.find_entity_gid("cube").get() == added.get()
     finally:
         engine.stop()
 
@@ -509,8 +544,7 @@ def test_a_task_carries_what_it_created():
         assert task.is_valid() is True
         assert task.is_finished() is True
         assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-        assert task.get().value.name == "added"
-        assert task.get().value.gid == handle.find_entity_gid("added")
+        assert task.get() == handle.find_entity_gid("added").get()
     finally:
         engine.stop()
 
@@ -525,7 +559,10 @@ def test_a_task_never_submitted_fails_when_the_world_stops():
 
     assert task.is_finished() is True
     assert task.state() == rs.RSE_WORLD_TASK_FAIL
-    assert task.get().value.error == "world has terminated"
+    with pytest.raises(rs.RS_ClosedException):
+        task.get()
+    with pytest.raises(rs.RS_ClosedException):
+        task.get_data()
 
 
 def test_a_task_waited_with_a_deadline_finishes():
@@ -533,6 +570,58 @@ def test_a_task_waited_with_a_deadline_finishes():
     try:
         task = handle.add_entity(_make_voxel("added", 0.05))
         assert task.wait_for(5.0) == rs.RSE_WORLD_TASK_SUCCESS
+        later = datetime.datetime.now() + datetime.timedelta(seconds=5)
+        removed = handle.remove_entity("added")
+        assert removed.wait_until(later) == rs.RSE_WORLD_TASK_SUCCESS
+        assert removed.get() is None
+    finally:
+        engine.stop()
+
+
+def test_a_name_that_is_not_there_is_refused_as_not_found():
+    engine, handle = _make_handle("refused_not_found")
+    try:
+        for task in (
+            handle.find_entity("nobody"),
+            handle.find_entity_gid("nobody"),
+            handle.find_entity_name(12345),
+            handle.is_entity_frozen("nobody"),
+            handle.remove_entity("nobody"),
+        ):
+            task.wait()
+            assert task.state() == rs.RSE_WORLD_TASK_FAIL
+            refusal = task.get_data().value
+            assert refusal.reason == rs.RSE_WORLD_TASK_FAIL_NOT_FOUND
+            with pytest.raises(rs.RS_NotFoundException):
+                task.get()
+    finally:
+        engine.stop()
+
+
+def test_a_name_that_is_taken_is_refused_as_name_taken():
+    engine, handle = _make_handle("refused_name_taken")
+    try:
+        task = handle.add_entity(_make_voxel("cube", 0.05))
+        task.wait()
+        assert task.get_data().value.reason == rs.RSE_WORLD_TASK_FAIL_NAME_TAKEN
+        with pytest.raises(rs.RS_DuplicateException):
+            task.get()
+    finally:
+        engine.stop()
+
+
+def test_a_command_rolled_back_with_its_transaction_says_so():
+    engine, handle = _make_handle("refused_rolled_back")
+    try:
+        handle.begin_modification_transaction()
+        first = handle.add_entity(_make_voxel("first", 0.05))
+        taken = handle.add_entity(_make_voxel("cube", 0.09))
+        handle.end_modification_transaction()
+        first.wait()
+        assert taken.get_data().value.reason == rs.RSE_WORLD_TASK_FAIL_NAME_TAKEN
+        assert first.get_data().value.reason == rs.RSE_WORLD_TASK_FAIL_ROLLED_BACK
+        with pytest.raises(rs.RS_ExecutionException):
+            first.get()
     finally:
         engine.stop()
 
@@ -643,10 +732,10 @@ def test_the_handle_answers_what_is_built_on_what():
     try:
         base, cam = _mount_camera(handle)
         material = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ESSENCE, "m")
-        assert handle.find_direct_dependents(base) == [cam]
-        assert handle.find_direct_dependencies(cam) == [base]
-        assert handle.find_direct_dependencies(base) == [material]
-        assert handle.find_direct_dependents(cam) == []
+        assert handle.find_direct_dependents(base).get() == [cam]
+        assert handle.find_direct_dependencies(cam).get() == [base]
+        assert handle.find_direct_dependencies(base).get() == [material]
+        assert handle.find_direct_dependents(cam).get() == []
     finally:
         engine.stop()
 
@@ -659,15 +748,18 @@ def test_removing_with_dependents_takes_the_camera_with_the_voxel():
         refused = handle.remove_entity("base")
         refused.wait()
         assert refused.state() == rs.RSE_WORLD_TASK_FAIL
-        assert "cam" in refused.get().value.error
+        assert "cam" in refused.get_data().value.error
+        assert refused.get_data().value.reason == rs.RSE_WORLD_TASK_FAIL_HAS_DEPENDENTS
+        with pytest.raises(rs.RS_InvalidOperationException):
+            refused.get()
 
         task = handle.remove_with_dependents(base)
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-        names = list(handle.get_world_characterization_names().entities)
+        names = list(handle.get_world_characterization_names().get().entities)
         assert names == ["cube"]
         with pytest.raises(rs.RS_NotFoundException):
-            handle.find_direct_dependents(base)
+            handle.find_direct_dependents(base).get()
     finally:
         engine.stop()
 
@@ -677,9 +769,9 @@ def test_asking_about_an_unknown_name_raises():
     try:
         nobody = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "nobody")
         with pytest.raises(rs.RS_NotFoundException):
-            handle.find_direct_dependencies(nobody)
+            handle.find_direct_dependencies(nobody).get()
         with pytest.raises(rs.RS_NotFoundException):
-            handle.remove_with_dependents(nobody)
+            handle.remove_with_dependents(nobody).get()
     finally:
         engine.stop()
 
@@ -722,3 +814,111 @@ def test_the_world_keeps_stepping_while_transactions_keep_arriving():
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
     finally:
         engine.stop()
+
+
+# ---------------------------------------------------------------------------
+# 10. The handle once it is no longer valid
+# ---------------------------------------------------------------------------
+
+
+def test_a_handle_is_valid_until_its_world_ends():
+    engine, handle = _make_handle("valid_until_end")
+    assert handle.is_local() is True
+    assert handle.is_valid() is True
+    assert handle.terminate().get() is None
+    assert handle.wait_for_end() is True
+    assert handle.is_valid() is False
+    engine.stop()
+
+
+def test_a_handle_is_not_valid_once_its_engine_stopped():
+    engine, handle = _make_handle("valid_until_stop")
+    engine.stop()
+    assert handle.is_valid() is False
+
+
+def test_an_ended_world_is_still_read_through_its_handle():
+    engine, handle = _make_handle("read_after_end")
+    handle.terminate().get()
+    assert handle.wait_for_end() is True
+    engine.stop()
+
+    assert handle.name() == "read_after_end"
+    assert handle.get_info("device_name") != ""
+    assert handle.get_info("nothing") == ""
+    assert handle.is_end() is True
+    assert handle.is_running() is False
+    assert handle.get_status() == rs.RSE_WorldStatus.RSE_WORLD_END_TERMINATED
+    assert handle.wait_for_running() is False
+    assert handle.wait_for_end() is True
+    assert handle.wait_for_status_change(handle.get_status()) == handle.get_status()
+    assert len(handle.get_messages_matching()) == handle.get_newest_message_index() + 1
+    assert handle.wait_for_message().index == rs.RS_NULL_BIG_INDEX
+
+
+def test_commands_in_flight_when_the_world_ends_succeed_or_close():
+    engine, handle = _make_handle("in_flight_at_the_end")
+    is_stopped = threading.Event()
+    tasks = []
+    submitter = threading.Thread(
+        target=_keep_materials_in_flight, args=(handle, is_stopped, tasks, 256)
+    )
+    submitter.start()
+    try:
+        assert _wait_until(lambda: len(tasks) >= 256) is True
+    finally:
+        is_stopped.set()
+        submitter.join()
+
+    # The world ends with the last commands still on their way.
+    handle.terminate()
+    assert handle.wait_for_end() is True
+    engine.stop()
+
+    # A command the world ran is answered. One it did not reach is never refused in its name.
+    for task in tasks:
+        task.wait()
+        if task.state() == rs.RSE_WORLD_TASK_SUCCESS:
+            continue
+        with pytest.raises(rs.RS_ClosedException):
+            task.get()
+
+
+def test_every_call_that_reaches_the_world_raises_once_it_ended():
+    engine, handle = _make_handle("closed")
+    handle.terminate().get()
+    assert handle.wait_for_end() is True
+
+    cube = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "cube")
+    material = rs.RSC_EssenceVariant(rsc.essence.Material("m2"))
+    calls = (
+        ("pause",),
+        ("resume",),
+        ("begin_modification_transaction",),
+        ("end_modification_transaction",),
+        ("get_world",),
+        ("get_world_characterization_names",),
+        ("get_modifiable_characterization_names",),
+        ("get_owned_characterization_names",),
+        ("find_direct_dependencies", cube),
+        ("find_direct_dependents", cube),
+        ("remove_with_dependents", cube),
+        ("add_essence", material),
+        ("update_essence", "m", material),
+        ("remove_essence", "m"),
+        ("add_entity", _make_voxel("late", 0.05)),
+        ("remove_entity", "cube"),
+        ("freeze_entity", "cube"),
+        ("unfreeze_entity", "cube"),
+        ("is_entity_frozen", "cube"),
+        ("find_entity", "cube"),
+        ("find_entity_gid", "cube"),
+        ("find_entity_name", 0),
+    )
+    for name, *arguments in calls:
+        with pytest.raises(rs.RS_ClosedException):
+            getattr(handle, name)(*arguments)
+
+    # A world that ended needs no terminate.
+    assert handle.terminate().get() is None
+    engine.stop()

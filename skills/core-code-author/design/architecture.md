@@ -44,7 +44,7 @@ Inside `src/rise_origin/core/`:
 | `kernel/` | `RS_KernelContext` in `rs_kernel_context.h`, one flat block of device buffers built from the logic `*_m.h` structs plus the accessor macros (`CTX_G`, `RB_G`, `L_G`); `RS_KernelManager` and one sub manager per characterization kind, such as `RS_KernelStructureVoxelManager` and `RS_KernelForceManager`. |
 | `executor/` | `RS_WorldExecutor`, which runs the step. |
 | `worker/` | `RS_WorldWorker`, which runs one world on one device: it builds the kernel manager, the io manager and the executor and steps them on its own thread. `RS_WorldWorkerPartition`, the share of a world one worker holds: its managers, its message log and the status it last reached. |
-| `handle/` | `RS_WorldLocalHandle` runs every call on the local server, `RS_WorldForwardHandle` passes every call down to the handle below it, `RS_WorldRemoteHandle` drives a served world over its client. |
+| `handle/` | `RS_WorldLocalHandle` runs every call that reaches the world on the local server, `RS_WorldForwardHandle` passes every call down to the handle below it, `RS_WorldRemoteHandle` drives a served world over its client. |
 | `session/` | `RS_WorldSession`, `RS_WorldSessionDatabase`, `RS_WorldSessionHandle` and the components (generic, camera, VR, MCP). |
 | `supervisor/` | `RS_WorldSupervisor`, which admits users and runs their transactions over the participants, its database `RS_WorldSupervisorDatabase` and its lock table `RS_WorldSupervisorLockTable`. |
 | `sentinel/` | `RS_WorldSentinel`, which takes the fault reports of the workers, picks a response, drives the supervisor through it and sends the worker its verdict. |
@@ -53,7 +53,7 @@ Inside `src/rise_origin/core/`:
 | `remote/` | `RS_WorldRemoteServer`, `RS_WorldRemoteServerSession`, `RS_WorldRemoteClient` and the control and video codecs. Boost.Asio TCP with optional TLS. |
 | `guest/` | `RS_WorldGuest`, which attends a world served elsewhere and owns the remote client, the remote handle and the callback for it. |
 | `io/` | `RS_IOManager`, the recorders and controllers of one world and a participant like the kernel manager; `RS_IORecorder` and `RS_IOHDF5Recorder`. |
-| `common/` | What several modules share. `rs_world_module.h` holds `RS_WorldModule`, its two references and the three verbs. `rs_world_transaction.h` holds `RS_WorldTransaction` and `RS_WorldTransactionReport`, the command and vote grains, and `RS_WorldTransactionParticipant`, the two phase contract every manager that lands a transaction implements. The rest: `RS_WorldMessageLog`, the fault report and verdict, the controller route, the record batch, and the metadata structs the handle and the kernel both read. |
+| `common/` | What several modules share. `rs_world_module.h` holds `RS_WorldModule`, its two references and the three verbs. `rs_world_transaction.h` holds `RS_WorldTransaction` and `RS_WorldTransactionReport`, the command and vote grains, and `RS_WorldTransactionParticipant`, the two phase contract every manager that lands a transaction implements. The rest: `RS_WorldMessageLog`, `RS_WorldStatusReceiver`, which keeps the status and info a handle last heard and whether it is still valid, the fault report and verdict, the controller route, the record batch, and the metadata structs the handle and the kernel both read. |
 
 ## 3. The Python side
 

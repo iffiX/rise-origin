@@ -71,6 +71,9 @@ struct RS_WorldUserAdmission {
     /// The messages the world logged before the admission.
     std::vector<RS_WorldMessage> messages;
 
+    /// The world's info at admission, keyed by info name.
+    std::unordered_map<std::string, std::string> info;
+
     template <typename Serializer>
     void serialize(Serializer &s) {
         s("is_admitted", is_admitted);
@@ -79,6 +82,7 @@ struct RS_WorldUserAdmission {
         s("world_status", world_status);
         s("status_info", status_info);
         s("messages", messages);
+        s("info", info);
     }
 };
 
@@ -134,8 +138,8 @@ class RS_WorldSupervisor : public RS_WorldModule<RS_WorldSupervisor> {
     );
 
     /**
-     * @brief Refuse every transaction still waiting as terminated, and close every message log so
-     *        no reader blocks on a stopped supervisor.
+     * @brief Drop every transaction still waiting, and close every message log so no reader
+     *        blocks on a stopped supervisor.
      */
     void stop();
 
@@ -207,11 +211,6 @@ class RS_WorldSupervisor : public RS_WorldModule<RS_WorldSupervisor> {
     std::string getWorldName(const std::string &user_name);
 
     /**
-     * @brief Returns the named piece of kernel information, empty when the world is not live.
-     */
-    std::string getWorldInfo(const std::string &user_name, const std::string &info_name);
-
-    /**
      * @brief Pause, resume or terminate the world.
      * @throws RS_InvalidAccessException when the user is not an administrator.
      */
@@ -221,7 +220,9 @@ class RS_WorldSupervisor : public RS_WorldModule<RS_WorldSupervisor> {
      * @brief Take a user's transaction: lock its rows, check it, hand each part to its
      *        participant. Called by the user, never by a handle.
      * @details Blocks until the supervisor is started. The result the transaction owes is
-     * delivered to the user once it is finished, or at once when the kernel manager has closed.
+     * delivered to the user once it is finished. A transaction still waiting when the world ends
+     * is dropped with no result: the world's end status tells every server.
+     * @throws RS_ClosedException when the world has ended.
      */
     void submitTransaction(const std::string &user_name, RS_WorldTransaction transaction);
 
@@ -278,8 +279,7 @@ class RS_WorldSupervisor : public RS_WorldModule<RS_WorldSupervisor> {
     );
 
     /**
-     * @brief Returns the characterization variant of the name's kind, empty when the world is not
-     *        live.
+     * @brief Returns the characterization variant of the name's kind.
      * @throws RS_NotFoundException when no characterization carries the name.
      */
     RS_Any findCharacterization(
@@ -302,7 +302,7 @@ class RS_WorldSupervisor : public RS_WorldModule<RS_WorldSupervisor> {
     findCharacterizationName(const std::string &user_name, RSE_WorldRSCType rsc_type, RGid gid);
 
     /**
-     * @brief Whether the entity is frozen, false when the world is not live.
+     * @brief Whether the entity is frozen, false when no entity carries the name.
      */
     bool isEntityFrozen(const std::string &user_name, const std::string &name);
 
@@ -378,10 +378,11 @@ class RS_WorldSupervisor : public RS_WorldModule<RS_WorldSupervisor> {
     reportWorldStatus(RIndex worker_id, RSE_WorldStatus status, const std::string &status_info);
 
     /**
-     * @brief Take a worker's runtime numbers, memory and counts, as it reports them once a second.
+     * @brief Take a worker's runtime numbers, memory and counts, as it reports them once a second,
+     *        and deliver them to every server.
      */
     void
-    reportWorldInfo(RIndex worker_id, const std::unordered_map<std::string, std::string> &infos);
+    reportWorldInfo(RIndex worker_id, const std::unordered_map<std::string, std::string> &info);
 
    private:
     /// One command of a submitted transaction, with what the checks and the verdict need.
@@ -448,7 +449,7 @@ class RS_WorldSupervisor : public RS_WorldModule<RS_WorldSupervisor> {
         bool has_requested_exit = false;
 
         /// The worker's runtime numbers as last reported, keyed by info name.
-        std::unordered_map<std::string, std::string> infos;
+        std::unordered_map<std::string, std::string> info;
     };
 
     /// One admitted user: what kind it is and which server serves it.
@@ -596,9 +597,10 @@ class RS_WorldSupervisor : public RS_WorldModule<RS_WorldSupervisor> {
 
     /**
      * @brief Run every check on a transaction whose rows are held, in command order.
-     * @return The reason it is refused and the place of the refused command, or an empty reason.
+     * @return The refusal and the place of the refused command, or a refusal with an empty error
+     *         when nothing is refused.
      */
-    std::string
+    RS_WorldTaskDataFailed
     _checkTransactionUnderLocks(const SubmittedTransaction &transaction, RIndex &failed_index);
 
     /**
@@ -621,13 +623,13 @@ class RS_WorldSupervisor : public RS_WorldModule<RS_WorldSupervisor> {
     void _fillTransactionResults(SubmittedTransaction &transaction);
 
     /**
-     * @brief Set the refused command's result to the reason and every other to aborted
-     *        naming that reason.
+     * @brief Set the refused command's result to the refusal and every other to rolled back
+     *        naming that refusal. RS_NULL_INDEX refuses every command.
      */
     void _refuseTransaction(
         SubmittedTransaction &transaction,
         RIndex failed_index,
-        const std::string &reason
+        const RS_WorldTaskDataFailed &refusal
     );
 
     /**

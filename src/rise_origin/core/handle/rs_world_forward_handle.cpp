@@ -11,18 +11,20 @@ RS_WorldForwardHandle::RS_WorldForwardHandle(std::shared_ptr<RS_WorldHandle> raw
     : _raw(std::move(raw)) {}
 
 /*****************************************************************
- * Identity
+ * Handle
+ *****************************************************************/
+bool RS_WorldForwardHandle::isLocal() { return _raw->isLocal(); }
+
+bool RS_WorldForwardHandle::isValid() { return _raw->isValid(); }
+
+/*****************************************************************
+ * World info
  *****************************************************************/
 std::string RS_WorldForwardHandle::name() { return _raw->name(); }
 
-/*****************************************************************
- * Info
- *****************************************************************/
 std::string RS_WorldForwardHandle::getInfo(const std::string &info_name) {
     return _raw->getInfo(info_name);
 }
-
-bool RS_WorldForwardHandle::isLocal() { return _raw->isLocal(); }
 
 /*****************************************************************
  * State
@@ -35,17 +37,17 @@ bool RS_WorldForwardHandle::isPaused() { return _raw->isPaused(); }
 
 bool RS_WorldForwardHandle::isEnd() { return _raw->isEnd(); }
 
-void RS_WorldForwardHandle::pause() { _raw->pause(); }
+RS_WorldTask<void> RS_WorldForwardHandle::pause() { return _raw->pause(); }
 
-void RS_WorldForwardHandle::resume() { _raw->resume(); }
+RS_WorldTask<void> RS_WorldForwardHandle::resume() { return _raw->resume(); }
 
-void RS_WorldForwardHandle::terminate() { _raw->terminate(); }
+RS_WorldTask<void> RS_WorldForwardHandle::terminate() { return _raw->terminate(); }
 
 RSE_WorldStatus RS_WorldForwardHandle::getStatus() { return _raw->getStatus(); }
 
 bool RS_WorldForwardHandle::waitForRunning() { return _raw->waitForRunning(); }
 
-void RS_WorldForwardHandle::waitForEnd() { _raw->waitForEnd(); }
+bool RS_WorldForwardHandle::waitForEnd() { return _raw->waitForEnd(); }
 
 RSE_WorldStatus RS_WorldForwardHandle::waitForStatusChange(RSE_WorldStatus last_status) {
     return _raw->waitForStatusChange(last_status);
@@ -85,211 +87,229 @@ void RS_WorldForwardHandle::beginModificationTransaction() { _raw->beginModifica
 void RS_WorldForwardHandle::endModificationTransaction() { _raw->endModificationTransaction(); }
 
 /*****************************************************************
- * Root
+ * Whole world
  *****************************************************************/
-rsc::RSC_World RS_WorldForwardHandle::getWorld() { return _raw->getWorld(); }
+RS_WorldTask<rsc::RSC_World> RS_WorldForwardHandle::getWorld() { return _raw->getWorld(); }
 
-RS_WorldCharacterizationNames RS_WorldForwardHandle::getWorldCharacterizationNames() {
+RS_WorldTask<RS_WorldCharacterizationNames> RS_WorldForwardHandle::getWorldCharacterizationNames() {
     return _raw->getWorldCharacterizationNames();
 }
 
-RS_WorldCharacterizationNames RS_WorldForwardHandle::getModifiableCharacterizationNames() {
+RS_WorldTask<RS_WorldCharacterizationNames>
+RS_WorldForwardHandle::getModifiableCharacterizationNames() {
     return _raw->getModifiableCharacterizationNames();
 }
 
-RS_WorldCharacterizationNames RS_WorldForwardHandle::getOwnedCharacterizationNames() {
+RS_WorldTask<RS_WorldCharacterizationNames> RS_WorldForwardHandle::getOwnedCharacterizationNames() {
     return _raw->getOwnedCharacterizationNames();
 }
 
-std::vector<RS_WorldCharacterizationName> RS_WorldForwardHandle::findDirectDependencies(
-    const RS_WorldCharacterizationName &name
-) {
+RS_WorldTask<std::vector<RS_WorldCharacterizationName>>
+RS_WorldForwardHandle::findDirectDependencies(const RS_WorldCharacterizationName &name) {
     return _raw->findDirectDependencies(name);
 }
 
-std::vector<RS_WorldCharacterizationName> RS_WorldForwardHandle::findDirectDependents(
+RS_WorldTask<std::vector<RS_WorldCharacterizationName>> RS_WorldForwardHandle::findDirectDependents(
     const RS_WorldCharacterizationName &name
 ) {
     return _raw->findDirectDependents(name);
 }
 
-RS_WorldTask RS_WorldForwardHandle::removeWithDependents(const RS_WorldCharacterizationName &name) {
+RS_WorldTask<void> RS_WorldForwardHandle::removeWithDependents(
+    const RS_WorldCharacterizationName &name
+) {
     return _raw->removeWithDependents(name);
 }
 
-RS_WorldTask RS_WorldForwardHandle::setSimulation(const rsc::RSC_Simulation &simulation) {
+RS_WorldTask<void> RS_WorldForwardHandle::setSimulation(const rsc::RSC_Simulation &simulation) {
     return _raw->setSimulation(simulation);
 }
 
 /*****************************************************************
  * Resource
  *****************************************************************/
-RS_WorldTask RS_WorldForwardHandle::addResource(const rsc::RSC_ResourceVariant &resource) {
+RS_WorldTask<RGid> RS_WorldForwardHandle::addResource(const rsc::RSC_ResourceVariant &resource) {
     return _raw->addResource(resource);
 }
 
-RS_WorldTask RS_WorldForwardHandle::removeResource(const std::string &name) {
+RS_WorldTask<void> RS_WorldForwardHandle::removeResource(const std::string &name) {
     return _raw->removeResource(name);
 }
 
-rsc::RSC_ResourceVariant RS_WorldForwardHandle::findResource(const std::string &name) {
+RS_WorldTask<rsc::RSC_ResourceVariant> RS_WorldForwardHandle::findResource(
+    const std::string &name
+) {
     return _raw->findResource(name);
 }
 
-RGid RS_WorldForwardHandle::findResourceGID(const std::string &name) {
+RS_WorldTask<RGid> RS_WorldForwardHandle::findResourceGID(const std::string &name) {
     return _raw->findResourceGID(name);
 }
 
-std::string RS_WorldForwardHandle::findResourceName(RGid gid) {
+RS_WorldTask<std::string> RS_WorldForwardHandle::findResourceName(RGid gid) {
     return _raw->findResourceName(gid);
 }
 
 /*****************************************************************
  * Essence
  *****************************************************************/
-RS_WorldTask RS_WorldForwardHandle::addEssence(const rsc::RSC_EssenceVariant &essence) {
+RS_WorldTask<RGid> RS_WorldForwardHandle::addEssence(const rsc::RSC_EssenceVariant &essence) {
     return _raw->addEssence(essence);
 }
 
-RS_WorldTask RS_WorldForwardHandle::updateEssence(
+RS_WorldTask<RGid> RS_WorldForwardHandle::updateEssence(
     const std::string &name,
     const rsc::RSC_EssenceVariant &essence
 ) {
     return _raw->updateEssence(name, essence);
 }
 
-RS_WorldTask RS_WorldForwardHandle::removeEssence(const std::string &name) {
+RS_WorldTask<void> RS_WorldForwardHandle::removeEssence(const std::string &name) {
     return _raw->removeEssence(name);
 }
 
-rsc::RSC_EssenceVariant RS_WorldForwardHandle::findEssence(const std::string &name) {
+RS_WorldTask<rsc::RSC_EssenceVariant> RS_WorldForwardHandle::findEssence(const std::string &name) {
     return _raw->findEssence(name);
 }
 
-RGid RS_WorldForwardHandle::findEssenceGID(const std::string &name) {
+RS_WorldTask<RGid> RS_WorldForwardHandle::findEssenceGID(const std::string &name) {
     return _raw->findEssenceGID(name);
 }
 
-std::string RS_WorldForwardHandle::findEssenceName(RGid gid) { return _raw->findEssenceName(gid); }
+RS_WorldTask<std::string> RS_WorldForwardHandle::findEssenceName(RGid gid) {
+    return _raw->findEssenceName(gid);
+}
 
 /*****************************************************************
  * Entity
  *****************************************************************/
-RS_WorldTask RS_WorldForwardHandle::addEntity(const rsc::RSC_EntityVariant &entity) {
+RS_WorldTask<RGid> RS_WorldForwardHandle::addEntity(const rsc::RSC_EntityVariant &entity) {
     return _raw->addEntity(entity);
 }
 
-RS_WorldTask RS_WorldForwardHandle::removeEntity(const std::string &name) {
+RS_WorldTask<void> RS_WorldForwardHandle::removeEntity(const std::string &name) {
     return _raw->removeEntity(name);
 }
 
-RS_WorldTask RS_WorldForwardHandle::freezeEntity(const std::string &name) {
+RS_WorldTask<void> RS_WorldForwardHandle::freezeEntity(const std::string &name) {
     return _raw->freezeEntity(name);
 }
 
-RS_WorldTask RS_WorldForwardHandle::unfreezeEntity(const std::string &name) {
+RS_WorldTask<void> RS_WorldForwardHandle::unfreezeEntity(const std::string &name) {
     return _raw->unfreezeEntity(name);
 }
 
-bool RS_WorldForwardHandle::isEntityFrozen(const std::string &name) {
+RS_WorldTask<bool> RS_WorldForwardHandle::isEntityFrozen(const std::string &name) {
     return _raw->isEntityFrozen(name);
 }
 
-rsc::RSC_EntityVariant RS_WorldForwardHandle::findEntity(const std::string &name) {
+RS_WorldTask<rsc::RSC_EntityVariant> RS_WorldForwardHandle::findEntity(const std::string &name) {
     return _raw->findEntity(name);
 }
 
-RGid RS_WorldForwardHandle::findEntityGID(const std::string &name) {
+RS_WorldTask<RGid> RS_WorldForwardHandle::findEntityGID(const std::string &name) {
     return _raw->findEntityGID(name);
 }
 
-std::string RS_WorldForwardHandle::findEntityName(RGid gid) { return _raw->findEntityName(gid); }
+RS_WorldTask<std::string> RS_WorldForwardHandle::findEntityName(RGid gid) {
+    return _raw->findEntityName(gid);
+}
 
 /*****************************************************************
  * Record
  *****************************************************************/
-RS_WorldTask RS_WorldForwardHandle::addRecord(const rsc::RSC_RecordVariant &record) {
+RS_WorldTask<RGid> RS_WorldForwardHandle::addRecord(const rsc::RSC_RecordVariant &record) {
     return _raw->addRecord(record);
 }
 
-RS_WorldTask RS_WorldForwardHandle::removeRecord(const std::string &name) {
+RS_WorldTask<void> RS_WorldForwardHandle::removeRecord(const std::string &name) {
     return _raw->removeRecord(name);
 }
 
-rsc::RSC_RecordVariant RS_WorldForwardHandle::findRecord(const std::string &name) {
+RS_WorldTask<rsc::RSC_RecordVariant> RS_WorldForwardHandle::findRecord(const std::string &name) {
     return _raw->findRecord(name);
 }
 
-RGid RS_WorldForwardHandle::findRecordGID(const std::string &name) {
+RS_WorldTask<RGid> RS_WorldForwardHandle::findRecordGID(const std::string &name) {
     return _raw->findRecordGID(name);
 }
 
-std::string RS_WorldForwardHandle::findRecordName(RGid gid) { return _raw->findRecordName(gid); }
+RS_WorldTask<std::string> RS_WorldForwardHandle::findRecordName(RGid gid) {
+    return _raw->findRecordName(gid);
+}
 
 /*****************************************************************
  * Signal
  *****************************************************************/
-RS_WorldTask RS_WorldForwardHandle::addSignal(const rsc::RSC_SignalVariant &signal) {
+RS_WorldTask<RGid> RS_WorldForwardHandle::addSignal(const rsc::RSC_SignalVariant &signal) {
     return _raw->addSignal(signal);
 }
 
-RS_WorldTask RS_WorldForwardHandle::removeSignal(const std::string &name) {
+RS_WorldTask<void> RS_WorldForwardHandle::removeSignal(const std::string &name) {
     return _raw->removeSignal(name);
 }
 
-rsc::RSC_SignalVariant RS_WorldForwardHandle::findSignal(const std::string &name) {
+RS_WorldTask<rsc::RSC_SignalVariant> RS_WorldForwardHandle::findSignal(const std::string &name) {
     return _raw->findSignal(name);
 }
 
-RGid RS_WorldForwardHandle::findSignalGID(const std::string &name) {
+RS_WorldTask<RGid> RS_WorldForwardHandle::findSignalGID(const std::string &name) {
     return _raw->findSignalGID(name);
 }
 
-std::string RS_WorldForwardHandle::findSignalName(RGid gid) { return _raw->findSignalName(gid); }
+RS_WorldTask<std::string> RS_WorldForwardHandle::findSignalName(RGid gid) {
+    return _raw->findSignalName(gid);
+}
 
 /*****************************************************************
  * Recorder
  *****************************************************************/
-RS_WorldTask RS_WorldForwardHandle::addRecorder(const rsc::RSC_RecorderVariant &recorder) {
+RS_WorldTask<RGid> RS_WorldForwardHandle::addRecorder(const rsc::RSC_RecorderVariant &recorder) {
     return _raw->addRecorder(recorder);
 }
 
-RS_WorldTask RS_WorldForwardHandle::removeRecorder(const std::string &name) {
+RS_WorldTask<void> RS_WorldForwardHandle::removeRecorder(const std::string &name) {
     return _raw->removeRecorder(name);
 }
 
-rsc::RSC_RecorderVariant RS_WorldForwardHandle::findRecorder(const std::string &name) {
+RS_WorldTask<rsc::RSC_RecorderVariant> RS_WorldForwardHandle::findRecorder(
+    const std::string &name
+) {
     return _raw->findRecorder(name);
 }
 
-RGid RS_WorldForwardHandle::findRecorderGID(const std::string &name) {
+RS_WorldTask<RGid> RS_WorldForwardHandle::findRecorderGID(const std::string &name) {
     return _raw->findRecorderGID(name);
 }
 
-std::string RS_WorldForwardHandle::findRecorderName(RGid gid) {
+RS_WorldTask<std::string> RS_WorldForwardHandle::findRecorderName(RGid gid) {
     return _raw->findRecorderName(gid);
 }
 
 /*****************************************************************
  * Controller
  *****************************************************************/
-RS_WorldTask RS_WorldForwardHandle::addController(const rsc::RSC_ControllerVariant &controller) {
+RS_WorldTask<RGid> RS_WorldForwardHandle::addController(
+    const rsc::RSC_ControllerVariant &controller
+) {
     return _raw->addController(controller);
 }
 
-RS_WorldTask RS_WorldForwardHandle::removeController(const std::string &name) {
+RS_WorldTask<void> RS_WorldForwardHandle::removeController(const std::string &name) {
     return _raw->removeController(name);
 }
 
-rsc::RSC_ControllerVariant RS_WorldForwardHandle::findController(const std::string &name) {
+RS_WorldTask<rsc::RSC_ControllerVariant> RS_WorldForwardHandle::findController(
+    const std::string &name
+) {
     return _raw->findController(name);
 }
 
-RGid RS_WorldForwardHandle::findControllerGID(const std::string &name) {
+RS_WorldTask<RGid> RS_WorldForwardHandle::findControllerGID(const std::string &name) {
     return _raw->findControllerGID(name);
 }
 
-std::string RS_WorldForwardHandle::findControllerName(RGid gid) {
+RS_WorldTask<std::string> RS_WorldForwardHandle::findControllerName(RGid gid) {
     return _raw->findControllerName(gid);
 }
 

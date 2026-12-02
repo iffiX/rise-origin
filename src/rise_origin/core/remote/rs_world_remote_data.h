@@ -34,12 +34,13 @@ RS_ENUM(
     uint8_t,
     (RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDSHAKE, 0),
     (RSE_WORLD_REMOTE_MESSAGE_TYPE_STATUS, 1),
-    (RSE_WORLD_REMOTE_MESSAGE_TYPE_MESSAGE, 2),
-    (RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_REQUEST, 3),
-    (RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_RESPONSE, 4),
-    (RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_REQUEST, 5),
-    (RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_RESPONSE, 6),
-    (RSE_WORLD_REMOTE_MESSAGE_TYPE_HEARTBEAT, 7)
+    (RSE_WORLD_REMOTE_MESSAGE_TYPE_INFO, 2),
+    (RSE_WORLD_REMOTE_MESSAGE_TYPE_MESSAGE, 3),
+    (RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_REQUEST, 4),
+    (RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_RESPONSE, 5),
+    (RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_REQUEST, 6),
+    (RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_RESPONSE, 7),
+    (RSE_WORLD_REMOTE_MESSAGE_TYPE_HEARTBEAT, 8)
 );
 
 #pragma pack(push, 1)
@@ -141,6 +142,9 @@ struct RS_WorldRemoteServerHello {
     /// Status the world stood at when the client was admitted.
     RIndex status = 0;
 
+    /// Name of the world.
+    std::string world_name;
+
     template <typename Serializer>
     void serialize(Serializer& s) {
         s("is_admitted", is_admitted);
@@ -153,6 +157,7 @@ struct RS_WorldRemoteServerHello {
         s("heartbeat_interval_seconds", heartbeat_interval_seconds);
         s("heartbeat_timeout_seconds", heartbeat_timeout_seconds);
         s("status", status);
+        s("world_name", world_name);
     }
 };
 
@@ -166,6 +171,23 @@ struct RS_WorldRemoteStatus {
     template <typename Serializer>
     void serialize(Serializer& s) {
         s("status", status);
+    }
+};
+
+/**
+ * @brief Info of the world, sent whenever the world reports it.
+ */
+struct RS_WorldRemoteInfo {
+    /// Info names.
+    std::vector<std::string> names;
+
+    /// Info values, one per name.
+    std::vector<std::string> values;
+
+    template <typename Serializer>
+    void serialize(Serializer& s) {
+        s("names", names);
+        s("values", values);
     }
 };
 
@@ -212,23 +234,19 @@ struct RS_WorldRemoteHandleResponse {
     /// Global id of the object a command created, only set by a command that creates one.
     RGid created_gid = RS_NULL_GID;
 
-    /// Name of the object a command created, only set by a command that creates one.
-    std::string created_name;
-
-    /// Why the call failed, empty when it succeeded.
+    /// Why the call failed in words, empty when it succeeded.
     std::string error;
 
-    /// Name of the exception kind, empty when it succeeded.
-    std::string error_kind;
+    /// Why the world refused the call, an RSE_WorldTaskFailReason, only read when it failed.
+    RIndex fail_reason = 0;
 
     template <typename Serializer>
     void serialize(Serializer& s) {
         s("is_ok", is_ok);
         s("result", result);
         s("created_gid", created_gid);
-        s("created_name", created_name);
         s("error", error);
-        s("error_kind", error_kind);
+        s("fail_reason", fail_reason);
     }
 };
 

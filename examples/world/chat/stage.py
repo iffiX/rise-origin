@@ -15,7 +15,7 @@ entity to the live handle, so it appears without the world stopping.
 import math
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from rise_origin import RQuat3rf, RS_WorldTaskDataFailed, RSE_WorldTaskState, RVec3rf
+from rise_origin import RQuat3rf, RSE_WorldTaskState, RVec3rf
 from rise_origin import create as cr
 from rise_origin.rsc import entity as rsc_entity
 from rise_origin.rsc import essence as rsc_essence
@@ -536,6 +536,5 @@ class StageDirector:
                 f"'{name}' stayed pending past {TASK_TIMEOUT_S:g} s; a paused world "
                 "applies changes only once it runs again"
             )
-        data = task.get()
-        if isinstance(data, RS_WorldTaskDataFailed):
-            raise RuntimeError(f"'{name}' failed: {data.error}")
+        if state == RSE_WorldTaskState.RSE_WORLD_TASK_FAIL:
+            task.get()

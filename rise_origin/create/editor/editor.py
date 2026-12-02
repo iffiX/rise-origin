@@ -31,7 +31,6 @@ from rise_origin import (
     RS_InvalidCharacterizationException,
     RS_InvalidOperationException,
     RS_OutOfBoundsException,
-    RS_WorldTaskDataFailed,
     RSC_CosmicBackgroundBase,
     RSC_EntityBase,
     RSC_EssenceBase,
@@ -1632,8 +1631,8 @@ class Editor:
         for instruction in update.instructions:
             if instruction.op != "move":
                 continue
-            entity = handle.find_entity(instruction.entity_name).value.deep_copy()
-            is_frozen = handle.is_entity_frozen(instruction.entity_name)
+            entity = handle.find_entity(instruction.entity_name).get().value.deep_copy()
+            is_frozen = handle.is_entity_frozen(instruction.entity_name).get()
             entity.origin_position = instruction.pose.relative_position
             entity.orientation = instruction.pose.orientation
             moves[instruction.entity_name] = (entity, is_frozen)
@@ -1675,9 +1674,8 @@ class Editor:
                     f"'{name}' stayed pending past {timeout_s:g} s; a paused "
                     "world applies tasks only after it resumes"
                 )
-            data = task.get()
-            if isinstance(data, RS_WorldTaskDataFailed):
-                raise RS_ExecutionException(f"'{name}' failed: {data.error}")
+            if state == RSE_WorldTaskState.RSE_WORLD_TASK_FAIL:
+                task.get()
 
     def _apply_update_to_mcp(
         self,

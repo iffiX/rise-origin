@@ -9,11 +9,13 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
 #include "rise_origin/core/common/rs_world_message_log.h"
 #include "rise_origin/core/common/rs_world_module.h"
+#include "rise_origin/core/common/rs_world_status_receiver.h"
 #include "rise_origin/core/common/rs_world_transaction.h"
 #include "rise_origin/core/rs_world_callback.h"
 #include "rise_origin/core/rs_world_controller.h"
@@ -36,8 +38,9 @@ class RS_WorldWorker;
  * @details The local user is admitted in start and released in stop. Every call of its handle is
  * a method here that the supervisor runs under the user's name. A modification transaction is
  * assembled here between begin and end, so every task's promise stays here and the supervisor
- * answers it by delivering the transaction's result. The world's messages and its status are
- * delivered the same way and kept here, so a wait on them is a wait on this server's own copy.
+ * answers it by delivering the transaction's result. The world's messages, status and info are
+ * delivered the same way and written to the message log and the status receiver this server
+ * shares with its handle, so the handle reads them after the server is gone.
  */
 class RS_WorldLocalServer : public RS_WorldModule<RS_WorldLocalServer> {
    public:
@@ -50,7 +53,7 @@ class RS_WorldLocalServer : public RS_WorldModule<RS_WorldLocalServer> {
      * Life methods
      *****************************************************************/
     /**
-     * @brief Take the world name and build the callback.
+     * @brief Take the world name and build the callback, the message log and the status receiver.
      */
     void init(std::string world_name);
 
@@ -62,13 +65,15 @@ class RS_WorldLocalServer : public RS_WorldModule<RS_WorldLocalServer> {
     void start(RS_WorldModuleWeakReference<RS_WorldSupervisor> supervisor);
 
     /**
-     * @brief Close the log, wake every waiter and give the supervisor up. The root user stays
+     * @brief Close the log and the status receiver, drop the open transaction, wait for the
+     *        calls of the handle still inside, and give the supervisor up. The root user stays
      *        admitted for the world's life.
      */
     void stop();
 
     /**
-     * @brief Drop the tasks, the handle and the callback.
+     * @brief Finish the tasks still pending as never answered, and drop the handle and the
+     *        callback.
      */
     void free();
 
@@ -100,21 +105,9 @@ class RS_WorldLocalServer : public RS_WorldModule<RS_WorldLocalServer> {
      */
     [[nodiscard]] bool isAdministrator() const;
 
-    /**
-     * @brief The world's name.
-     * @throws RS_CommunicationException when the supervisor is gone.
-     */
-    std::string getWorldName();
-
     /*****************************************************************
      * World methods
      *****************************************************************/
-    /**
-     * @brief Returns the named piece of kernel information, empty when the world is not live.
-     * @throws RS_CommunicationException when the supervisor is gone.
-     */
-    std::string getWorldInfo(const std::string &info_name);
-
     /**
      * @brief Pause, resume or terminate the world.
      * @throws RS_InvalidAccessException when the user is not an administrator.
@@ -168,8 +161,7 @@ class RS_WorldLocalServer : public RS_WorldModule<RS_WorldLocalServer> {
     );
 
     /**
-     * @brief Returns the characterization variant of the name's kind, empty when the world is not
-     *        live.
+     * @brief Returns the characterization variant of the name's kind.
      * @throws RS_NotFoundException when no characterization carries the name.
      * @throws RS_CommunicationException when the supervisor is gone.
      */
@@ -188,7 +180,7 @@ class RS_WorldLocalServer : public RS_WorldModule<RS_WorldLocalServer> {
     std::string findCharacterizationName(RSE_WorldRSCType rsc_type, RGid gid);
 
     /**
-     * @brief Whether the entity is frozen, false when the world is not live.
+     * @brief Whether the entity is frozen, false when no entity carries the name.
      * @throws RS_CommunicationException when the supervisor is gone.
      */
     bool isEntityFrozen(const std::string &name);
@@ -197,21 +189,27 @@ class RS_WorldLocalServer : public RS_WorldModule<RS_WorldLocalServer> {
      * Transaction methods
      *****************************************************************/
     /**
-     * @brief Open a transaction that every command queued until the end joins. Held by the
-     *        calling thread until the end.
+     * @brief Open a transaction that every command the calling thread queues until the end joins.
+     *        Waits while another thread holds one. Does nothing when the calling thread already
+     *        holds one.
+     * @throws RS_ClosedException when this server is stopped.
      */
     void beginModificationTransaction();
 
     /**
-     * @brief Hand the open transaction to the supervisor and release it.
+     * @brief Hand the calling thread's open transaction to the supervisor. Does nothing when the
+     *        calling thread holds none.
+     * @throws RS_ClosedException when this server is stopped.
      */
     void endModificationTransaction();
 
     /**
-     * @brief Append the command to the open transaction, or submit it as a transaction of its
-     *        own, and return its task.
+     * @brief Append the command to the calling thread's open transaction, or submit it as a
+     *        transaction of its own, and return the future of its result. Waits while another
+     *        thread holds a transaction.
+     * @throws RS_ClosedException when this server is stopped.
      */
-    RS_WorldTask queueCommand(RSE_WorldCommandType type, RS_Any argument);
+    std::shared_future<RS_WorldTaskData> queueCommand(RSE_WorldCommandType type, RS_Any argument);
 
     /**
      * @brief Remove the named characterization and everything built on it, dependents first, in
@@ -219,62 +217,11 @@ class RS_WorldLocalServer : public RS_WorldModule<RS_WorldLocalServer> {
      * @throws RS_NotFoundException when no characterization carries the name.
      * @throws RS_InvalidAccessException when the user neither holds the name nor administers.
      * @throws RS_CommunicationException when the supervisor is gone.
+     * @throws RS_ClosedException when this server is stopped.
      */
-    RS_WorldTask removeWithDependents(const RS_WorldCharacterizationName &characterization_name);
-
-    /*****************************************************************
-     * Message methods
-     *****************************************************************/
-    /**
-     * @brief Index of the newest message, or RS_NULL_BIG_INDEX when empty.
-     */
-    RBigIndex getNewestMessageIndex();
-
-    /**
-     * @brief Index of the oldest retained message, or RS_NULL_BIG_INDEX when empty.
-     */
-    RBigIndex getOldestMessageIndex();
-
-    /**
-     * @brief Return up to max_count messages in [oldest_index, newest_index) at severity >= level,
-     *        oldest to newest.
-     */
-    std::vector<RS_WorldMessage> getMessagesMatching(
-        RSize max_count,
-        RBigIndex oldest_index,
-        RBigIndex newest_index,
-        RSE_WorldMessageLevel level
+    std::shared_future<RS_WorldTaskData> removeWithDependents(
+        const RS_WorldCharacterizationName &characterization_name
     );
-
-    /**
-     * @brief Block until the next message at severity >= level is delivered, then return it. A
-     *        message with index RS_NULL_BIG_INDEX once the log is closed.
-     */
-    RS_WorldMessage waitForMessage(RSE_WorldMessageLevel level);
-
-    /**
-     * @brief Number of entries the log retains.
-     */
-    RSize getMessageBufferSize();
-
-    /**
-     * @brief Set the number of entries the log retains; shrinking drops the oldest.
-     */
-    void setMessageBufferSize(RSize max_messages);
-
-    /*****************************************************************
-     * Status methods
-     *****************************************************************/
-    /**
-     * @brief The status of the world as last delivered.
-     */
-    RSE_WorldStatus getWorldStatus();
-
-    /**
-     * @brief Block until the delivered status differs from last_status, the world ends or this
-     *        server is stopped, then return it.
-     */
-    RSE_WorldStatus waitForWorldStatusChange(RSE_WorldStatus last_status);
 
     /*****************************************************************
      * Control actions
@@ -304,10 +251,15 @@ class RS_WorldLocalServer : public RS_WorldModule<RS_WorldLocalServer> {
     void deliverMessages(const std::vector<RS_WorldMessage> &messages);
 
     /**
-     * @brief Set the status the local user sees and wake everyone waiting on it. An end status
-     *        also closes the message log.
+     * @brief Deliver the status to the status receiver. An end status also closes the message log
+     *        and finishes the tasks still pending as never answered.
      */
     void deliverWorldStatus(RSE_WorldStatus status, const std::string &status_info);
+
+    /**
+     * @brief Deliver the world's info to the status receiver.
+     */
+    void deliverWorldInfo(const std::unordered_map<std::string, std::string> &info);
 
    private:
     std::shared_ptr<logging::logger> _logger;
@@ -317,15 +269,11 @@ class RS_WorldLocalServer : public RS_WorldModule<RS_WorldLocalServer> {
     std::shared_ptr<RS_WorldCallback> _callback;
     RSE_WorldUserType _user_type = RSE_WORLD_USER_TYPE_REGULAR;
 
-    /// The local user's copy of the world's messages.
-    RS_WorldMessageLog _message_log;
+    /// The local user's copy of the world's messages, shared with the handle.
+    std::shared_ptr<RS_WorldMessageLog> _message_log;
 
-    /// The status of the world as last delivered, and its info.
-    RSE_WorldStatus _world_status = RSE_WORLD_PENDING;
-    std::string _world_status_info;
-    bool _is_stopped = false;
-    std::mutex _world_status_mutex;
-    std::condition_variable _world_status_cv;
+    /// The world's status and info as last delivered, shared with the handle.
+    std::shared_ptr<RS_WorldStatusReceiver> _status_receiver;
 
     /// Next transaction id handed out.
     RBigIndex _next_transaction_id = 0;
@@ -338,8 +286,17 @@ class RS_WorldLocalServer : public RS_WorldModule<RS_WorldLocalServer> {
     /// Transaction between beginModificationTransaction() and endModificationTransaction().
     std::unique_ptr<RS_WorldTransaction> _open_transaction;
 
-    /// Held from begin to end, and by every modification, so a transaction is one thread's.
-    std::recursive_mutex _open_transaction_mutex;
+    /// Thread holding the open transaction, no thread when none is open.
+    std::thread::id _transaction_owner;
+
+    /// Whether stop ran, so nothing waits for a transaction to end again.
+    bool _is_stopped = false;
+
+    /// Guards the open transaction, its owner and the stopped flag. Never held across calls.
+    std::mutex _open_transaction_mutex;
+
+    /// Wakes the threads waiting for the open transaction to end.
+    std::condition_variable _open_transaction_cv;
 
     /**
      * @brief A new empty transaction under an id of this user's own.
@@ -347,15 +304,22 @@ class RS_WorldLocalServer : public RS_WorldModule<RS_WorldLocalServer> {
     RS_WorldTransaction _createTransaction();
 
     /**
-     * @brief Append a command to the transaction and return the task that answers it.
+     * @brief Append a command to the transaction and return the future of its result.
      */
-    RS_WorldTask _addCommand(RS_WorldTransaction &transaction, RS_WorldCommand command);
+    std::shared_future<RS_WorldTaskData>
+    _addCommand(RS_WorldTransaction &transaction, RS_WorldCommand command);
 
     /**
      * @brief Hand the transaction to the supervisor as the local user. Every task it owes is
-     *        answered once the result is delivered, or at once when the supervisor is gone.
+     *        answered once the result is delivered, or finished as never answered when the
+     *        world has ended.
      */
     void _submitTransaction(RS_WorldTransaction transaction);
+
+    /**
+     * @brief Finish every task still pending with RS_ClosedException.
+     */
+    void _closePendingPromises();
 
     /**
      * @brief Take the promises of a transaction out of the table, empty when it has none.

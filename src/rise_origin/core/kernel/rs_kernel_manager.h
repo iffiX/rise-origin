@@ -167,8 +167,8 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     void start();
 
     /**
-     * @brief Request the kernel to terminate, roll back every running transaction and close the
-     *        mailboxes. Idempotent.
+     * @brief Request the kernel to terminate, roll back every running transaction without a
+     *        report and close the mailboxes. Idempotent.
      */
     void stop();
 
@@ -368,7 +368,7 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
     void step(RBigFloat time_budget);
 
     /**
-     * @brief Post one transaction to prepare. Returns at once.
+     * @brief Post one transaction to prepare. Returns at once. A stopped manager drops it.
      */
     void submitTransaction(RS_WorldTransaction transaction) override;
 
@@ -671,6 +671,11 @@ class RS_KernelManager : public RS_WorldTransactionParticipant {
      *        or one rollback.
      */
     void _stepRunningTransaction(std::list<RunningTransaction>::iterator transaction);
+
+    /**
+     * @brief Roll back what a transaction has done so far. A queued one has done nothing.
+     */
+    void _rollbackRunningTransaction(std::list<RunningTransaction>::iterator transaction);
 
     /**
      * @brief Roll a transaction back, report every command not run yet with the reason, and drop

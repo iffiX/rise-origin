@@ -192,8 +192,8 @@ def _run_to_the_end(world):
     origin = rs.RiseOrigin("cpu")
     handle, _ = origin.hello(world)
     assert handle.wait_for_running() is True
-    cube_gid = handle.find_entity_gid("cube")
-    material_gid = handle.find_essence_gid("m")
+    cube_gid = handle.find_entity_gid("cube").get()
+    material_gid = handle.find_essence_gid("m").get()
     handle.wait_for_end()
     assert handle.get_status() == rs.RSE_WORLD_END_SUCCESS
     return cube_gid, material_gid
@@ -466,8 +466,7 @@ def test_ray_sensor_names_the_floor_it_hits_and_the_sky_it_misses():
         origin = rs.RiseOrigin("cpu")
         handle, _ = origin.hello(_make_floor_world("floor", path))
         assert handle.wait_for_running() is True
-        floor_gid = handle.find_entity_gid("floor")
-        assert floor_gid != rs.RS_NULL_GID
+        floor_gid = handle.find_entity_gid("floor").get()
         handle.wait_for_end()
         assert handle.get_status() == rs.RSE_WORLD_END_SUCCESS
         with HDF5Reader(path) as reader:

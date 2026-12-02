@@ -3,6 +3,33 @@
 
 #include "core/rspy_init_world_handle.h"
 
+/**
+ * @brief Returns what a finished task carries as a Python object, None when it carries nothing.
+ */
+static nb::object rspyCastWorldTaskValue(const RS_Any &value) {
+    if (value.empty()) return nb::none();
+    if (value.is<RGid>()) return nb::cast(value.as<RGid>());
+    if (value.is<bool>()) return nb::cast(value.as<bool>());
+    if (value.is<std::string>()) return nb::cast(value.as<std::string>());
+    if (value.is<rsc::RSC_World>()) return nb::cast(value.as<rsc::RSC_World>());
+    if (value.is<RS_WorldCharacterizationNames>()) {
+        return nb::cast(value.as<RS_WorldCharacterizationNames>());
+    }
+    if (value.is<std::vector<RS_WorldCharacterizationName>>()) {
+        return nb::cast(value.as<std::vector<RS_WorldCharacterizationName>>());
+    }
+    if (value.is<rsc::RSC_ResourceVariant>()) return nb::cast(value.as<rsc::RSC_ResourceVariant>());
+    if (value.is<rsc::RSC_EssenceVariant>()) return nb::cast(value.as<rsc::RSC_EssenceVariant>());
+    if (value.is<rsc::RSC_EntityVariant>()) return nb::cast(value.as<rsc::RSC_EntityVariant>());
+    if (value.is<rsc::RSC_RecordVariant>()) return nb::cast(value.as<rsc::RSC_RecordVariant>());
+    if (value.is<rsc::RSC_SignalVariant>()) return nb::cast(value.as<rsc::RSC_SignalVariant>());
+    if (value.is<rsc::RSC_RecorderVariant>()) return nb::cast(value.as<rsc::RSC_RecorderVariant>());
+    if (value.is<rsc::RSC_ControllerVariant>()) {
+        return nb::cast(value.as<rsc::RSC_ControllerVariant>());
+    }
+    RS_THROW(RS_InvalidCastException("A world task carries a value Python cannot read"));
+}
+
 void initRSPYWorldHandle(nb::module_ &m) {
     /*****************************************************************
      * Enums
@@ -20,15 +47,34 @@ void initRSPYWorldHandle(nb::module_ &m) {
         "RSE_WorldTaskState",
         nb::is_arithmetic(),
         R"doc(
-        Completion state of a world command task.
+        Completion state of a world task.
 
-        A task is pending until its command finishes, then terminal success or fail. A failure is
-        carried as data on the task result, never thrown.
+        A task is pending until its answer arrives, then terminal success or fail. Fail covers a
+        refusal by the world and an answer that can never arrive.
     )doc"
     )
         .value("RSE_WORLD_TASK_PENDING", RSE_WORLD_TASK_PENDING)
         .value("RSE_WORLD_TASK_SUCCESS", RSE_WORLD_TASK_SUCCESS)
         .value("RSE_WORLD_TASK_FAIL", RSE_WORLD_TASK_FAIL)
+        .export_values();
+
+    nb::enum_<RSE_WorldTaskFailReason>(
+        m,
+        "RSE_WorldTaskFailReason",
+        nb::is_arithmetic(),
+        "Why the world refused a command or a query."
+    )
+        .value("RSE_WORLD_TASK_FAIL_NOT_FOUND", RSE_WORLD_TASK_FAIL_NOT_FOUND)
+        .value("RSE_WORLD_TASK_FAIL_NAME_TAKEN", RSE_WORLD_TASK_FAIL_NAME_TAKEN)
+        .value("RSE_WORLD_TASK_FAIL_NOT_HELD", RSE_WORLD_TASK_FAIL_NOT_HELD)
+        .value("RSE_WORLD_TASK_FAIL_NOT_PERMITTED", RSE_WORLD_TASK_FAIL_NOT_PERMITTED)
+        .value("RSE_WORLD_TASK_FAIL_HAS_DEPENDENTS", RSE_WORLD_TASK_FAIL_HAS_DEPENDENTS)
+        .value(
+            "RSE_WORLD_TASK_FAIL_INVALID_CHARACTERIZATION",
+            RSE_WORLD_TASK_FAIL_INVALID_CHARACTERIZATION
+        )
+        .value("RSE_WORLD_TASK_FAIL_ROLLED_BACK", RSE_WORLD_TASK_FAIL_ROLLED_BACK)
+        .value("RSE_WORLD_TASK_FAIL_EXECUTION", RSE_WORLD_TASK_FAIL_EXECUTION)
         .export_values();
 
     /*****************************************************************
@@ -52,25 +98,22 @@ void initRSPYWorldHandle(nb::module_ &m) {
     /*****************************************************************
      * World tasks
      *****************************************************************/
-    nb::class_<RS_WorldTaskDataCreated>(
-        m, "RS_WorldTaskDataCreated", "Task result carrying the gid a world add operation assigned."
+    nb::class_<RS_WorldTaskDataSuccess>(
+        m, "RS_WorldTaskDataSuccess", "Task result for a command or a query the world accepted."
     )
         .def(nb::init<>())
-        .def_rw("gid", &RS_WorldTaskDataCreated::gid, "Global id the add operation assigned.")
-        .def_rw("name", &RS_WorldTaskDataCreated::name, "Name of the created object.");
-
-    nb::class_<RS_WorldTaskDataSuccess>(
-        m,
-        "RS_WorldTaskDataSuccess",
-        "Task result for a command that succeeded without producing an object."
-    )
-        .def(nb::init<>());
+        .def_prop_ro(
+            "value",
+            [](const RS_WorldTaskDataSuccess &self) { return rspyCastWorldTaskValue(self.value); },
+            "What the command or the query produced, None when it produces nothing."
+        );
 
     nb::class_<RS_WorldTaskDataFailed>(
-        m, "RS_WorldTaskDataFailed", "Task result for a command that failed."
+        m, "RS_WorldTaskDataFailed", "Task result for a command or a query the world refused."
     )
         .def(nb::init<>())
-        .def_rw("error", &RS_WorldTaskDataFailed::error, "Error message describing the failure.");
+        .def_rw("reason", &RS_WorldTaskDataFailed::reason, "Why the world refused.")
+        .def_rw("error", &RS_WorldTaskDataFailed::error, "The refusal in words.");
 
     nb::class_<RS_WorldTaskData>(m, "RS_WorldTaskData", "Result body carried by a world task.")
         .def(nb::init<>())
@@ -85,68 +128,117 @@ void initRSPYWorldHandle(nb::module_ &m) {
             "The held task result, or None when empty."
         );
 
-    nb::class_<RS_WorldTask>(
+    nb::class_<RSPY_WorldTask>(
         m,
         "RS_WorldTask",
         R"doc(
-        Completion of a single deferred world command.
+        The world's answer to one call on a handle, read once it arrives.
 
-        The outcome is delivered as data, so get never raises for a finished command.
+        A task ends in one of three ways: the world accepted the call, the world refused it, or
+        the handle stopped being valid before the answer arrived. Only get and get_data raise.
     )doc"
     )
         .def(nb::init<>())
-        .def("state", &RS_WorldTask::state, "Completion state without blocking.")
+        .def("state", &RSPY_WorldTask::state, "Completion state without blocking.")
         .def(
             "is_finished",
-            &RS_WorldTask::isFinished,
-            "Whether the command has finished without blocking."
+            &RSPY_WorldTask::isFinished,
+            "Whether the task has finished without blocking."
         )
-        .def("is_valid", &RS_WorldTask::isValid, "Whether this task refers to a command.")
+        .def("is_valid", &RSPY_WorldTask::isValid, "Whether this task refers to a call.")
         .def(
             "wait",
-            [](const RS_WorldTask &self) {
+            [](const RSPY_WorldTask &self) {
                 nb::gil_scoped_release release;
                 self.wait();
             },
-            "Block until the command finishes."
+            "Block until the task finishes."
         )
         .def(
             "wait_for",
-            [](const RS_WorldTask &self, double timeout_seconds) {
+            [](const RSPY_WorldTask &self, double timeout_seconds) {
                 nb::gil_scoped_release release;
                 return self.waitFor(std::chrono::duration<double>(timeout_seconds));
             },
             nb::arg("timeout_seconds"),
             R"doc(
-            Block until the command finishes or the timeout elapses.
+            Block until the task finishes or the timeout elapses.
 
             Args:
                 timeout_seconds: How long to wait.
 
             Returns:
-                The completion state, or RSE_WORLD_TASK_PENDING on timeout.
+                The completion state, RSE_WORLD_TASK_PENDING on timeout.
         )doc"
         )
         .def(
-            "wait_for_success",
-            [](const RS_WorldTask &self) {
+            "wait_until",
+            [](const RSPY_WorldTask &self, std::chrono::system_clock::time_point time) {
                 nb::gil_scoped_release release;
-                self.waitForSuccess();
+                return self.waitUntil(time);
             },
+            nb::arg("time"),
             R"doc(
-            Block until the command finishes, throwing what it failed with.
+            Block until the task finishes or the time is reached.
 
-            Raises:
-                RS_ExecutionException: Carrying the reason the command failed.
+            Args:
+                time: The time to stop waiting at.
+
+            Returns:
+                The completion state, RSE_WORLD_TASK_PENDING when the time is reached first.
         )doc"
         )
         .def(
             "get",
-            [](const RS_WorldTask &self) {
-                nb::gil_scoped_release release;
-                return self.get();
+            [](const RSPY_WorldTask &self) {
+                RS_WorldTaskData data;
+                {
+                    nb::gil_scoped_release release;
+                    self.get();
+                    data = self.getData();
+                }
+                return rspyCastWorldTaskValue(data.as<RS_WorldTaskDataSuccess>().value);
             },
-            "Block until the command finishes and return its result."
+            R"doc(
+            Block until the task finishes and return what the call produced.
+
+            Returns:
+                The gid of an add or an update, the characterization, names or answer of a query,
+                None for a call that produces nothing.
+
+            Raises:
+                RS_NotFoundException: When the world refused with RSE_WORLD_TASK_FAIL_NOT_FOUND.
+                RS_DuplicateException: When the world refused with RSE_WORLD_TASK_FAIL_NAME_TAKEN.
+                RS_InvalidAccessException: When the world refused with RSE_WORLD_TASK_FAIL_NOT_HELD
+                    or RSE_WORLD_TASK_FAIL_NOT_PERMITTED.
+                RS_InvalidOperationException: When the world refused with
+                    RSE_WORLD_TASK_FAIL_HAS_DEPENDENTS.
+                RS_InvalidCharacterizationException: When the world refused with
+                    RSE_WORLD_TASK_FAIL_INVALID_CHARACTERIZATION.
+                RS_ExecutionException: When the world refused with RSE_WORLD_TASK_FAIL_ROLLED_BACK
+                    or RSE_WORLD_TASK_FAIL_EXECUTION.
+                RS_ClosedException: When the answer can never arrive because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the answer can never arrive because the
+                    connection failed.
+        )doc"
+        )
+        .def(
+            "get_data",
+            [](const RSPY_WorldTask &self) {
+                nb::gil_scoped_release release;
+                return self.getData();
+            },
+            R"doc(
+            Block until the task finishes and return its untyped result, a refusal included. For
+            code that passes a result on as it is. A caller reads the answer with get.
+
+            Raises:
+                RS_ClosedException: When the answer can never arrive because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the answer can never arrive because the
+                    connection failed.
+        )doc"
         );
 
     /*****************************************************************
@@ -163,21 +255,34 @@ void initRSPYWorldHandle(nb::module_ &m) {
         characterization kinds: resource, essence, entity, record, signal, recorder, controller. An
         atomic sequence of mutations is framed by begin/end_modification_transaction.
 
-        Every add, update, remove, freeze, unfreeze and set_simulation answers with a task and never
-        raises, so a refusal comes back as a failed task carrying its reason: the world is not
-        running, the characterization is invalid, the name is already taken, the name is one this
-        handle does not hold, the name is one nobody holds. A finder by name raises
-        RS_NotFoundException, while a finder for a gid or for the name behind a gid answers with
-        RS_NULL_INDEX or an empty string.
-
-        A call that reads or drives the world waits for it to start running, and one made after it
-        ended answers empty rather than waiting.
-
         Note:
-            A handle that reaches the world over a connection answers the same, and adds one failure
-            of its own: any of its calls raises RS_CommunicationException when the connection failed.
+            A call raises for one reason, the handle is no longer valid, which is_valid tells. It
+            raises RS_ClosedException when the world ended or the handle was closed, and
+            RS_CommunicationException when the connection failed. Only a call that returns a task,
+            and begin/end_modification_transaction, can raise. terminate is the exception: it
+            raises only when the connection failed. What the world answers, a refusal included, is
+            carried by the task.
     )doc"
     )
+        .def(
+            "is_local",
+            &RSPY_WorldHandle::is_local,
+            nb::call_guard<nb::gil_scoped_release>(),
+            R"doc(
+            Whether the world this handle controls runs in this process.
+        )doc"
+        )
+        .def(
+            "is_valid",
+            &RSPY_WorldHandle::is_valid,
+            nb::call_guard<nb::gil_scoped_release>(),
+            R"doc(
+            Whether this handle can still send a call to the world.
+
+            True until the handle hears the world ended, the handle is closed, or its connection
+            fails. It never turns true again.
+        )doc"
+        )
         .def(
             "name",
             &RSPY_WorldHandle::name,
@@ -194,7 +299,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
             R"doc(
             Query a named piece of world or system info as a string.
 
-            One key resolves to one source:
+            The info is what the world last pushed to this handle. One key resolves to one source:
 
             - device_memory_used / device_memory_capacity: device memory in bytes.
             - host_memory_used / host_memory_capacity: host memory in bytes.
@@ -214,7 +319,8 @@ void initRSPYWorldHandle(nb::module_ &m) {
                 info_name: The info key.
 
             Returns:
-                The info value, or an empty string when the key is unknown.
+                The info value, or an empty string when the key is unknown or the world has not
+                pushed it yet.
         )doc"
         )
         .def(
@@ -255,6 +361,16 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Request the world pause.
+
+            Returns:
+                Task finishing when the world took the request, refused with
+                RSE_WORLD_TASK_FAIL_NOT_PERMITTED when the account does not administer the world.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -263,6 +379,16 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Request the world resume.
+
+            Returns:
+                Task finishing when the world took the request, refused with
+                RSE_WORLD_TASK_FAIL_NOT_PERMITTED when the account does not administer the world.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -270,7 +396,16 @@ void initRSPYWorldHandle(nb::module_ &m) {
             &RSPY_WorldHandle::terminate,
             nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
-            Request the world terminate.
+            Request the world terminate. Does nothing once the world ended or the handle was
+            closed.
+
+            Returns:
+                Task finishing when the world took the request, refused with
+                RSE_WORLD_TASK_FAIL_NOT_PERMITTED when the account does not administer the world.
+
+            Raises:
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -278,7 +413,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
             &RSPY_WorldHandle::get_status,
             nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
-            Current world status.
+            Status of the world as this handle last heard it.
         )doc"
         )
         .def(
@@ -286,7 +421,11 @@ void initRSPYWorldHandle(nb::module_ &m) {
             &RSPY_WorldHandle::wait_for_running,
             nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
-            Block until the world is running; false if it ended first.
+            Block until the world is running.
+
+            Returns:
+                True when the world is running, false when the world ended or the handle stopped
+                being valid first.
         )doc"
         )
         .def(
@@ -295,6 +434,10 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             Block until the world ends.
+
+            Returns:
+                True when the world ended, false when the handle stopped being valid without
+                hearing the end.
         )doc"
         )
         .def(
@@ -304,6 +447,7 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::arg("last_status"),
             R"doc(
             Block until the status differs from last_status, then return the status it reached.
+            Returns last_status when the handle stopped being valid first.
 
             Args:
                 last_status: The status the caller last saw.
@@ -351,7 +495,8 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("level") = RSE_WORLD_MESSAGE_INFO,
             R"doc(
-            Block until the next message at severity >= level, then return it.
+            Block until the next message at severity >= level, then return it. Returns a message
+            with index RS_NULL_BIG_INDEX when the handle stopped being valid first.
 
             Args:
                 level: The lowest severity to wait for.
@@ -386,6 +531,12 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             The transaction holds every other thread's mutations until it is closed, so a
             transaction left open leaves the world unmodifiable.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -393,7 +544,14 @@ void initRSPYWorldHandle(nb::module_ &m) {
             &RSPY_WorldHandle::end_modification_transaction,
             nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
-            Close the current modification transaction.
+            Close the current modification transaction. Does nothing on a thread that holds no
+            open transaction.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -403,6 +561,16 @@ void initRSPYWorldHandle(nb::module_ &m) {
             R"doc(
             Snapshot the world as an RSC_World characterization, its recorders and controllers
             among them.
+
+            Returns:
+                Task carrying the snapshot, refused with RSE_WORLD_TASK_FAIL_NOT_PERMITTED when the
+                account does not administer the world.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -411,6 +579,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             List the names of every characterization in the world.
+
+            Returns:
+                Task carrying the names.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -419,6 +596,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             List the names of the characterizations this handle may modify.
+
+            Returns:
+                Task carrying the names.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -427,13 +613,22 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             R"doc(
             List the names of the characterizations the account behind this handle holds.
+
+            Returns:
+                Task carrying the names.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
             "find_direct_dependencies",
             &RSPY_WorldHandle::find_direct_dependencies,
-            nb::arg("name"),
             nb::call_guard<nb::gil_scoped_release>(),
+            nb::arg("name"),
             R"doc(
             What the named characterization is built on, one level.
 
@@ -441,19 +636,23 @@ void initRSPYWorldHandle(nb::module_ &m) {
                 name: Kind and name of the characterization.
 
             Returns:
-                The kind and name of each characterization it is built on.
+                Task carrying the kind and name of each characterization it is built on, refused
+                with RSE_WORLD_TASK_FAIL_NOT_FOUND when no characterization carries the name, and
+                with RSE_WORLD_TASK_FAIL_NOT_HELD when the account neither holds the name nor
+                administers the world.
 
             Raises:
-                RS_NotFoundException: When no characterization carries the name.
-                RS_InvalidAccessException: When the account behind this handle neither holds
-                    the name nor administers the world.
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
             "find_direct_dependents",
             &RSPY_WorldHandle::find_direct_dependents,
-            nb::arg("name"),
             nb::call_guard<nb::gil_scoped_release>(),
+            nb::arg("name"),
             R"doc(
             What is built on the named characterization, one level.
 
@@ -461,19 +660,23 @@ void initRSPYWorldHandle(nb::module_ &m) {
                 name: Kind and name of the characterization.
 
             Returns:
-                The kind and name of each characterization built on it.
+                Task carrying the kind and name of each characterization built on it, refused with
+                RSE_WORLD_TASK_FAIL_NOT_FOUND when no characterization carries the name, and with
+                RSE_WORLD_TASK_FAIL_NOT_HELD when the account neither holds the name nor
+                administers the world.
 
             Raises:
-                RS_NotFoundException: When no characterization carries the name.
-                RS_InvalidAccessException: When the account behind this handle neither holds
-                    the name nor administers the world.
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
             "remove_with_dependents",
             &RSPY_WorldHandle::remove_with_dependents,
-            nb::arg("name"),
             nb::call_guard<nb::gil_scoped_release>(),
+            nb::arg("name"),
             R"doc(
             Remove the named characterization and everything built on it, dependents first, as
             one transaction.
@@ -483,12 +686,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Returns:
                 Task tracking the named characterization's own removal, which the whole
-                transaction shares.
+                transaction shares. Refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no
+                characterization carries the name, and with RSE_WORLD_TASK_FAIL_NOT_HELD when the
+                account neither holds the name nor administers the world.
 
             Raises:
-                RS_NotFoundException: When no characterization carries the name.
-                RS_InvalidAccessException: When the account behind this handle neither holds
-                    the name nor administers the world.
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -501,6 +707,16 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 simulation: The simulation to apply.
+
+            Returns:
+                Task tracking the command, refused with RSE_WORLD_TASK_FAIL_NOT_PERMITTED when the
+                account does not administer the world.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -513,6 +729,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 resource: The resource to add.
+
+            Returns:
+                Task carrying the gid the world gave the resource.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -525,6 +750,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 name: The name of the resource.
+
+            Returns:
+                Task tracking the command.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -538,8 +772,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
             Args:
                 name: The name of the resource.
 
+            Returns:
+                Task carrying the characterization, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND
+                when no resource carries the name.
+
             Raises:
-                RS_NotFoundException: When no resource carries the name.
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -548,10 +789,20 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
-            Resolve a resource name to its global id, or RS_NULL_INDEX if absent.
+            Resolve a resource name to its global id.
 
             Args:
                 name: The name of the resource.
+
+            Returns:
+                Task carrying the gid, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no resource
+                carries the name.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -560,10 +811,20 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("gid"),
             R"doc(
-            Resolve a global id to its resource name, or empty if absent.
+            Resolve a global id to its resource name.
 
             Args:
                 gid: The global id of the resource.
+
+            Returns:
+                Task carrying the name, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no resource
+                carries the gid.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -576,6 +837,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 essence: The essence to add.
+
+            Returns:
+                Task carrying the gid the world gave the essence.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -589,7 +859,16 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 name: The name of the essence.
-                essence: The essence holding the new values.
+                essence: The essence to replace it with.
+
+            Returns:
+                Task carrying the gid of the essence.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -602,6 +881,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 name: The name of the essence.
+
+            Returns:
+                Task tracking the command.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -615,8 +903,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
             Args:
                 name: The name of the essence.
 
+            Returns:
+                Task carrying the characterization, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND
+                when no essence carries the name.
+
             Raises:
-                RS_NotFoundException: When no essence carries the name.
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -625,10 +920,20 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
-            Resolve an essence name to its global id, or RS_NULL_INDEX if absent.
+            Resolve an essence name to its global id.
 
             Args:
                 name: The name of the essence.
+
+            Returns:
+                Task carrying the gid, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no essence
+                carries the name.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -637,10 +942,20 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("gid"),
             R"doc(
-            Resolve a global id to its essence name, or empty if absent.
+            Resolve a global id to its essence name.
 
             Args:
                 gid: The global id of the essence.
+
+            Returns:
+                Task carrying the name, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no essence
+                carries the gid.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -653,6 +968,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 entity: The entity to add.
+
+            Returns:
+                Task carrying the gid the world gave the entity.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -665,6 +989,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 name: The name of the entity.
+
+            Returns:
+                Task tracking the command.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -677,6 +1010,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 name: The name of the entity.
+
+            Returns:
+                Task tracking the command.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -689,6 +1031,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 name: The name of the entity.
+
+            Returns:
+                Task tracking the command.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -701,6 +1052,16 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 name: The name of the entity.
+
+            Returns:
+                Task carrying the answer, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no
+                entity carries the name.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -714,8 +1075,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
             Args:
                 name: The name of the entity.
 
+            Returns:
+                Task carrying the characterization, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND
+                when no entity carries the name.
+
             Raises:
-                RS_NotFoundException: When no entity carries the name.
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -724,10 +1092,20 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
-            Resolve an entity name to its global id, or RS_NULL_INDEX if absent.
+            Resolve an entity name to its global id.
 
             Args:
                 name: The name of the entity.
+
+            Returns:
+                Task carrying the gid, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no entity
+                carries the name.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -736,10 +1114,20 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("gid"),
             R"doc(
-            Resolve a global id to its entity name, or empty if absent.
+            Resolve a global id to its entity name.
 
             Args:
                 gid: The global id of the entity.
+
+            Returns:
+                Task carrying the name, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no entity
+                carries the gid.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -752,6 +1140,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 record: The record to add.
+
+            Returns:
+                Task carrying the gid the world gave the record.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -764,6 +1161,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 name: The name of the record.
+
+            Returns:
+                Task tracking the command.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -777,8 +1183,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
             Args:
                 name: The name of the record.
 
+            Returns:
+                Task carrying the characterization, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND
+                when no record carries the name.
+
             Raises:
-                RS_NotFoundException: When no record carries the name.
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -787,10 +1200,20 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
-            Resolve a record name to its global id, or RS_NULL_INDEX if absent.
+            Resolve a record name to its global id.
 
             Args:
                 name: The name of the record.
+
+            Returns:
+                Task carrying the gid, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no record
+                carries the name.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -799,10 +1222,20 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("gid"),
             R"doc(
-            Resolve a global id to its record name, or empty if absent.
+            Resolve a global id to its record name.
 
             Args:
                 gid: The global id of the record.
+
+            Returns:
+                Task carrying the name, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no record
+                carries the gid.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -815,6 +1248,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 signal: The signal to add.
+
+            Returns:
+                Task carrying the gid the world gave the signal.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -827,6 +1269,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 name: The name of the signal.
+
+            Returns:
+                Task tracking the command.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -840,8 +1291,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
             Args:
                 name: The name of the signal.
 
+            Returns:
+                Task carrying the characterization, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND
+                when no signal carries the name.
+
             Raises:
-                RS_NotFoundException: When no signal carries the name.
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -850,10 +1308,20 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
-            Resolve a signal name to its global id, or RS_NULL_INDEX if absent.
+            Resolve a signal name to its global id.
 
             Args:
                 name: The name of the signal.
+
+            Returns:
+                Task carrying the gid, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no signal
+                carries the name.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -862,10 +1330,20 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("gid"),
             R"doc(
-            Resolve a global id to its signal name, or empty if absent.
+            Resolve a global id to its signal name.
 
             Args:
                 gid: The global id of the signal.
+
+            Returns:
+                Task carrying the name, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no signal
+                carries the gid.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -878,6 +1356,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 recorder: The recorder to add.
+
+            Returns:
+                Task carrying the gid the world gave the recorder.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -890,6 +1377,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 name: The name of the recorder.
+
+            Returns:
+                Task tracking the command.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -903,8 +1399,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
             Args:
                 name: The name of the recorder.
 
+            Returns:
+                Task carrying the characterization, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND
+                when no recorder carries the name.
+
             Raises:
-                RS_NotFoundException: When no recorder carries the name.
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -913,10 +1416,20 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
-            Resolve a recorder name to its global id, or RS_NULL_INDEX if absent.
+            Resolve a recorder name to its global id.
 
             Args:
                 name: The name of the recorder.
+
+            Returns:
+                Task carrying the gid, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no recorder
+                carries the name.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -925,10 +1438,20 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("gid"),
             R"doc(
-            Resolve a global id to its recorder name, or empty if absent.
+            Resolve a global id to its recorder name.
 
             Args:
                 gid: The global id of the recorder.
+
+            Returns:
+                Task carrying the name, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no recorder
+                carries the gid.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -941,6 +1464,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 controller: The controller to add.
+
+            Returns:
+                Task carrying the gid the world gave the controller.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -953,6 +1485,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
 
             Args:
                 name: The name of the controller.
+
+            Returns:
+                Task tracking the command.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -966,8 +1507,15 @@ void initRSPYWorldHandle(nb::module_ &m) {
             Args:
                 name: The name of the controller.
 
+            Returns:
+                Task carrying the characterization, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND
+                when no controller carries the name.
+
             Raises:
-                RS_NotFoundException: When no controller carries the name.
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -976,10 +1524,20 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("name"),
             R"doc(
-            Resolve a controller name to its global id, or RS_NULL_INDEX if absent.
+            Resolve a controller name to its global id.
 
             Args:
                 name: The name of the controller.
+
+            Returns:
+                Task carrying the gid, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no controller
+                carries the name.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         )
         .def(
@@ -988,10 +1546,20 @@ void initRSPYWorldHandle(nb::module_ &m) {
             nb::call_guard<nb::gil_scoped_release>(),
             nb::arg("gid"),
             R"doc(
-            Resolve a global id to its controller name, or empty if absent.
+            Resolve a global id to its controller name.
 
             Args:
                 gid: The global id of the controller.
+
+            Returns:
+                Task carrying the name, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no controller
+                carries the gid.
+
+            Raises:
+                RS_ClosedException: When the handle is no longer valid because the world ended or
+                    the handle was closed.
+                RS_CommunicationException: When the handle is no longer valid because the
+                    connection failed.
         )doc"
         );
 }

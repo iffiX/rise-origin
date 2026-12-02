@@ -45,10 +45,13 @@ void RS_IOManager::stop() {
     {
         std::lock_guard lock(_running_transaction_mutex);
         _takeMailboxes();
+        // A stopping manager casts no vote. The supervisor drops what was in flight once the
+        // kernel manager's report mailbox is closed.
         while (!_running_transactions.empty()) {
             auto transaction = _running_transactions.begin();
             if (transaction->build_future.valid()) transaction->build_future.wait();
-            _abortRunningTransaction(transaction, "world has terminated");
+            _rollbackRunningTransaction(transaction);
+            _running_transactions.erase(transaction);
         }
     }
     _transaction_report_mailbox.close();
@@ -123,14 +126,8 @@ void RS_IOManager::step(RBigFloat time_budget) {
 }
 
 void RS_IOManager::submitTransaction(RS_WorldTransaction transaction) {
-    RS_WorldTransactionReport refused;
-    refused.id = transaction.id;
-    refused.reports.resize(transaction.commands.size());
-    if (_submitted_transaction_mailbox.post(std::move(transaction))) return;
-
-    // The mailbox is closed, so nothing would run or report this transaction.
-    for (auto &report : refused.reports) report.reason = "world has terminated";
-    _pushTransactionReport(std::move(refused));
+    // A closed mailbox drops the transaction, and a stopped manager casts no vote on it.
+    _submitted_transaction_mailbox.post(std::move(transaction));
 }
 
 bool RS_IOManager::takeTransactionReport(RS_WorldTransactionReport &report) {
@@ -415,13 +412,18 @@ void RS_IOManager::_stepRunningTransaction(std::list<RunningTransaction>::iterat
     _running_transactions.splice(_running_transactions.end(), _running_transactions, transaction);
 }
 
+void RS_IOManager::_rollbackRunningTransaction(
+    std::list<RunningTransaction>::iterator transaction
+) {
+    if (transaction->stage == RSE_IO_TRANSACTION_QUEUED) return;
+    _rollbackTransaction(transaction->staging);
+}
+
 void RS_IOManager::_abortRunningTransaction(
     std::list<RunningTransaction>::iterator transaction,
     const std::string &reason
 ) {
-    if (transaction->stage != RSE_IO_TRANSACTION_QUEUED) {
-        _rollbackTransaction(transaction->staging);
-    }
+    _rollbackRunningTransaction(transaction);
 
     // A prepared transaction has been reported already.
     if (transaction->stage != RSE_IO_TRANSACTION_PREPARED) {

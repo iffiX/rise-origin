@@ -183,7 +183,9 @@ class RS_MCPImpl {
         bool is_produced = false;
         APITaskKind kind = APITaskKind::IMMEDIATE;
         RS_JSON immediate;
-        RS_WorldTask world;
+        RS_WorldTask<> world;
+        // Name of the characterization the world task adds or updates.
+        std::string world_rsc_name;
         std::shared_future<RS_JSON> future;
     };
 
@@ -191,17 +193,17 @@ class RS_MCPImpl {
        public:
         static APITask makeFinished(RS_JSON result) {
             APITask task;
-            task._set(APITaskKind::IMMEDIATE, std::move(result), {}, {});
+            task._set(APITaskKind::IMMEDIATE, std::move(result), {}, {}, {});
             return task;
         }
-        static APITask fromWorldTask(RS_WorldTask world) {
+        static APITask fromWorldTask(RS_WorldTask<> world, std::string rsc_name = {}) {
             APITask task;
-            task._set(APITaskKind::WORLD, {}, std::move(world), {});
+            task._set(APITaskKind::WORLD, {}, std::move(world), std::move(rsc_name), {});
             return task;
         }
         static APITask fromFuture(std::shared_future<RS_JSON> future) {
             APITask task;
-            task._set(APITaskKind::FUTURE, {}, {}, std::move(future));
+            task._set(APITaskKind::FUTURE, {}, {}, {}, std::move(future));
             return task;
         }
 
@@ -212,6 +214,7 @@ class RS_MCPImpl {
                 _state->kind = produced._state->kind;
                 _state->immediate = produced._state->immediate;
                 _state->world = produced._state->world;
+                _state->world_rsc_name = produced._state->world_rsc_name;
                 _state->future = produced._state->future;
                 _state->is_produced = true;
             }
@@ -232,7 +235,8 @@ class RS_MCPImpl {
         [[nodiscard]] RS_JSON get() const {
             std::scoped_lock lock(_state->mutex);
             if (_state->kind == APITaskKind::IMMEDIATE) return _state->immediate;
-            if (_state->kind == APITaskKind::WORLD) return _makeWorldResult(_state->world);
+            if (_state->kind == APITaskKind::WORLD)
+                return _makeWorldResult(_state->world, _state->world_rsc_name);
             return _state->future.get();
         }
 
@@ -242,12 +246,14 @@ class RS_MCPImpl {
         void _set(
             APITaskKind kind,
             RS_JSON immediate,
-            RS_WorldTask world,
+            RS_WorldTask<> world,
+            std::string world_rsc_name,
             std::shared_future<RS_JSON> future
         ) {
             _state->kind = kind;
             _state->immediate = std::move(immediate);
             _state->world = std::move(world);
+            _state->world_rsc_name = std::move(world_rsc_name);
             _state->future = std::move(future);
             _state->is_produced = true;
         }
@@ -971,21 +977,36 @@ class RS_MCPImpl {
         return result;
     }
 
-    static RS_JSON _makeWorldResult(const RS_WorldTask &task) {
-        RS_WorldTaskData data = task.get();
+    static RS_JSON _makeWorldResult(const RS_WorldTask<> &task, const std::string &rsc_name) {
         RS_JSON out;
-        if (data.is<RS_WorldTaskDataCreated>()) {
-            const RS_WorldTaskDataCreated &created = data.as<RS_WorldTaskDataCreated>();
-            out["ok"] = true;
-            out["gid"] = created.gid;
-            out["name"] = created.name;
-        } else if (data.is<RS_WorldTaskDataFailed>()) {
+        try {
+            const RS_WorldTaskData data = task.getData();
+            if (data.is<RS_WorldTaskDataFailed>()) {
+                out["ok"] = false;
+                out["error"] = data.as<RS_WorldTaskDataFailed>().error;
+            } else {
+                const RS_Any &value = data.as<RS_WorldTaskDataSuccess>().value;
+                out["ok"] = true;
+                if (value.is<RGid>()) {
+                    out["gid"] = value.as<RGid>();
+                    out["name"] = rsc_name;
+                }
+            }
+        } catch (const RS_BaseException &error) {
             out["ok"] = false;
-            out["error"] = data.as<RS_WorldTaskDataFailed>().error;
-        } else {
-            out["ok"] = true;
+            out["error"] = error.what();
         }
         return _makeTextContent(out.dump());
+    }
+
+    /**
+     * @brief Get the value a world task produced, or the fallback when the world refused.
+     */
+    template <typename T>
+    static T _getWorldTaskValue(const RS_WorldTask<T> &task, T fallback) {
+        const RS_WorldTaskData data = task.getData();
+        if (data.is<RS_WorldTaskDataFailed>()) return fallback;
+        return data.as<RS_WorldTaskDataSuccess>().value.as<T>();
     }
 
     /*****************************************************************
@@ -1306,7 +1327,7 @@ class RS_MCPImpl {
         return _wired_controllers.insert(controller_name).second;
     }
 
-    static RS_WorldTask _addController(
+    static RS_WorldTask<RGid> _addController(
         const std::shared_ptr<RS_WorldHandle> &handle,
         const std::string &controller_name
     ) {
@@ -1330,7 +1351,7 @@ class RS_MCPImpl {
 
     std::string _getVoxelControllerName(const std::string &structure) {
         VoxelControllerReader reader;
-        _access.handle()->findEntity(structure).visit(reader);
+        _access.handle()->findEntity(structure).get().visit(reader);
         return reader.controller;
     }
 
@@ -1417,7 +1438,7 @@ class RS_MCPImpl {
         request->remaining = count == 0 ? 1 : count;
         request->stride = args.value("step_stride", 2);
         request->countdown = 0;
-        request->was_frozen = handle->isEntityFrozen(camera);
+        request->was_frozen = _getWorldTaskValue(handle->isEntityFrozen(camera), false);
         request->promise = std::make_shared<std::promise<RS_JSON>>();
         std::shared_future<RS_JSON> result = request->promise->get_future().share();
         handle->unfreezeEntity(camera);
@@ -1428,7 +1449,7 @@ class RS_MCPImpl {
 
     std::string _getCameraControllerName(const std::string &camera) {
         CameraControllerReader reader;
-        _access.handle()->findEntity(camera).visit(reader);
+        _access.handle()->findEntity(camera).get().visit(reader);
         return reader.controller.empty() ? makeWorldSessionSubName(camera, "controller")
                                          : reader.controller;
     }
@@ -1797,7 +1818,7 @@ class RS_MCPImpl {
         auto handle = _access.handle();
         std::vector<std::pair<RFloat, RS_JSON>> items;
         for (const CubeSurroundingEntry &entry : entries) {
-            std::string name = handle->findEntityName(entry.gid);
+            std::string name = _getWorldTaskValue(handle->findEntityName(entry.gid), std::string());
             if (name.empty() || name == _body_name) continue;
             RFloat distance = entry.closest_offset.length();
             RS_JSON item;
@@ -1843,6 +1864,7 @@ class RS_MCPImpl {
         try {
             return _access.handle()
                 ->findEntity(name)
+                .get()
                 .visit(PartSummary{})
                 .value("type", std::string());
         } catch (const std::exception &) {
@@ -1915,7 +1937,7 @@ class RS_MCPImpl {
         std::string schema() const override { return _emptySchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &) override {
-            impl._access.handle()->pause();
+            impl._access.handle()->pause().get();
             return APITask::makeFinished(_makeTextContent("paused"));
         }
     };
@@ -1927,7 +1949,7 @@ class RS_MCPImpl {
         std::string schema() const override { return _emptySchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &) override {
-            impl._access.handle()->resume();
+            impl._access.handle()->resume().get();
             return APITask::makeFinished(_makeTextContent("resumed"));
         }
     };
@@ -1939,7 +1961,7 @@ class RS_MCPImpl {
         std::string schema() const override { return _emptySchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &) override {
-            impl._access.handle()->terminate();
+            impl._access.handle()->terminate().get();
             return APITask::makeFinished(_makeTextContent("terminating"));
         }
     };
@@ -2032,7 +2054,7 @@ class RS_MCPImpl {
         std::string schema() const override { return _emptySchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &) override {
-            rsc::RSC_World world = impl._access.handle()->getWorld();
+            rsc::RSC_World world = impl._access.handle()->getWorld().get();
             RS_JSON out;
             out["name"] = world.name;
             out["simulation"] = _nodeToJson(*world.simulation);
@@ -2066,7 +2088,7 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &) override {
             return APITask::makeFinished(_makeCharacterizationNamesContent(
-                impl._access.handle()->getWorldCharacterizationNames()
+                impl._access.handle()->getWorldCharacterizationNames().get()
             ));
         }
     };
@@ -2081,7 +2103,7 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &) override {
             return APITask::makeFinished(_makeCharacterizationNamesContent(
-                impl._access.handle()->getModifiableCharacterizationNames()
+                impl._access.handle()->getModifiableCharacterizationNames().get()
             ));
         }
     };
@@ -2094,7 +2116,7 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &) override {
             return APITask::makeFinished(_makeCharacterizationNamesContent(
-                impl._access.handle()->getOwnedCharacterizationNames()
+                impl._access.handle()->getOwnedCharacterizationNames().get()
             ));
         }
     };
@@ -2121,8 +2143,10 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             auto handle = impl._access.handle();
+            auto resource = _jsonToVariant<rsc::RSC_ResourceVariant>(params.at("rsct"));
             return APITask::fromWorldTask(
-                handle->addResource(_jsonToVariant<rsc::RSC_ResourceVariant>(params.at("rsct")))
+                RS_WorldTask<>(handle->addResource(resource)),
+                resource.visit(PartSummary{}).value("name", std::string())
             );
         }
     };
@@ -2147,7 +2171,7 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             return APITask::makeFinished(
-                _makeVariantContent(impl._access.handle()->findResource(_getName(params)))
+                _makeVariantContent(impl._access.handle()->findResource(_getName(params)).get())
             );
         }
     };
@@ -2161,7 +2185,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            RGid gid = impl._access.handle()->findResourceGID(_getName(params));
+            RGid gid = _getWorldTaskValue(
+                impl._access.handle()->findResourceGID(_getName(params)), RS_NULL_GID
+            );
             return APITask::makeFinished(
                 _makeTextContent(gid == RS_NULL_GID ? "-1" : std::to_string(gid))
             );
@@ -2177,9 +2203,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _gidSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            return APITask::makeFinished(
-                _makeTextContent(impl._access.handle()->findResourceName(_getGID(params)))
-            );
+            return APITask::makeFinished(_makeTextContent(_getWorldTaskValue(
+                impl._access.handle()->findResourceName(_getGID(params)), std::string()
+            )));
         }
     };
 
@@ -2191,8 +2217,10 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             auto handle = impl._access.handle();
+            auto essence = _jsonToVariant<rsc::RSC_EssenceVariant>(params.at("rsct"));
             return APITask::fromWorldTask(
-                handle->addEssence(_jsonToVariant<rsc::RSC_EssenceVariant>(params.at("rsct")))
+                RS_WorldTask<>(handle->addEssence(essence)),
+                essence.visit(PartSummary{}).value("name", std::string())
             );
         }
     };
@@ -2210,9 +2238,13 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             auto handle = impl._access.handle();
-            return APITask::fromWorldTask(handle->updateEssence(
-                _getName(params), _jsonToVariant<rsc::RSC_EssenceVariant>(params.at("rsct"))
-            ));
+            std::string name = _getName(params);
+            return APITask::fromWorldTask(
+                RS_WorldTask<>(handle->updateEssence(
+                    name, _jsonToVariant<rsc::RSC_EssenceVariant>(params.at("rsct"))
+                )),
+                name
+            );
         }
     };
 
@@ -2236,7 +2268,7 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             return APITask::makeFinished(
-                _makeVariantContent(impl._access.handle()->findEssence(_getName(params)))
+                _makeVariantContent(impl._access.handle()->findEssence(_getName(params)).get())
             );
         }
     };
@@ -2250,7 +2282,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            RGid gid = impl._access.handle()->findEssenceGID(_getName(params));
+            RGid gid = _getWorldTaskValue(
+                impl._access.handle()->findEssenceGID(_getName(params)), RS_NULL_GID
+            );
             return APITask::makeFinished(
                 _makeTextContent(gid == RS_NULL_GID ? "-1" : std::to_string(gid))
             );
@@ -2266,9 +2300,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _gidSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            return APITask::makeFinished(
-                _makeTextContent(impl._access.handle()->findEssenceName(_getGID(params)))
-            );
+            return APITask::makeFinished(_makeTextContent(_getWorldTaskValue(
+                impl._access.handle()->findEssenceName(_getGID(params)), std::string()
+            )));
         }
     };
 
@@ -2280,8 +2314,10 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             auto handle = impl._access.handle();
+            auto entity = _jsonToVariant<rsc::RSC_EntityVariant>(params.at("rsct"));
             return APITask::fromWorldTask(
-                handle->addEntity(_jsonToVariant<rsc::RSC_EntityVariant>(params.at("rsct")))
+                RS_WorldTask<>(handle->addEntity(entity)),
+                entity.visit(PartSummary{}).value("name", std::string())
             );
         }
     };
@@ -2331,9 +2367,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            return APITask::makeFinished(_makeTextContent(
-                impl._access.handle()->isEntityFrozen(_getName(params)) ? "true" : "false"
-            ));
+            bool is_frozen =
+                _getWorldTaskValue(impl._access.handle()->isEntityFrozen(_getName(params)), false);
+            return APITask::makeFinished(_makeTextContent(is_frozen ? "true" : "false"));
         }
     };
 
@@ -2345,7 +2381,7 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             return APITask::makeFinished(
-                _makeVariantContent(impl._access.handle()->findEntity(_getName(params)))
+                _makeVariantContent(impl._access.handle()->findEntity(_getName(params)).get())
             );
         }
     };
@@ -2359,7 +2395,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            RGid gid = impl._access.handle()->findEntityGID(_getName(params));
+            RGid gid = _getWorldTaskValue(
+                impl._access.handle()->findEntityGID(_getName(params)), RS_NULL_GID
+            );
             return APITask::makeFinished(
                 _makeTextContent(gid == RS_NULL_GID ? "-1" : std::to_string(gid))
             );
@@ -2375,9 +2413,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _gidSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            return APITask::makeFinished(
-                _makeTextContent(impl._access.handle()->findEntityName(_getGID(params)))
-            );
+            return APITask::makeFinished(_makeTextContent(_getWorldTaskValue(
+                impl._access.handle()->findEntityName(_getGID(params)), std::string()
+            )));
         }
     };
 
@@ -2389,8 +2427,10 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             auto handle = impl._access.handle();
+            auto record = _jsonToVariant<rsc::RSC_RecordVariant>(params.at("rsct"));
             return APITask::fromWorldTask(
-                handle->addRecord(_jsonToVariant<rsc::RSC_RecordVariant>(params.at("rsct")))
+                RS_WorldTask<>(handle->addRecord(record)),
+                record.visit(PartSummary{}).value("name", std::string())
             );
         }
     };
@@ -2415,7 +2455,7 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             return APITask::makeFinished(
-                _makeVariantContent(impl._access.handle()->findRecord(_getName(params)))
+                _makeVariantContent(impl._access.handle()->findRecord(_getName(params)).get())
             );
         }
     };
@@ -2429,7 +2469,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            RGid gid = impl._access.handle()->findRecordGID(_getName(params));
+            RGid gid = _getWorldTaskValue(
+                impl._access.handle()->findRecordGID(_getName(params)), RS_NULL_GID
+            );
             return APITask::makeFinished(
                 _makeTextContent(gid == RS_NULL_GID ? "-1" : std::to_string(gid))
             );
@@ -2445,9 +2487,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _gidSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            return APITask::makeFinished(
-                _makeTextContent(impl._access.handle()->findRecordName(_getGID(params)))
-            );
+            return APITask::makeFinished(_makeTextContent(_getWorldTaskValue(
+                impl._access.handle()->findRecordName(_getGID(params)), std::string()
+            )));
         }
     };
 
@@ -2459,8 +2501,10 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             auto handle = impl._access.handle();
+            auto signal = _jsonToVariant<rsc::RSC_SignalVariant>(params.at("rsct"));
             return APITask::fromWorldTask(
-                handle->addSignal(_jsonToVariant<rsc::RSC_SignalVariant>(params.at("rsct")))
+                RS_WorldTask<>(handle->addSignal(signal)),
+                signal.visit(PartSummary{}).value("name", std::string())
             );
         }
     };
@@ -2485,7 +2529,7 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             return APITask::makeFinished(
-                _makeVariantContent(impl._access.handle()->findSignal(_getName(params)))
+                _makeVariantContent(impl._access.handle()->findSignal(_getName(params)).get())
             );
         }
     };
@@ -2499,7 +2543,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            RGid gid = impl._access.handle()->findSignalGID(_getName(params));
+            RGid gid = _getWorldTaskValue(
+                impl._access.handle()->findSignalGID(_getName(params)), RS_NULL_GID
+            );
             return APITask::makeFinished(
                 _makeTextContent(gid == RS_NULL_GID ? "-1" : std::to_string(gid))
             );
@@ -2515,9 +2561,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _gidSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            return APITask::makeFinished(
-                _makeTextContent(impl._access.handle()->findSignalName(_getGID(params)))
-            );
+            return APITask::makeFinished(_makeTextContent(_getWorldTaskValue(
+                impl._access.handle()->findSignalName(_getGID(params)), std::string()
+            )));
         }
     };
 
@@ -2529,8 +2575,10 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             auto handle = impl._access.handle();
+            auto recorder = _jsonToVariant<rsc::RSC_RecorderVariant>(params.at("rsct"));
             return APITask::fromWorldTask(
-                handle->addRecorder(_jsonToVariant<rsc::RSC_RecorderVariant>(params.at("rsct")))
+                RS_WorldTask<>(handle->addRecorder(recorder)),
+                recorder.visit(PartSummary{}).value("name", std::string())
             );
         }
     };
@@ -2555,7 +2603,7 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             return APITask::makeFinished(
-                _makeVariantContent(impl._access.handle()->findRecorder(_getName(params)))
+                _makeVariantContent(impl._access.handle()->findRecorder(_getName(params)).get())
             );
         }
     };
@@ -2569,7 +2617,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            RGid gid = impl._access.handle()->findRecorderGID(_getName(params));
+            RGid gid = _getWorldTaskValue(
+                impl._access.handle()->findRecorderGID(_getName(params)), RS_NULL_GID
+            );
             return APITask::makeFinished(
                 _makeTextContent(gid == RS_NULL_GID ? "-1" : std::to_string(gid))
             );
@@ -2585,9 +2635,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _gidSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            return APITask::makeFinished(
-                _makeTextContent(impl._access.handle()->findRecorderName(_getGID(params)))
-            );
+            return APITask::makeFinished(_makeTextContent(_getWorldTaskValue(
+                impl._access.handle()->findRecorderName(_getGID(params)), std::string()
+            )));
         }
     };
 
@@ -2599,8 +2649,10 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             auto handle = impl._access.handle();
+            auto controller = _jsonToVariant<rsc::RSC_ControllerVariant>(params.at("rsct"));
             return APITask::fromWorldTask(
-                handle->addController(_jsonToVariant<rsc::RSC_ControllerVariant>(params.at("rsct")))
+                RS_WorldTask<>(handle->addController(controller)),
+                controller.visit(PartSummary{}).value("name", std::string())
             );
         }
     };
@@ -2625,7 +2677,7 @@ class RS_MCPImpl {
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
             return APITask::makeFinished(
-                _makeVariantContent(impl._access.handle()->findController(_getName(params)))
+                _makeVariantContent(impl._access.handle()->findController(_getName(params)).get())
             );
         }
     };
@@ -2639,7 +2691,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _nameSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            RGid gid = impl._access.handle()->findControllerGID(_getName(params));
+            RGid gid = _getWorldTaskValue(
+                impl._access.handle()->findControllerGID(_getName(params)), RS_NULL_GID
+            );
             return APITask::makeFinished(
                 _makeTextContent(gid == RS_NULL_GID ? "-1" : std::to_string(gid))
             );
@@ -2655,9 +2709,9 @@ class RS_MCPImpl {
         std::string schema() const override { return _gidSchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &params) override {
-            return APITask::makeFinished(
-                _makeTextContent(impl._access.handle()->findControllerName(_getGID(params)))
-            );
+            return APITask::makeFinished(_makeTextContent(_getWorldTaskValue(
+                impl._access.handle()->findControllerName(_getGID(params)), std::string()
+            )));
         }
     };
 
@@ -2704,7 +2758,7 @@ class RS_MCPImpl {
         std::string schema() const override { return _emptySchema().dump(); }
         bool isRegistered() const override { return false; }
         APITask call(const RS_JSON &) override {
-            rsc::RSC_World world = impl._access.handle()->getWorld();
+            rsc::RSC_World world = impl._access.handle()->getWorld().get();
             RS_JSON summary;
             summary["name"] = world.name;
             summary["resources"] = _getSectionSummary(world.resources);
@@ -2775,12 +2829,12 @@ class RS_MCPImpl {
             // for all of it.
             auto handle = impl._access.handle();
             handle->beginModificationTransaction();
-            RS_WorldTask first = _addController(handle, controller_name);
+            RS_WorldTask<> first(_addController(handle, controller_name));
             handle->addEntity(camera_rsc);
-            RS_WorldTask last = is_frozen ? handle->freezeEntity(camera_name) : first;
+            RS_WorldTask<> last = is_frozen ? handle->freezeEntity(camera_name) : first;
             handle->endModificationTransaction();
 
-            return APITask::fromWorldTask(is_frozen ? last : first);
+            return APITask::fromWorldTask(is_frozen ? last : first, controller_name);
         }
     };
 
@@ -2925,7 +2979,7 @@ class RS_MCPImpl {
             handle->addRecord(rsc::RSC_RecordVariant(proximity));
             _addController(handle, eye_controller);
             handle->addEntity(rsc::RSC_EntityVariant(eye));
-            RS_WorldTask last = handle->freezeEntity(impl._body_eye_name);
+            RS_WorldTask<> last = handle->freezeEntity(impl._body_eye_name);
             handle->endModificationTransaction();
 
             impl._markWired(transform_controller);
@@ -2954,7 +3008,7 @@ class RS_MCPImpl {
             // The batch settles together when the transaction closes, so its first task answers
             // for all of it.
             handle->beginModificationTransaction();
-            RS_WorldTask first = handle->removeEntity(impl._body_eye_name);
+            RS_WorldTask<> first = handle->removeEntity(impl._body_eye_name);
             handle->removeController(makeWorldSessionSubName(impl._body_eye_name, "controller"));
             handle->removeRecord(makeWorldSessionSubName(body, "proximity"));
             handle->removeEntity(body);
@@ -3123,7 +3177,8 @@ class RS_MCPImpl {
         APITask call(const RS_JSON &params) override {
             if (!impl._is_cube_enabled) return _makeCubeNotEnabledErrorTask();
             std::string target = _getString(params, "target");
-            RGid gid = impl._access.handle()->findEntityGID(target);
+            RGid gid =
+                _getWorldTaskValue(impl._access.handle()->findEntityGID(target), RS_NULL_GID);
             if (gid == RS_NULL_GID)
                 return APITask::makeFinished(_makeErrorContent("unknown target: " + target));
             impl._setCubeTrack(gid, target, params.value("distance", 0.0));

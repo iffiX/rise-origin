@@ -218,6 +218,7 @@ void RS_WorldRemoteServer::answerHandleRequest(
     RS_WorldRemoteHandleResponse response;
     response.is_ok = error.empty();
     response.error = error;
+    response.fail_reason = RIndex(RSE_WORLD_TASK_FAIL_EXECUTION);
     _handleQueueResponse(session_id, request_id, response);
 }
 
@@ -226,29 +227,10 @@ void RS_WorldRemoteServer::answerHandleRequestAbsent(
     RBigIndex request_id,
     const RS_WorldRemoteHandleParsedRequest &request
 ) {
-    const std::string &method = request.method;
-    const std::string name = getHandleRequestRSCName(request);
-
     RS_WorldRemoteHandleResponse response;
-    response.is_ok = true;
-    if (method == "findResourceGID" || method == "findEssenceGID" || method == "findEntityGID" ||
-        method == "findRecordGID" || method == "findSignalGID" || method == "findRecorderGID" ||
-        method == "findControllerGID") {
-        RS_WorldRemoteHandleIndexResult result;
-        result.value = RS_NULL_GID;
-        response.result = _getResultBytes(result);
-    } else if (method == "isEntityFrozen") {
-        RS_WorldRemoteHandleBoolResult result;
-        result.value = false;
-        response.result = _getResultBytes(result);
-    } else {
-        // Every other read that names one answers with the characterization itself, so the one
-        // answer left is the exception the world itself raises for a name that is not there.
-        RS_NotFoundException failure("Name [{}] is not there", name);
-        response.is_ok = false;
-        response.error = failure.what();
-        response.error_kind = failure.name();
-    }
+    response.is_ok = false;
+    response.error = format("Name [{}] is not there", getHandleRequestRSCName(request));
+    response.fail_reason = RIndex(RSE_WORLD_TASK_FAIL_NOT_FOUND);
     _handleQueueResponse(session_id, request_id, response);
 }
 
@@ -456,6 +438,28 @@ void RS_WorldRemoteServer::deliverWorldStatus(
             entry.session->getId(),
             [this, payload](const std::shared_ptr<IOConnection> &connection) {
                 _ioQueueFrame(connection, RSE_WORLD_REMOTE_MESSAGE_TYPE_STATUS, 0, payload);
+            }
+        );
+    }
+}
+
+void RS_WorldRemoteServer::deliverWorldInfo(
+    const std::unordered_map<std::string, std::string> &info
+) {
+    RS_Bytes payload = _getInfoBytes(info);
+
+    std::vector<SessionEntry> sessions;
+    {
+        std::lock_guard lock(_session_mutex);
+        sessions = _sessions;
+    }
+    for (SessionEntry &entry : sessions) {
+        if (!entry.session->isConnected()) continue;
+        entry.session->deliverWorldInfo(info);
+        _ioPostToSession(
+            entry.session->getId(),
+            [this, payload](const std::shared_ptr<IOConnection> &connection) {
+                _ioQueueFrame(connection, RSE_WORLD_REMOTE_MESSAGE_TYPE_INFO, 0, payload);
             }
         );
     }
@@ -969,25 +973,15 @@ void RS_WorldRemoteServer::_handleRunRequest(
     RS_WorldRemoteHandleResponse response;
     response.is_ok = true;
     try {
-        // Identity and info.
-        if (method == "name") {
-            RS_WorldRemoteHandleStringResult result;
-            result.value = session->name();
-            response.result = _getResultBytes(result);
-        } else if (method == "getInfo") {
-            RS_WorldRemoteHandleStringResult result;
-            result.value = session->getInfo(request.argument->as<std::string>());
-            response.result = _getResultBytes(result);
-
-            // State.
-        } else if (method == "pause") {
+        // State.
+        if (method == "pause") {
             session->pause();
         } else if (method == "resume") {
             session->resume();
         } else if (method == "terminate") {
             session->terminate();
 
-            // Root.
+            // Whole world.
         } else if (method == "getWorld") {
             RS_WorldRemoteHandleRSCResult result;
             result.rsc = rsc::RS_RSCArchive::toBytesAny(session->getWorld());
@@ -1045,10 +1039,18 @@ void RS_WorldRemoteServer::_handleRunRequest(
         } else if (method == "findResourceGID") {
             RS_WorldRemoteHandleIndexResult result;
             result.value = session->findResourceGID(request.argument->as<std::string>());
+            if (result.value == RS_NULL_GID) {
+                RS_THROW(
+                    RS_NotFoundException("Name [{}] not found", request.argument->as<std::string>())
+                );
+            }
             response.result = _getResultBytes(result);
         } else if (method == "findResourceName") {
             RS_WorldRemoteHandleStringResult result;
             result.value = session->findResourceName(request.argument->as<RGid>());
+            if (result.value.empty()) {
+                RS_THROW(RS_NotFoundException("Gid [{}] not found", request.argument->as<RGid>()));
+            }
             response.result = _getResultBytes(result);
 
             // Essence.
@@ -1076,10 +1078,18 @@ void RS_WorldRemoteServer::_handleRunRequest(
         } else if (method == "findEssenceGID") {
             RS_WorldRemoteHandleIndexResult result;
             result.value = session->findEssenceGID(request.argument->as<std::string>());
+            if (result.value == RS_NULL_GID) {
+                RS_THROW(
+                    RS_NotFoundException("Name [{}] not found", request.argument->as<std::string>())
+                );
+            }
             response.result = _getResultBytes(result);
         } else if (method == "findEssenceName") {
             RS_WorldRemoteHandleStringResult result;
             result.value = session->findEssenceName(request.argument->as<RGid>());
+            if (result.value.empty()) {
+                RS_THROW(RS_NotFoundException("Gid [{}] not found", request.argument->as<RGid>()));
+            }
             response.result = _getResultBytes(result);
 
             // Entity.
@@ -1106,16 +1116,28 @@ void RS_WorldRemoteServer::_handleRunRequest(
             );
             response.result = _getResultBytes(result);
         } else if (method == "isEntityFrozen") {
+            const std::string &name = request.argument->as<std::string>();
+            if (session->findEntityGID(name) == RS_NULL_GID) {
+                RS_THROW(RS_NotFoundException("Name [{}] not found", name));
+            }
             RS_WorldRemoteHandleBoolResult result;
-            result.value = session->isEntityFrozen(request.argument->as<std::string>());
+            result.value = session->isEntityFrozen(name);
             response.result = _getResultBytes(result);
         } else if (method == "findEntityGID") {
             RS_WorldRemoteHandleIndexResult result;
             result.value = session->findEntityGID(request.argument->as<std::string>());
+            if (result.value == RS_NULL_GID) {
+                RS_THROW(
+                    RS_NotFoundException("Name [{}] not found", request.argument->as<std::string>())
+                );
+            }
             response.result = _getResultBytes(result);
         } else if (method == "findEntityName") {
             RS_WorldRemoteHandleStringResult result;
             result.value = session->findEntityName(request.argument->as<RGid>());
+            if (result.value.empty()) {
+                RS_THROW(RS_NotFoundException("Gid [{}] not found", request.argument->as<RGid>()));
+            }
             response.result = _getResultBytes(result);
 
             // Record.
@@ -1136,10 +1158,18 @@ void RS_WorldRemoteServer::_handleRunRequest(
         } else if (method == "findRecordGID") {
             RS_WorldRemoteHandleIndexResult result;
             result.value = session->findRecordGID(request.argument->as<std::string>());
+            if (result.value == RS_NULL_GID) {
+                RS_THROW(
+                    RS_NotFoundException("Name [{}] not found", request.argument->as<std::string>())
+                );
+            }
             response.result = _getResultBytes(result);
         } else if (method == "findRecordName") {
             RS_WorldRemoteHandleStringResult result;
             result.value = session->findRecordName(request.argument->as<RGid>());
+            if (result.value.empty()) {
+                RS_THROW(RS_NotFoundException("Gid [{}] not found", request.argument->as<RGid>()));
+            }
             response.result = _getResultBytes(result);
 
             // Signal.
@@ -1160,10 +1190,18 @@ void RS_WorldRemoteServer::_handleRunRequest(
         } else if (method == "findSignalGID") {
             RS_WorldRemoteHandleIndexResult result;
             result.value = session->findSignalGID(request.argument->as<std::string>());
+            if (result.value == RS_NULL_GID) {
+                RS_THROW(
+                    RS_NotFoundException("Name [{}] not found", request.argument->as<std::string>())
+                );
+            }
             response.result = _getResultBytes(result);
         } else if (method == "findSignalName") {
             RS_WorldRemoteHandleStringResult result;
             result.value = session->findSignalName(request.argument->as<RGid>());
+            if (result.value.empty()) {
+                RS_THROW(RS_NotFoundException("Gid [{}] not found", request.argument->as<RGid>()));
+            }
             response.result = _getResultBytes(result);
 
             // Recorder.
@@ -1184,10 +1222,18 @@ void RS_WorldRemoteServer::_handleRunRequest(
         } else if (method == "findRecorderGID") {
             RS_WorldRemoteHandleIndexResult result;
             result.value = session->findRecorderGID(request.argument->as<std::string>());
+            if (result.value == RS_NULL_GID) {
+                RS_THROW(
+                    RS_NotFoundException("Name [{}] not found", request.argument->as<std::string>())
+                );
+            }
             response.result = _getResultBytes(result);
         } else if (method == "findRecorderName") {
             RS_WorldRemoteHandleStringResult result;
             result.value = session->findRecorderName(request.argument->as<RGid>());
+            if (result.value.empty()) {
+                RS_THROW(RS_NotFoundException("Gid [{}] not found", request.argument->as<RGid>()));
+            }
             response.result = _getResultBytes(result);
 
             // Controller.
@@ -1208,25 +1254,45 @@ void RS_WorldRemoteServer::_handleRunRequest(
         } else if (method == "findControllerGID") {
             RS_WorldRemoteHandleIndexResult result;
             result.value = session->findControllerGID(request.argument->as<std::string>());
+            if (result.value == RS_NULL_GID) {
+                RS_THROW(
+                    RS_NotFoundException("Name [{}] not found", request.argument->as<std::string>())
+                );
+            }
             response.result = _getResultBytes(result);
         } else if (method == "findControllerName") {
             RS_WorldRemoteHandleStringResult result;
             result.value = session->findControllerName(request.argument->as<RGid>());
+            if (result.value.empty()) {
+                RS_THROW(RS_NotFoundException("Gid [{}] not found", request.argument->as<RGid>()));
+            }
             response.result = _getResultBytes(result);
         } else {
-            RS_THROW(RS_CommunicationException("Handle method [{}] is unknown", method));
+            RS_THROW(RS_InvalidArgumentException("Handle method [{}] is unknown", method));
         }
-    } catch (const RS_BaseException &error) {
-        RS_LOG(_logger, warn, "Handle call [{}] failed: {}.", method, error.what());
+    } catch (const RS_NotFoundException &error) {
         response.is_ok = false;
         response.result = RS_Bytes();
         response.error = error.what();
-        response.error_kind = error.name();
+        response.fail_reason = RIndex(RSE_WORLD_TASK_FAIL_NOT_FOUND);
+    } catch (const RS_InvalidAccessException &error) {
+        const bool is_administration = method == "pause" || method == "resume" ||
+                                       method == "terminate" || method == "getWorld";
+        response.is_ok = false;
+        response.result = RS_Bytes();
+        response.error = error.what();
+        response.fail_reason = RIndex(
+            is_administration ? RSE_WORLD_TASK_FAIL_NOT_PERMITTED : RSE_WORLD_TASK_FAIL_NOT_HELD
+        );
+    } catch (const RS_CommunicationException &) {
+        // The supervisor is gone. The end status the client hears answers the call.
+        return;
     } catch (const std::exception &error) {
         RS_LOG(_logger, warn, "Handle call [{}] failed: {}.", method, error.what());
         response.is_ok = false;
         response.result = RS_Bytes();
         response.error = error.what();
+        response.fail_reason = RIndex(RSE_WORLD_TASK_FAIL_EXECUTION);
     }
     _handleQueueResponse(session->getId(), request_id, response);
 }
@@ -1248,6 +1314,9 @@ void RS_WorldRemoteServer::_handleRunTransaction(
                 _handleRunRequest(session, held_request_id, request);
             }
             session->endModificationTransaction();
+        } catch (const RS_CommunicationException &) {
+            // The supervisor is gone. The end status the client hears answers the call.
+            return;
         } catch (const std::exception &error) {
             RS_LOG(
                 _logger,
@@ -1258,6 +1327,7 @@ void RS_WorldRemoteServer::_handleRunTransaction(
             );
             response.is_ok = false;
             response.error = error.what();
+            response.fail_reason = RIndex(RSE_WORLD_TASK_FAIL_EXECUTION);
         }
     }
     _handleQueueResponse(session->getId(), request_id, response);
@@ -1266,28 +1336,34 @@ void RS_WorldRemoteServer::_handleRunTransaction(
 void RS_WorldRemoteServer::_handleQueueWorldTask(
     const std::shared_ptr<RS_WorldRemoteServerSession> &session,
     RBigIndex request_id,
-    RS_WorldTask task
+    std::shared_future<RS_WorldTaskData> future
 ) {
     if (!_handle_world_task_queue) return;
 
     HandleWorldTask world_task;
     world_task.session = session;
     world_task.request_id = request_id;
-    world_task.task = std::move(task);
+    world_task.future = std::move(future);
 
     // Note: The task runs on the world's own thread, so waiting here is what keeps the queue that
     // serves handle calls free to take the next one.
 
     _handle_world_task_queue->detachTask([this, world_task = std::move(world_task)]() mutable {
-        RS_WorldTaskData data = world_task.task.get();
+        RS_WorldTaskData data;
+        try {
+            data = world_task.future.get();
+        } catch (const RS_ClosedException &) {
+            // The world ended. The end status the client hears answers the call.
+            return;
+        }
 
         RS_WorldRemoteHandleResponse response;
-        response.is_ok = !data.is<RS_WorldTaskDataFailed>();
+        response.is_ok = data.is<RS_WorldTaskDataSuccess>();
         if (data.is<RS_WorldTaskDataFailed>()) {
             response.error = data.as<RS_WorldTaskDataFailed>().error;
-        } else if (data.is<RS_WorldTaskDataCreated>()) {
-            response.created_gid = data.as<RS_WorldTaskDataCreated>().gid;
-            response.created_name = data.as<RS_WorldTaskDataCreated>().name;
+            response.fail_reason = RIndex(data.as<RS_WorldTaskDataFailed>().reason);
+        } else if (data.as<RS_WorldTaskDataSuccess>().value.is<RGid>()) {
+            response.created_gid = data.as<RS_WorldTaskDataSuccess>().value.as<RGid>();
         }
         _handleQueueResponse(world_task.session->getId(), world_task.request_id, response);
     });
@@ -1415,14 +1491,15 @@ void RS_WorldRemoteServer::_sessionAdmit(
     auto session =
         std::make_shared<RS_WorldRemoteServerSession>(session_id, _config, _host_provider, this);
     session->init();
+    RS_WorldRemoteServerHello answer;
     try {
         session->start(hello.username, hello.password, _supervisor);
+        answer.world_name = session->name();
     } catch (const std::exception &error) {
         _sessionRefuse(connection, error.what());
         return;
     }
 
-    RS_WorldRemoteServerHello answer;
     answer.is_admitted = true;
     answer.session_id = session_id;
     answer.engine_version = RS_ENGINE_VERSION;
@@ -1457,7 +1534,13 @@ void RS_WorldRemoteServer::_sessionAdmit(
             connection->is_admitting = false;
             _ioQueueFrame(connection, RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDSHAKE, 0, payload);
 
-            // The hello goes first. The messages the world logged so far follow it.
+            // The hello goes first. The world's info and the messages it logged so far follow it.
+            _ioQueueFrame(
+                connection,
+                RSE_WORLD_REMOTE_MESSAGE_TYPE_INFO,
+                0,
+                _getInfoBytes(session->getWorldInfo())
+            );
             _ioQueueMessages(connection);
             _ioReadOneFrame(connection);
         }
@@ -1542,6 +1625,20 @@ RS_WorldRemoteHandleMessage RS_WorldRemoteServer::_getMessageData(const RS_World
     data.level = RIndex(message.level);
     data.text = message.text;
     return data;
+}
+
+RS_Bytes RS_WorldRemoteServer::_getInfoBytes(
+    const std::unordered_map<std::string, std::string> &info
+) {
+    RS_WorldRemoteInfo data;
+    for (const auto &[name, value] : info) {
+        data.names.push_back(name);
+        data.values.push_back(value);
+    }
+    RS_Bytes payload;
+    RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
+    serializer("info", data);
+    return payload;
 }
 
 RBigIndex RS_WorldRemoteServer::_getNowTime() {

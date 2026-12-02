@@ -64,11 +64,11 @@ void RS_WorldSessionComponentCamera::onAttach(RS_WorldSessionAccess access) {
     rsc::RSC_ControllerVariant controller = _makeController();
 
     _access->handle()->beginModificationTransaction();
-    RS_WorldTask first = _access->handle()->addEntity(camera);
+    RS_WorldTask<RGid> first = _access->handle()->addEntity(camera);
     _access->handle()->addController(controller);
     _access->handle()->endModificationTransaction();
 
-    first.waitForSuccess();
+    first.get();
 
     RBigSize count = static_cast<RBigSize>(_width) * _height;
     _frames[0] = std::shared_ptr<RColor3b[]>(new RColor3b[count]());

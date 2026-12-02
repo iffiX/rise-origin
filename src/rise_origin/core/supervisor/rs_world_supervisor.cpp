@@ -47,29 +47,23 @@ void RS_WorldSupervisor::start(
 }
 
 void RS_WorldSupervisor::stop() {
-    // Everything still waiting is refused the way the kernel closing refuses it, so a stop before
-    // the world ended leaves no task unanswered.
-    std::vector<SubmittedTransaction> finished;
+    // Everything still waiting is dropped with no result. The servers are stopped before the
+    // supervisor, and each has finished the tasks it owed by then.
     {
         std::lock_guard lock(_transaction_mutex);
         if (!_is_started) return;
         _is_started = false;
         _is_stopped = true;
         for (auto &[id, transaction] : _in_flight_transactions) {
-            _refuseTransaction(transaction, RS_NULL_INDEX, "world has terminated");
             _lock_table.releaseRows(transaction.id);
-            finished.push_back(std::move(transaction));
         }
         _in_flight_transactions.clear();
         for (auto &transaction : _suspended_transactions) {
-            _refuseTransaction(transaction, RS_NULL_INDEX, "world has terminated");
             _lock_table.cancelWaitingRows(transaction.id);
-            finished.push_back(std::move(transaction));
         }
         _suspended_transactions.clear();
     }
     _transaction_cv.notify_all();
-    for (auto &transaction : finished) _deliverTransactionResult(transaction);
     if (_message_log) _message_log->close();
 }
 
@@ -204,10 +198,8 @@ void RS_WorldSupervisor::registerWorker(
          ++i) {
         SubmittedCommand &command = loaded.commands[i];
         const RGid gid = command.command.gid;
-        command.result =
-            gid == RS_NULL_GID
-                ? RS_WorldTaskData(RS_WorldTaskDataSuccess{})
-                : RS_WorldTaskData(RS_WorldTaskDataCreated{gid, result.reports[i].rsc_name.name});
+        command.result = gid == RS_NULL_GID ? RS_WorldTaskDataSuccess{}
+                                            : RS_WorldTaskDataSuccess{RS_Any(gid)};
     }
     std::vector<SubmittedTransaction> finished;
     {
@@ -284,6 +276,7 @@ RS_WorldUserAdmission RS_WorldSupervisor::admitUser(
         if (it != _workers.end()) {
             admission.world_status = it->second.status;
             admission.status_info = it->second.status_info;
+            admission.info = it->second.info;
         }
     }
     return admission;
@@ -327,7 +320,11 @@ void RS_WorldSupervisor::releaseUser(const std::string &user_name) {
         command.argument = RS_Any(removed.name);
         transaction.commands.push_back(std::move(command));
     }
-    submitTransaction(user_name, std::move(transaction));
+    try {
+        submitTransaction(user_name, std::move(transaction));
+    } catch (const RS_ClosedException &) {
+        // An ended world has nothing left to remove.
+    }
 }
 
 bool RS_WorldSupervisor::isUserAdmitted(const std::string &user_name) {
@@ -340,15 +337,6 @@ bool RS_WorldSupervisor::isUserAdmitted(const std::string &user_name) {
  *****************************************************************/
 std::string RS_WorldSupervisor::getWorldName(const std::string &user_name) {
     return _database->getWorldName();
-}
-
-std::string
-RS_WorldSupervisor::getWorldInfo(const std::string &user_name, const std::string &info_name) {
-    std::lock_guard lock(_worker_mutex);
-    auto it = _workers.find(RS_WORLD_LOCAL_WORKER);
-    if (it == _workers.end()) return "";
-    auto info = it->second.infos.find(info_name);
-    return info == it->second.infos.end() ? std::string() : info->second;
 }
 
 void RS_WorldSupervisor::controlWorld(
@@ -399,8 +387,7 @@ void RS_WorldSupervisor::submitTransaction(
         if (submitted.commands.empty()) {
             finished.push_back(std::move(submitted));
         } else if (_is_stopped || state == RSE_WORLD_WORKER_ENDED) {
-            _refuseTransaction(submitted, RS_NULL_INDEX, "world has terminated");
-            finished.push_back(std::move(submitted));
+            RS_THROW(RS_ClosedException("The world has ended"));
         } else if (state != RSE_WORLD_WORKER_SYNCED) {
             // Held until the worker is synced or resumed, then checked against the world it
             // holds by then.
@@ -547,7 +534,9 @@ void RS_WorldSupervisor::interruptWorkers(
     }
     {
         std::lock_guard lock(_transaction_mutex);
-        const std::string refused = format("interrupted by a world fault: {}", reason);
+        const RS_WorldTaskDataFailed refused{
+            RSE_WORLD_TASK_FAIL_ROLLED_BACK, format("interrupted by a world fault: {}", reason)
+        };
         for (auto it = _in_flight_transactions.begin(); it != _in_flight_transactions.end();) {
             if (_getTransactionWorkerState(it->second) != RSE_WORLD_WORKER_INTERRUPTED) {
                 ++it;
@@ -703,8 +692,8 @@ void RS_WorldSupervisor::reportParticipantClosed(
     RIndex worker_id,
     RSE_WorldTransactionParticipantType participant_type
 ) {
-    // Only the kernel manager's closing ends its worker; nothing waiting on that worker is ever
-    // run or reported after it.
+    // Only the kernel manager's closing ends its worker. Nothing waiting on that worker is run
+    // after it, and what was in flight is dropped with no result.
     if (participant_type != RSE_WORLD_TRANSACTION_PARTICIPANT_KERNEL_MANAGER) return;
     {
         std::lock_guard lock(_worker_mutex);
@@ -728,9 +717,7 @@ void RS_WorldSupervisor::reportParticipantClosed(
                     rollbacks.emplace_back(part.worker_id, part.participant_type, transaction.id);
                 }
             }
-            _refuseTransaction(transaction, RS_NULL_INDEX, "world has terminated");
             _lock_table.releaseRows(transaction.id);
-            finished.push_back(std::move(transaction));
         }
         _retrySuspendedTransactions(finished);
     }
@@ -808,11 +795,24 @@ void RS_WorldSupervisor::reportWorldStatus(
 
 void RS_WorldSupervisor::reportWorldInfo(
     RIndex worker_id,
-    const std::unordered_map<std::string, std::string> &infos
+    const std::unordered_map<std::string, std::string> &info
 ) {
-    std::lock_guard lock(_worker_mutex);
-    auto it = _workers.find(worker_id);
-    if (it != _workers.end()) it->second.infos = infos;
+    {
+        std::lock_guard lock(_worker_mutex);
+        auto it = _workers.find(worker_id);
+        if (it != _workers.end()) it->second.info = info;
+    }
+    Servers servers = _getServers();
+    try {
+        RS_MODULE_POST(servers.local, deliverWorldInfo, info);
+    } catch (const RS_CommunicationException &) {
+    }
+    for (auto &server : servers.remotes) {
+        try {
+            RS_MODULE_POST(server, deliverWorldInfo, info);
+        } catch (const RS_CommunicationException &) {
+        }
+    }
 }
 
 void RS_WorldSupervisor::_requireAdministrator(
@@ -998,10 +998,10 @@ bool RS_WorldSupervisor::_trySubmitTransaction(
     }
 
     RIndex failed_index = RS_NULL_INDEX;
-    std::string reason = _checkTransactionUnderLocks(transaction, failed_index);
-    if (!reason.empty()) {
+    const RS_WorldTaskDataFailed refusal = _checkTransactionUnderLocks(transaction, failed_index);
+    if (!refusal.error.empty()) {
         _lock_table.releaseRows(transaction.id);
-        _refuseTransaction(transaction, failed_index, reason);
+        _refuseTransaction(transaction, failed_index, refusal);
         finished.push_back(std::move(transaction));
         return true;
     }
@@ -1031,7 +1031,7 @@ bool RS_WorldSupervisor::_trySubmitTransaction(
             );
         } catch (const RS_CommunicationException &) {
             // The worker is gone, so the parts already handed down are taken back and the
-            // transaction is refused as the world ending refuses it.
+            // transaction is dropped with no result.
             for (RIndex j = 0; j < i; ++j) {
                 try {
                     RS_MODULE_SYNC(
@@ -1043,19 +1043,15 @@ bool RS_WorldSupervisor::_trySubmitTransaction(
                 } catch (const RS_CommunicationException &) {
                 }
             }
-            auto it = _in_flight_transactions.find(id);
-            SubmittedTransaction refused = std::move(it->second);
-            _in_flight_transactions.erase(it);
+            _in_flight_transactions.erase(id);
             _lock_table.releaseRows(id);
-            _refuseTransaction(refused, RS_NULL_INDEX, "world has terminated");
-            finished.push_back(std::move(refused));
             return true;
         }
     }
     return false;
 }
 
-std::string RS_WorldSupervisor::_checkTransactionUnderLocks(
+RS_WorldTaskDataFailed RS_WorldSupervisor::_checkTransactionUnderLocks(
     const SubmittedTransaction &transaction,
     RIndex &failed_index
 ) {
@@ -1073,7 +1069,12 @@ std::string RS_WorldSupervisor::_checkTransactionUnderLocks(
         const RS_WorldCharacterizationName &name = command.name;
 
         if (type == RSE_WORLD_COMMAND_SET_SIMULATION) {
-            if (!is_administrator) return "only an administrator may set the simulation";
+            if (!is_administrator) {
+                return {
+                    RSE_WORLD_TASK_FAIL_NOT_PERMITTED,
+                    "only an administrator may set the simulation"
+                };
+            }
             continue;
         }
 
@@ -1086,20 +1087,25 @@ std::string RS_WorldSupervisor::_checkTransactionUnderLocks(
             try {
                 _validateCommandRSC(*_validator, command.command);
             } catch (const std::exception &failure) {
-                return failure.what();
+                return {RSE_WORLD_TASK_FAIL_INVALID_CHARACTERIZATION, failure.what()};
             }
             const bool is_update = type == RSE_WORLD_COMMAND_UPDATE_RESOURCE ||
                                    type == RSE_WORLD_COMMAND_UPDATE_ESSENCE;
             if (is_update) {
                 if (is_in_database && !is_held_by_user && !is_administrator) {
-                    return format(
-                        "Name [{}] is held by user '{}'",
-                        name.name,
-                        _database->findObjectOwner(name)
-                    );
+                    return {
+                        RSE_WORLD_TASK_FAIL_NOT_HELD,
+                        format(
+                            "Name [{}] is held by user '{}'",
+                            name.name,
+                            _database->findObjectOwner(name)
+                        )
+                    };
                 }
             } else if (is_in_database || added_names.count(name) > 0) {
-                return format("Name [{}] is already in use", name.name);
+                return {
+                    RSE_WORLD_TASK_FAIL_NAME_TAKEN, format("Name [{}] is already in use", name.name)
+                };
             }
             for (const auto &dependency : command.dependencies) {
                 if (added_names.count(dependency) > 0) continue;
@@ -1111,12 +1117,15 @@ std::string RS_WorldSupervisor::_checkTransactionUnderLocks(
                     dependency_owner == RS_WORLD_ROOT_USER) {
                     continue;
                 }
-                return format(
-                    "Name [{}] is built on [{}], held by user '{}'",
-                    name.name,
-                    dependency.name,
-                    dependency_owner
-                );
+                return {
+                    RSE_WORLD_TASK_FAIL_NOT_HELD,
+                    format(
+                        "Name [{}] is built on [{}], held by user '{}'",
+                        name.name,
+                        dependency.name,
+                        dependency_owner
+                    )
+                };
             }
             added_names.insert(name);
             removed_names.erase(name);
@@ -1126,12 +1135,15 @@ std::string RS_WorldSupervisor::_checkTransactionUnderLocks(
         // Remove, freeze and unfreeze: the name must exist, it must be the user's, and a removal
         // must leave nothing built on it.
         if (!is_in_database && added_names.count(name) == 0) {
-            return format("Name [{}] not found", name.name);
+            return {RSE_WORLD_TASK_FAIL_NOT_FOUND, format("Name [{}] not found", name.name)};
         }
         if (!is_held_by_user && !is_administrator) {
-            return format(
-                "Name [{}] is held by user '{}'", name.name, _database->findObjectOwner(name)
-            );
+            return {
+                RSE_WORLD_TASK_FAIL_NOT_HELD,
+                format(
+                    "Name [{}] is held by user '{}'", name.name, _database->findObjectOwner(name)
+                )
+            };
         }
         const bool is_remove =
             type == RSE_WORLD_COMMAND_REMOVE_RESOURCE || type == RSE_WORLD_COMMAND_REMOVE_ESSENCE ||
@@ -1149,7 +1161,10 @@ std::string RS_WorldSupervisor::_checkTransactionUnderLocks(
             for (const auto &dependent_name : dependent_names) {
                 joined += (joined.empty() ? "" : ", ") + dependent_name;
             }
-            return format("Name [{}] cannot be removed, it is built on by: {}", name.name, joined);
+            return {
+                RSE_WORLD_TASK_FAIL_HAS_DEPENDENTS,
+                format("Name [{}] cannot be removed, it is built on by: {}", name.name, joined)
+            };
         }
         removed_names.insert(name);
         added_names.erase(name);
@@ -1167,10 +1182,9 @@ void RS_WorldSupervisor::_retrySuspendedTransactions(std::vector<SubmittedTransa
             SubmittedTransaction transaction = std::move(_suspended_transactions.front());
             _suspended_transactions.pop_front();
             const RSE_WorldWorkerState state = _getTransactionWorkerState(transaction);
+            // One touching an ended worker is dropped with no result.
             if (state == RSE_WORLD_WORKER_ENDED) {
                 _lock_table.cancelWaitingRows(transaction.id);
-                _refuseTransaction(transaction, RS_NULL_INDEX, "world has terminated");
-                finished.push_back(std::move(transaction));
                 continue;
             }
             // One touching a worker that is not synced waits for the sync or the resume.
@@ -1227,17 +1241,21 @@ void RS_WorldSupervisor::_fillTransactionResults(SubmittedTransaction &transacti
         command.result =
             transaction.is_committed
                 ? RS_WorldTaskData(RS_WorldTaskDataSuccess{})
-                : RS_WorldTaskData(RS_WorldTaskDataFailed{"rolled back with the transaction"});
+                : RS_WorldTaskData(
+                      RS_WorldTaskDataFailed{
+                          RSE_WORLD_TASK_FAIL_ROLLED_BACK, "rolled back with the transaction"
+                      }
+                  );
     }
     for (const TransactionPart &part : transaction.parts) {
         for (RIndex i = 0; i < part.command_indices.size() && i < part.report.reports.size(); ++i) {
             SubmittedCommand &command = transaction.commands[part.command_indices[i]];
             const RS_WorldCommandReport &command_report = part.report.reports[i];
             if (!command_report.is_success) {
-                command.result = RS_WorldTaskDataFailed{command_report.reason};
-            } else if (transaction.is_committed && command.command.gid != RS_NULL_GID) {
                 command.result =
-                    RS_WorldTaskDataCreated{command.command.gid, command_report.rsc_name.name};
+                    RS_WorldTaskDataFailed{RSE_WORLD_TASK_FAIL_EXECUTION, command_report.reason};
+            } else if (transaction.is_committed && command.command.gid != RS_NULL_GID) {
+                command.result = RS_WorldTaskDataSuccess{RS_Any(command.command.gid)};
             }
         }
     }
@@ -1246,12 +1264,15 @@ void RS_WorldSupervisor::_fillTransactionResults(SubmittedTransaction &transacti
 void RS_WorldSupervisor::_refuseTransaction(
     SubmittedTransaction &transaction,
     RIndex failed_index,
-    const std::string &reason
+    const RS_WorldTaskDataFailed &refusal
 ) {
-    const std::string aborted = format("aborted because of a refused command: {}", reason);
+    const RS_WorldTaskDataFailed aborted{
+        RSE_WORLD_TASK_FAIL_ROLLED_BACK,
+        format("aborted because of a refused command: {}", refusal.error)
+    };
     for (RIndex i = 0; i < transaction.commands.size(); ++i) {
         const bool is_refused = failed_index == RS_NULL_INDEX || i == failed_index;
-        transaction.commands[i].result = RS_WorldTaskDataFailed{is_refused ? reason : aborted};
+        transaction.commands[i].result = is_refused ? refusal : aborted;
     }
 }
 
@@ -1260,9 +1281,11 @@ void RS_WorldSupervisor::_writeTransactionToDatabase(const SubmittedTransaction 
         const RSE_WorldCommandType type = command.command.type;
         const RS_WorldCharacterizationName &name = command.name;
         const RS_Any &argument = command.command.argument;
-        const RGid gid = command.result.is<RS_WorldTaskDataCreated>()
-                             ? command.result.as<RS_WorldTaskDataCreated>().gid
-                             : RS_NULL_GID;
+        RGid gid = RS_NULL_GID;
+        if (command.result.is<RS_WorldTaskDataSuccess>()) {
+            const RS_Any &value = command.result.as<RS_WorldTaskDataSuccess>().value;
+            if (value.is<RGid>()) gid = value.as<RGid>();
+        }
         switch (type) {
             case RSE_WORLD_COMMAND_UPDATE_RESOURCE:
             case RSE_WORLD_COMMAND_UPDATE_ESSENCE: {

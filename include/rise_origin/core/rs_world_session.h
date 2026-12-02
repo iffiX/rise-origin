@@ -4,8 +4,6 @@
 #ifndef RS_WORLD_SESSION_H
 #define RS_WORLD_SESSION_H
 
-#include <condition_variable>
-#include <deque>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -19,6 +17,7 @@
 #include "rise_origin/core/rs_world_handle.h"
 #include "rise_origin/core/rs_world_session_access.h"
 #include "rise_origin/core/rs_world_session_component.h"
+#include "rise_origin/utils/concurrency/rs_mailbox.h"
 #include "rise_origin/utils/concurrency/rs_thread_pool.h"
 #include "rise_origin/utils/math/rs_float.h"
 #include "rise_origin/utils/rs_def.h"
@@ -48,6 +47,10 @@ class RS_WorldSession {
      *                     destruction, empty to keep the database in memory only.
      * @throws RS_InvalidArgumentException when the file exists and is not a database this class
      *         wrote.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
     RS_WorldSession(
         std::shared_ptr<RS_WorldHandle> handle,
@@ -116,18 +119,31 @@ class RS_WorldSession {
     /**
      * @brief Queue a component taking ownership of a name once its task succeeds.
      */
-    RS_WorldTask _queueTakeOwnership(
+    template <typename T>
+    RS_WorldTask<T> _queueTakeOwnership(
         RSE_WorldRSCType type,
         const std::string &name,
         const std::string &component_name,
-        const RS_WorldTask &task
-    );
+        const RS_WorldTask<T> &task
+    ) {
+        if (name.empty()) return task;
+        return RS_WorldTask<T>(
+            _queueChange(type, name, component_name, RS_WorldTask<>(task), true)
+        );
+    }
 
     /**
      * @brief Queue clearing ownership of a name once its task succeeds.
      */
-    RS_WorldTask
-    _queueDropOwnership(RSE_WorldRSCType type, const std::string &name, const RS_WorldTask &task);
+    template <typename T>
+    RS_WorldTask<T> _queueDropOwnership(
+        RSE_WorldRSCType type,
+        const std::string &name,
+        const RS_WorldTask<T> &task
+    ) {
+        if (name.empty()) return task;
+        return RS_WorldTask<T>(_queueChange(type, name, {}, RS_WorldTask<>(task), false));
+    }
 
     /**
      * @brief Returns the component owning a name, empty when nobody is.
@@ -152,9 +168,9 @@ class RS_WorldSession {
         std::string component_name;
 
         /// Task that must succeed before the change is recorded.
-        RS_WorldTask task;
+        RS_WorldTask<> task;
 
-        /// Answered with the task's own result once the change is recorded.
+        /// Finished the way the task finished once the change is recorded.
         std::promise<RS_WorldTaskData> promise;
 
         /// Whether the change takes ownership or clears it.
@@ -197,17 +213,9 @@ class RS_WorldSession {
     /// Held for a whole attach, so two components of one name cannot both be attached.
     std::mutex _attach_mutex;
 
-    /// Guards the change queue and the stop flag.
-    std::mutex _pending_mutex;
-
-    /// Notified when a change is queued or the monitor stops.
-    std::condition_variable _pending_cv;
-
-    /// Ownership changes waiting for their tasks, oldest first.
-    std::deque<OwnershipChange> _pending_changes;
-
-    /// Whether the monitor stops once the queue is empty.
-    bool _is_monitor_stopped = false;
+    /// Ownership changes waiting for their tasks, oldest first. Closed to stop the monitor once
+    /// it is empty.
+    RS_Mailbox<OwnershipChange> _ownership_change_mailbox;
 
     /// The thread recording queued changes.
     std::thread _monitor_thread;
@@ -223,13 +231,14 @@ class RS_WorldSession {
     void _stopMonitor();
 
     /**
-     * @brief Queues one change and answers the task that finishes after it is recorded.
+     * @brief Queues one change and answers the task that finishes after it is recorded. Answers
+     *        the given task itself once the monitor is stopped, and records nothing.
      */
-    RS_WorldTask _queueChange(
+    RS_WorldTask<> _queueChange(
         RSE_WorldRSCType type,
         const std::string &name,
         const std::string &component_name,
-        const RS_WorldTask &task,
+        const RS_WorldTask<> &task,
         bool is_added
     );
 

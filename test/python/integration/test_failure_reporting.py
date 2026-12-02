@@ -19,6 +19,8 @@ Every test builds its own world inline; there are no shared fixtures by design.
 import os
 import tempfile
 
+import pytest
+
 import rise_origin as rs
 from rise_origin import rsc
 
@@ -50,9 +52,15 @@ def _make_world(name, records=None, recorders=None):
     )
 
 
+def _is_found(task):
+    """Wait for a find and answer whether the world found what was asked for."""
+    task.wait()
+    return task.state() == rs.RSE_WORLD_TASK_SUCCESS
+
+
 def _get_error(task):
     """Read the reason off a failed task."""
-    return task.get().value.error
+    return task.get_data().value.error
 
 
 # ---------------------------------------------------------------------------
@@ -76,10 +84,9 @@ def test_a_world_naming_a_missing_material_never_runs():
     messages = handle.get_messages_matching(20, 0, 2**62, rs.RSE_WORLD_MESSAGE_ERROR)
     assert any("not_a_material" in message.text for message in messages)
 
-    # Every mutator short-circuits, since there is no world behind the handle.
-    task = handle.add_entity(rs.RSC_EntityVariant(rsc.entity.FloorFlat("floor")))
-    task.wait()
-    assert task.state() == rs.RSE_WORLD_TASK_FAIL
+    # No task is made, since there is no world behind the handle.
+    with pytest.raises(rs.RS_ClosedException):
+        handle.add_entity(rs.RSC_EntityVariant(rsc.entity.FloorFlat("floor")))
 
 
 def test_a_world_holding_a_structure_out_of_range_never_runs():
@@ -127,6 +134,9 @@ def test_an_entity_naming_a_missing_material_fails_its_task():
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_FAIL
         assert _get_error(task) != ""
+        assert task.get_data().value.reason == rs.RSE_WORLD_TASK_FAIL_EXECUTION
+        with pytest.raises(rs.RS_ExecutionException):
+            task.get()
         assert handle.is_running() is True
     finally:
         handle.terminate()
@@ -172,7 +182,7 @@ def test_an_entity_out_of_the_dynamic_range_fails_its_task_and_frees_its_name():
         )
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-        assert handle.find_entity_gid("far") != rs.RS_NULL_GID
+        assert _is_found(handle.find_entity_gid("far"))
     finally:
         handle.terminate()
         handle.wait_for_end()
@@ -198,7 +208,7 @@ def test_a_recorder_pointed_at_a_directory_fails_its_task():
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_FAIL
         assert _get_error(task) != ""
-        assert "rec" not in handle.get_world_characterization_names().recorders
+        assert "rec" not in handle.get_world_characterization_names().get().recorders
         assert handle.is_running() is True
     finally:
         handle.terminate()
@@ -256,7 +266,9 @@ def test_a_duplicate_controller_name_fails_its_task():
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_FAIL
         assert "already in use" in _get_error(task)
-        assert handle.get_world_characterization_names().controllers.count("c") == 1
+        assert (
+            handle.get_world_characterization_names().get().controllers.count("c") == 1
+        )
     finally:
         handle.terminate()
         handle.wait_for_end()
@@ -314,7 +326,7 @@ def test_a_valid_add_still_works_after_a_run_of_refusals():
         )
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-        assert "after" in handle.get_world_characterization_names().controllers
+        assert "after" in handle.get_world_characterization_names().get().controllers
     finally:
         handle.terminate()
         handle.wait_for_end()

@@ -29,7 +29,6 @@ from rise_origin import (
     RS_NULL_GID,
     RS_WorldForceSignal,
     RS_WorldIntersectRegionRecord,
-    RS_WorldTaskDataCreated,
     RSC_EntityVariant,
     RSC_RecordVariant,
     RSC_SignalVariant,
@@ -322,10 +321,7 @@ def _populate(handle, seed):
     handle.end_modification_transaction()
     # The world reports the gid it assigned the ball once the transaction commits.
     # The goal region lists that gid among its members exactly while the ball is inside.
-    created = ball_task.get().value
-    _state["ball_gid"] = (
-        created.gid if isinstance(created, RS_WorldTaskDataCreated) else RS_NULL_GID
-    )
+    _state["ball_gid"] = ball_task.get()
 
 
 def _depopulate(handle):

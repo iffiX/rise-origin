@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstring>
 
+#include "rise_origin/rsc/rs_rsc_archive.h"
 #include "rise_origin/utils/serialization/rs_fast_serialization.h"
 #include "rise_origin/utils/string/rs_format.h"
 #include "rise_origin/utils/version/rs_version.h"
@@ -20,7 +21,10 @@
 namespace rise {
 
 RS_WorldRemoteClient::RS_WorldRemoteClient(RS_MemoryProvider *host_provider)
-    : _host_provider(host_provider), _socket(_io_context), _heartbeat_timer(_io_context) {}
+    : _host_provider(host_provider),
+      _status_receiver(std::make_shared<RS_WorldStatusReceiver>()),
+      _socket(_io_context),
+      _heartbeat_timer(_io_context) {}
 
 void RS_WorldRemoteClient::init() {
     if (logging::get("root")) {
@@ -73,6 +77,7 @@ void RS_WorldRemoteClient::connect(
 void RS_WorldRemoteClient::disconnect() {
     // Thread safe stop guard, so the connection is ended once however many ask for it.
     if (_is_disconnected.exchange(true)) return;
+    _status_receiver->close();
     _is_connected = false;
 
     // The socket is closed by the io thread or by free, never from here, since a close under a
@@ -115,6 +120,12 @@ void RS_WorldRemoteClient::free() {
 bool RS_WorldRemoteClient::isConnected() const { return _is_connected; }
 
 RBigIndex RS_WorldRemoteClient::getSessionId() const { return _session_id; }
+
+const std::string &RS_WorldRemoteClient::getWorldName() const { return _world_name; }
+
+const std::shared_ptr<RS_WorldStatusReceiver> &RS_WorldRemoteClient::getStatusReceiver() const {
+    return _status_receiver;
+}
 
 bool RS_WorldRemoteClient::exchange(RBigFloat &time, std::vector<RS_WorldController> &controllers) {
     // The callback ran between calls, so what the controllers hold now is this client's control.
@@ -178,50 +189,38 @@ void RS_WorldRemoteClient::callHandle(
 
     auto answer = _pending_response.find(request_id);
     if (answer == _pending_response.end()) {
-        response.is_ok = false;
-        response.error = "The connection dropped before the answer arrived";
-        RS_LOG(_logger, warn, "{}.", response.error);
-        return;
+        _status_receiver->requireValid();
+        RS_THROW(RS_CommunicationException("The connection dropped before the answer arrived"));
     }
     response = answer->second;
     _pending_response.erase(answer);
 }
 
-RS_WorldTask RS_WorldRemoteClient::callHandleTask(const RS_WorldRemoteHandleRequest &request) {
+std::shared_future<RS_WorldTaskData> RS_WorldRemoteClient::callHandleTask(
+    const RS_WorldRemoteHandleRequest &request
+) {
     RS_Bytes payload;
     RS_FastSerializer serializer{RS_FastSerializationContainer(payload)};
     serializer("request", const_cast<RS_WorldRemoteHandleRequest &>(request));
 
-    std::promise<RS_WorldTaskData> promise;
-    std::shared_future<RS_WorldTaskData> future = promise.get_future().share();
+    PendingTask pending;
+    pending.method = request.method;
+    std::shared_future<RS_WorldTaskData> future = pending.promise.get_future().share();
 
-    // The command is registered before it is sent, so its answer cannot arrive first and find
+    // The call is registered before it is sent, so its answer cannot arrive first and find
     // nobody waiting for it. The io thread clears the flag before it answers what it holds, so a
-    // command reading the flag under this lock is either answered by it or answered here.
+    // call reading the flag under this lock is either answered by it or answered here.
     RBigIndex request_id = _next_request_id++;
     {
         std::lock_guard lock(_pending_mutex);
         if (!_is_connected) {
-            promise.set_value(RS_WorldTaskDataFailed{"The connection has dropped"});
-            return RS_WorldTask(future);
+            _failPendingTask(pending.promise);
+            return future;
         }
-        _pending_task.emplace(request_id, std::move(promise));
+        _pending_task.emplace(request_id, std::move(pending));
     }
     _ioQueueFrame(RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_REQUEST, request_id, std::move(payload));
-    return RS_WorldTask(future);
-}
-
-RSE_WorldStatus RS_WorldRemoteClient::getWorldStatus() const {
-    std::lock_guard lock(_status_mutex);
-    return _world_status;
-}
-
-RSE_WorldStatus RS_WorldRemoteClient::waitForWorldStatusChange(RSE_WorldStatus last_status) {
-    std::unique_lock lock(_status_mutex);
-    _status_ready_cv.wait(lock, [this, last_status] {
-        return _world_status != last_status || !_is_connected;
-    });
-    return _world_status;
+    return future;
 }
 
 std::vector<RS_WorldMessage> RS_WorldRemoteClient::getWorldMessages(
@@ -278,7 +277,7 @@ RS_WorldMessage RS_WorldRemoteClient::waitForWorldMessage(RSE_WorldMessageLevel 
             found = message;
             return true;
         }
-        return !_is_connected;
+        return !_status_receiver->isValid();
     });
     return found;
 }
@@ -289,17 +288,14 @@ void RS_WorldRemoteClient::_ioThreadFunc() {
     _io_context.run();
 
     RS_LOG(_logger, info, "Disconnected.");
+    _status_receiver->fail("The connection ended");
     _is_connected = false;
     _wakeEveryWaiter();
 
-    // A command still waiting when the connection drops finishes as a failure, so nothing blocks
-    // on a task that can never arrive.
+    // A call still waiting when the connection ends is finished as never answered, so nothing
+    // blocks on a task that can never arrive.
     std::lock_guard lock(_pending_mutex);
-    for (auto &[request_id, promise] : _pending_task) {
-        promise.set_value(
-            RS_WorldTaskDataFailed{"The connection dropped before the answer arrived"}
-        );
-    }
+    for (auto &[request_id, pending] : _pending_task) _failPendingTask(pending.promise);
     _pending_task.clear();
     _pending_ready_cv.notify_all();
 }
@@ -326,6 +322,7 @@ void RS_WorldRemoteClient::_ioReadOneFrame() {
         // cannot read.
         RSE_WorldRemoteMessageType type = _reading.header.type;
         if (type != RSE_WORLD_REMOTE_MESSAGE_TYPE_STATUS &&
+            type != RSE_WORLD_REMOTE_MESSAGE_TYPE_INFO &&
             type != RSE_WORLD_REMOTE_MESSAGE_TYPE_MESSAGE &&
             type != RSE_WORLD_REMOTE_MESSAGE_TYPE_HANDLE_RESPONSE &&
             type != RSE_WORLD_REMOTE_MESSAGE_TYPE_CONTROL_REQUEST &&
@@ -445,10 +442,32 @@ void RS_WorldRemoteClient::_ioDispatchFrame() {
             deserializer.setData(payload);
             deserializer("status", data);
 
-            std::lock_guard lock(_status_mutex);
-            _world_status = RSE_WorldStatus(data.status);
             RS_LOG(_logger, debug, "World reached status {}.", data.status);
-            _status_ready_cv.notify_all();
+            _status_receiver->deliverStatus(RSE_WorldStatus(data.status));
+            if (isWorldEnd(RSE_WorldStatus(data.status))) {
+                // An ended world answers no call. The end status is the answer to every call
+                // still waiting.
+                {
+                    std::lock_guard lock(_pending_mutex);
+                    for (auto &[request_id, pending] : _pending_task) {
+                        _failPendingTask(pending.promise);
+                    }
+                    _pending_task.clear();
+                }
+                _wakeEveryWaiter();
+            }
+
+        } else if (_reading.header.type == RSE_WORLD_REMOTE_MESSAGE_TYPE_INFO) {
+            RS_WorldRemoteInfo data;
+            RS_FastDeserializer deserializer;
+            deserializer.setData(payload);
+            deserializer("info", data);
+
+            std::unordered_map<std::string, std::string> info;
+            for (RIndex i = 0; i < data.names.size() && i < data.values.size(); i++) {
+                info[data.names[i]] = data.values[i];
+            }
+            _status_receiver->deliverInfo(std::move(info));
 
         } else if (_reading.header.type == RSE_WORLD_REMOTE_MESSAGE_TYPE_MESSAGE) {
             RS_WorldRemoteHandleMessageResult data;
@@ -472,15 +491,7 @@ void RS_WorldRemoteClient::_ioDispatchFrame() {
             std::lock_guard lock(_pending_mutex);
             auto task = _pending_task.find(_reading.header.request_id);
             if (task != _pending_task.end()) {
-                RS_WorldTaskData data;
-                if (!response.is_ok) {
-                    data = RS_WorldTaskDataFailed{response.error};
-                } else if (response.created_gid != RS_NULL_GID) {
-                    data = RS_WorldTaskDataCreated{response.created_gid, response.created_name};
-                } else {
-                    data = RS_WorldTaskDataSuccess{};
-                }
-                task->second.set_value(std::move(data));
+                task->second.promise.set_value(_getTaskData(task->second.method, response));
                 _pending_task.erase(task);
             } else {
                 _pending_response[_reading.header.request_id] = std::move(response);
@@ -574,6 +585,7 @@ void RS_WorldRemoteClient::_ioCloseConnection(const std::string &reason) {
     if (!_is_connected) return;
     RS_LOG(_logger, warn, "{}.", reason);
 
+    _status_receiver->fail(reason);
     _is_connected = false;
     boost::system::error_code error;
     _heartbeat_timer.cancel(error);
@@ -674,10 +686,8 @@ void RS_WorldRemoteClient::_handshakeExchangeHello(
     _session_id = answer.session_id;
     _heartbeat_interval_seconds = answer.heartbeat_interval_seconds;
     _heartbeat_timeout_seconds = answer.heartbeat_timeout_seconds;
-    {
-        std::lock_guard lock(_status_mutex);
-        _world_status = RSE_WorldStatus(answer.status);
-    }
+    _world_name = answer.world_name;
+    _status_receiver->deliverStatus(RSE_WorldStatus(answer.status));
     _codec = std::make_unique<RS_RemoteControlCodec>(
         answer.is_encoding_enabled,
         answer.video_encode_min_pixel_num,
@@ -787,12 +797,116 @@ void RS_WorldRemoteClient::_wakeEveryWaiter() {
         std::lock_guard lock(_pending_mutex);
         _pending_ready_cv.notify_all();
     }
-    {
-        std::lock_guard lock(_status_mutex);
-        _status_ready_cv.notify_all();
-    }
     std::lock_guard lock(_message_mutex);
     _message_ready_cv.notify_all();
+}
+
+void RS_WorldRemoteClient::_failPendingTask(std::promise<RS_WorldTaskData> &promise) {
+    try {
+        _status_receiver->requireValid();
+        RS_THROW(RS_CommunicationException("The connection has dropped"));
+    } catch (const RS_BaseException &) {
+        promise.set_exception(std::current_exception());
+    }
+}
+
+RS_WorldTaskData RS_WorldRemoteClient::_getTaskData(
+    const std::string &method,
+    const RS_WorldRemoteHandleResponse &response
+) {
+    if (!response.is_ok) {
+        return RS_WorldTaskDataFailed{
+            RSE_WorldTaskFailReason(response.fail_reason), response.error
+        };
+    }
+
+    const bool is_add = method == "addResource" || method == "addEssence" ||
+                        method == "updateEssence" || method == "addEntity" ||
+                        method == "addRecord" || method == "addSignal" || method == "addRecorder" ||
+                        method == "addController";
+    if (is_add) return RS_WorldTaskDataSuccess{RS_Any(response.created_gid)};
+    if (response.result.empty()) return RS_WorldTaskDataSuccess{};
+
+    RS_FastDeserializer deserializer;
+    deserializer.setData(response.result.toView());
+
+    if (method == "getWorld") {
+        RS_WorldRemoteHandleRSCResult result;
+        deserializer("result", result);
+        return RS_WorldTaskDataSuccess{
+            RS_Any(rsc::RS_RSCArchive::fromBytes<rsc::RSC_World>(result.rsc.toView()))
+        };
+    }
+    if (method == "getWorldCharacterizationNames" ||
+        method == "getModifiableCharacterizationNames" ||
+        method == "getOwnedCharacterizationNames") {
+        RS_WorldCharacterizationNames result;
+        deserializer("result", result);
+        return RS_WorldTaskDataSuccess{RS_Any(std::move(result))};
+    }
+    if (method == "findDirectDependencies" || method == "findDirectDependents") {
+        RS_WorldRemoteHandleCharacterizationNameListResult result;
+        deserializer("result", result);
+        return RS_WorldTaskDataSuccess{RS_Any(std::move(result.names))};
+    }
+    if (method == "isEntityFrozen") {
+        RS_WorldRemoteHandleBoolResult result;
+        deserializer("result", result);
+        return RS_WorldTaskDataSuccess{RS_Any(result.value)};
+    }
+
+    const bool is_gid = method.size() > 3 && method.compare(method.size() - 3, 3, "GID") == 0;
+    if (is_gid) {
+        RS_WorldRemoteHandleIndexResult result;
+        deserializer("result", result);
+        return RS_WorldTaskDataSuccess{RS_Any(RGid(result.value))};
+    }
+    const bool is_name = method.size() > 4 && method.compare(method.size() - 4, 4, "Name") == 0;
+    if (is_name) {
+        RS_WorldRemoteHandleStringResult result;
+        deserializer("result", result);
+        return RS_WorldTaskDataSuccess{RS_Any(std::move(result.value))};
+    }
+
+    RS_WorldRemoteHandleRSCResult result;
+    deserializer("result", result);
+    RS_BytesView rsc = result.rsc.toView();
+    if (method == "findResource") {
+        rsc::RSC_ResourceVariant variant;
+        rsc::RS_RSCArchive::fromBytesVariant(rsc, variant);
+        return RS_WorldTaskDataSuccess{RS_Any(std::move(variant))};
+    }
+    if (method == "findEssence") {
+        rsc::RSC_EssenceVariant variant;
+        rsc::RS_RSCArchive::fromBytesVariant(rsc, variant);
+        return RS_WorldTaskDataSuccess{RS_Any(std::move(variant))};
+    }
+    if (method == "findEntity") {
+        rsc::RSC_EntityVariant variant;
+        rsc::RS_RSCArchive::fromBytesVariant(rsc, variant);
+        return RS_WorldTaskDataSuccess{RS_Any(std::move(variant))};
+    }
+    if (method == "findRecord") {
+        rsc::RSC_RecordVariant variant;
+        rsc::RS_RSCArchive::fromBytesVariant(rsc, variant);
+        return RS_WorldTaskDataSuccess{RS_Any(std::move(variant))};
+    }
+    if (method == "findSignal") {
+        rsc::RSC_SignalVariant variant;
+        rsc::RS_RSCArchive::fromBytesVariant(rsc, variant);
+        return RS_WorldTaskDataSuccess{RS_Any(std::move(variant))};
+    }
+    if (method == "findRecorder") {
+        rsc::RSC_RecorderVariant variant;
+        rsc::RS_RSCArchive::fromBytesVariant(rsc, variant);
+        return RS_WorldTaskDataSuccess{RS_Any(std::move(variant))};
+    }
+    if (method == "findController") {
+        rsc::RSC_ControllerVariant variant;
+        rsc::RS_RSCArchive::fromBytesVariant(rsc, variant);
+        return RS_WorldTaskDataSuccess{RS_Any(std::move(variant))};
+    }
+    RS_THROW(RS_CommunicationException("The answer of handle method [{}] cannot be read", method));
 }
 
 RBigIndex RS_WorldRemoteClient::_getNowTime() {

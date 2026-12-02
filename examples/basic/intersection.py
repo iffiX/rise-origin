@@ -35,7 +35,6 @@ from rise_origin import (
     RS_NULL_GID,
     RS_WorldForceSignal,
     RS_WorldIntersectRegionRecord,
-    RS_WorldTaskDataCreated,
     RSC_EntityVariant,
     RSC_RecordVariant,
     RSC_SignalVariant,
@@ -197,10 +196,7 @@ def _populate(handle):
     handle.add_signal(RSC_SignalVariant(push))
     handle.end_modification_transaction()
 
-    created = ball_task.get().value
-    _state["ball_gid"] = (
-        created.gid if isinstance(created, RS_WorldTaskDataCreated) else RS_NULL_GID
-    )
+    _state["ball_gid"] = ball_task.get()
 
 
 def main():

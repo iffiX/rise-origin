@@ -198,9 +198,9 @@ def test_a_component_reads_the_whole_world():
     engine, session = _make_session("read")
     try:
         handle = _add_component(session, "watcher")
-        assert "cube" in list(handle.get_world_characterization_names().entities)
-        assert "m" in list(handle.get_world_characterization_names().essences)
-        assert handle.get_world() is not None
+        assert "cube" in list(handle.get_world_characterization_names().get().entities)
+        assert "m" in list(handle.get_world_characterization_names().get().essences)
+        assert handle.get_world().get() is not None
     finally:
         engine.stop()
 
@@ -209,10 +209,9 @@ def test_a_component_finds_an_entity_it_did_not_make():
     engine, session = _make_session("find")
     try:
         handle = _add_component(session, "watcher")
-        gid = handle.find_entity_gid("cube")
-        assert gid != rs.RS_NULL_GID
-        assert handle.find_entity_name(gid) == "cube"
-        assert handle.find_entity("cube") is not None
+        gid = handle.find_entity_gid("cube").get()
+        assert handle.find_entity_name(gid).get() == "cube"
+        assert handle.find_entity("cube").get() is not None
     finally:
         engine.stop()
 
@@ -222,7 +221,7 @@ def test_finding_an_unknown_entity_raises():
     try:
         handle = _add_component(session, "watcher")
         with pytest.raises(rs.RS_LogicException):
-            handle.find_entity("nobody")
+            handle.find_entity("nobody").get()
     finally:
         engine.stop()
 
@@ -239,7 +238,9 @@ def test_a_component_holds_what_it_made():
         task = handle.add_entity(_make_voxel("mine", 0.05))
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-        assert list(handle.get_owned_characterization_names().entities) == ["mine"]
+        assert list(handle.get_owned_characterization_names().get().entities) == [
+            "mine"
+        ]
     finally:
         engine.stop()
 
@@ -251,10 +252,13 @@ def test_a_component_cannot_modify_what_another_made():
         rival = _add_component(session, "walker")
         owner.add_entity(_make_voxel("mine", 0.05)).wait()
 
-        # A refusal comes back as a failed task, since a handle command never throws.
+        # The task carries the refusal and its reason.
         task = rival.remove_entity("mine")
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_FAIL
+        assert task.get_data().value.reason == rs.RSE_WORLD_TASK_FAIL_NOT_HELD
+        with pytest.raises(rs.RS_InvalidAccessException):
+            task.get()
     finally:
         engine.stop()
 
@@ -264,14 +268,16 @@ def test_a_component_cannot_modify_the_world_it_was_given():
     try:
         handle = _add_component(session, "watcher")
 
-        # A refusal comes back as a failed task, since a handle command never throws.
+        # The task carries the refusal and its reason.
         removed = handle.remove_entity("cube")
         removed.wait()
         assert removed.state() == rs.RSE_WORLD_TASK_FAIL
+        assert removed.get_data().value.reason == rs.RSE_WORLD_TASK_FAIL_NOT_HELD
 
         frozen = handle.freeze_entity("cube")
         frozen.wait()
         assert frozen.state() == rs.RSE_WORLD_TASK_FAIL
+        assert frozen.get_data().value.reason == rs.RSE_WORLD_TASK_FAIL_NOT_HELD
     finally:
         engine.stop()
 
@@ -286,7 +292,7 @@ def test_a_name_another_component_holds_is_refused():
         task = rival.add_entity(_make_voxel("taken", 0.06))
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_FAIL
-        assert list(rival.get_owned_characterization_names().entities) == []
+        assert list(rival.get_owned_characterization_names().get().entities) == []
     finally:
         engine.stop()
 
@@ -327,10 +333,12 @@ def test_a_full_component_holds_only_what_it_made():
         owner = _add_component(session, "watcher")
         keeper = _add_component(session, "keeper", rs.RSE_WORLD_SESSION_SCOPE_FULL)
         owner.add_entity(_make_voxel("mine", 0.05)).wait()
-        assert list(keeper.get_owned_characterization_names().entities) == []
+        assert list(keeper.get_owned_characterization_names().get().entities) == []
 
         keeper.add_entity(_make_voxel("theirs", 0.06)).wait()
-        assert list(keeper.get_owned_characterization_names().entities) == ["theirs"]
+        assert list(keeper.get_owned_characterization_names().get().entities) == [
+            "theirs"
+        ]
     finally:
         engine.stop()
 
@@ -346,7 +354,7 @@ def test_world_names_carry_everything_in_the_world():
         owner = _add_component(session, "watcher")
         rival = _add_component(session, "walker")
         owner.add_entity(_make_voxel("mine", 0.05)).wait()
-        assert sorted(rival.get_world_characterization_names().entities) == [
+        assert sorted(rival.get_world_characterization_names().get().entities) == [
             "cube",
             "mine",
         ]
@@ -360,8 +368,8 @@ def test_owned_names_carry_only_what_it_made():
         owner = _add_component(session, "watcher")
         rival = _add_component(session, "walker")
         owner.add_entity(_make_voxel("mine", 0.05)).wait()
-        assert list(owner.get_owned_characterization_names().entities) == ["mine"]
-        assert list(rival.get_owned_characterization_names().entities) == []
+        assert list(owner.get_owned_characterization_names().get().entities) == ["mine"]
+        assert list(rival.get_owned_characterization_names().get().entities) == []
     finally:
         engine.stop()
 
@@ -370,10 +378,12 @@ def test_modifiable_names_are_its_own_under_the_owned_scope():
     engine, session = _make_session("view_modifiable")
     try:
         handle = _add_component(session, "watcher")
-        assert list(handle.get_modifiable_characterization_names().entities) == []
+        assert list(handle.get_modifiable_characterization_names().get().entities) == []
 
         handle.add_entity(_make_voxel("mine", 0.05)).wait()
-        assert list(handle.get_modifiable_characterization_names().entities) == ["mine"]
+        assert list(handle.get_modifiable_characterization_names().get().entities) == [
+            "mine"
+        ]
     finally:
         engine.stop()
 
@@ -384,7 +394,9 @@ def test_modifiable_names_are_the_world_under_the_full_scope():
         owner = _add_component(session, "watcher")
         keeper = _add_component(session, "keeper", rs.RSE_WORLD_SESSION_SCOPE_FULL)
         owner.add_entity(_make_voxel("mine", 0.05)).wait()
-        assert sorted(keeper.get_modifiable_characterization_names().entities) == [
+        assert sorted(
+            keeper.get_modifiable_characterization_names().get().entities
+        ) == [
             "cube",
             "mine",
         ]
@@ -414,7 +426,7 @@ def test_the_name_views_cover_every_kind():
             )
         ).wait()
 
-        owned = handle.get_owned_characterization_names()
+        owned = handle.get_owned_characterization_names().get()
         assert list(owned.essences) == ["mine_m"]
         assert list(owned.entities) == ["mine"]
         assert list(owned.records) == ["mine_r"]
@@ -443,7 +455,7 @@ def test_a_failed_add_holds_nothing():
         )
         task.wait()
         assert task.state() == rs.RSE_WORLD_TASK_FAIL
-        assert list(handle.get_owned_characterization_names().entities) == []
+        assert list(handle.get_owned_characterization_names().get().entities) == []
     finally:
         engine.stop()
 
@@ -454,7 +466,7 @@ def test_a_removed_name_is_no_longer_held():
         handle = _add_component(session, "watcher")
         handle.add_entity(_make_voxel("mine", 0.05)).wait()
         handle.remove_entity("mine").wait()
-        assert list(handle.get_owned_characterization_names().entities) == []
+        assert list(handle.get_owned_characterization_names().get().entities) == []
     finally:
         engine.stop()
 
@@ -468,7 +480,7 @@ def test_a_name_another_component_removed_is_no_longer_held():
         keeper.remove_entity("mine").wait()
 
         # The object is gone, so the name it went under is free for anyone.
-        assert list(owner.get_owned_characterization_names().entities) == []
+        assert list(owner.get_owned_characterization_names().get().entities) == []
     finally:
         engine.stop()
 
@@ -483,7 +495,7 @@ def test_a_session_over_a_stopped_world_is_refused():
     handle, callback = engine.hello(_make_world("stopped"))
     handle.wait_for_running()
     engine.stop()
-    with pytest.raises(rs.RS_CommunicationException):
+    with pytest.raises(rs.RS_ClosedException):
         rs.RS_WorldSession(handle, callback)
 
 
@@ -498,4 +510,5 @@ def test_a_command_never_submitted_fails_when_the_world_stops():
 
     task.wait()
     assert task.state() == rs.RSE_WORLD_TASK_FAIL
-    assert task.get().value.error == "world has terminated"
+    with pytest.raises(rs.RS_ClosedException):
+        task.get()

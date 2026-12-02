@@ -7,12 +7,15 @@
 #include <chrono>
 #include <future>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "rise_origin/rsc/rsc_world.h"
+#include "rise_origin/utils/data/rs_any.h"
 #include "rise_origin/utils/data/rs_variant.h"
 #include "rise_origin/utils/rs_def.h"
+#include "rise_origin/utils/rs_exception.h"
 #include "rs_world_def.h"
 
 namespace rise {
@@ -29,9 +32,9 @@ RS_ENUM(
 );
 
 /**
- * @brief Completion state of a world command task.
- * @details A task is PENDING until its command finishes, then terminal SUCCESS or FAIL. A failure
- * is carried as data on the task result, never thrown.
+ * @brief Completion state of a world task.
+ * @details A task is PENDING until its answer arrives, then terminal SUCCESS or FAIL. FAIL covers
+ * a refusal by the world and an answer that can never arrive.
  */
 RS_ENUM(
     RSE_WorldTaskState,
@@ -39,6 +42,22 @@ RS_ENUM(
     (RSE_WORLD_TASK_PENDING, 0),
     (RSE_WORLD_TASK_SUCCESS, 1),
     (RSE_WORLD_TASK_FAIL, 2)
+)
+
+/**
+ * @brief Why the world refused a command or a query.
+ */
+RS_ENUM(
+    RSE_WorldTaskFailReason,
+    unsigned int,
+    (RSE_WORLD_TASK_FAIL_NOT_FOUND, 0),
+    (RSE_WORLD_TASK_FAIL_NAME_TAKEN, 1),
+    (RSE_WORLD_TASK_FAIL_NOT_HELD, 2),
+    (RSE_WORLD_TASK_FAIL_NOT_PERMITTED, 3),
+    (RSE_WORLD_TASK_FAIL_HAS_DEPENDENTS, 4),
+    (RSE_WORLD_TASK_FAIL_INVALID_CHARACTERIZATION, 5),
+    (RSE_WORLD_TASK_FAIL_ROLLED_BACK, 6),
+    (RSE_WORLD_TASK_FAIL_EXECUTION, 7)
 )
 
 /**
@@ -54,56 +73,76 @@ struct RS_WorldMessage {
 };
 
 /**
- * @brief Task result carrying the gid a world add operation assigned.
+ * @brief Task result for a command or a query the world accepted.
  */
-struct RS_WorldTaskDataCreated {
-    RGid gid = RS_NULL_GID;
-    std::string name;
+struct RS_WorldTaskDataSuccess {
+    /// What the command or the query produced, empty when it produces nothing.
+    RS_Any value;
 };
 
 /**
- * @brief Task result for a command that succeeded without producing an object.
- */
-struct RS_WorldTaskDataSuccess {};
-
-/**
- * @brief Task result for a command that failed.
+ * @brief Task result for a command or a query the world refused.
  */
 struct RS_WorldTaskDataFailed {
+    /// Why the world refused.
+    RSE_WorldTaskFailReason reason = RSE_WORLD_TASK_FAIL_EXECUTION;
+
+    /// The refusal in words.
     std::string error;
 };
 
 /**
  * @brief Result body carried by a world task.
  */
-using RS_WorldTaskData =
-    RS_Variant<RS_WorldTaskDataCreated, RS_WorldTaskDataSuccess, RS_WorldTaskDataFailed>;
+using RS_WorldTaskData = RS_Variant<RS_WorldTaskDataSuccess, RS_WorldTaskDataFailed>;
 
 /**
- * @brief Completion of a single deferred world command.
- * @details Copyable. The outcome is delivered as data, so get never throws for a finished command.
+ * @brief The world's answer to one call on a handle, read as a T once it arrives.
+ * @details Copyable. A task ends in one of three ways: the world accepted the call, the world
+ * refused it, or the handle stopped being valid before the answer arrived. Only get and getData
+ * throw.
+ *
+ * A task casts to a task of another type over the same answer with the explicit constructor, such
+ * as RS_WorldTask<>(task). Code that holds tasks of different types holds them as RS_WorldTask<>.
+ * @tparam T What the call produces. The default void is a call that produces nothing, and a task
+ *           held without reading what it produced.
  */
+template <typename T = void>
 class RS_WorldTask {
     /**
-     * @brief Shared future over the command result.
+     * @brief Shared future over the result, the same one whatever T is.
      */
     std::shared_future<RS_WorldTaskData> _data;
+
+    template <typename U>
+    friend class RS_WorldTask;
 
    public:
     RS_WorldTask() = default;
     explicit RS_WorldTask(std::shared_future<RS_WorldTaskData> data) : _data(std::move(data)) {}
 
     /**
+     * @brief Cast a task of another type, reading the same answer as a T.
+     */
+    template <typename U>
+    explicit RS_WorldTask(const RS_WorldTask<U>& other) : _data(other._data) {}
+
+    /**
      * @brief Completion state without blocking.
      */
     [[nodiscard]] RSE_WorldTaskState state() const {
         if (!isFinished()) return RSE_WORLD_TASK_PENDING;
-        return _data.get().is<RS_WorldTaskDataFailed>() ? RSE_WORLD_TASK_FAIL
-                                                        : RSE_WORLD_TASK_SUCCESS;
+        try {
+            return _data.get().template is<RS_WorldTaskDataFailed>() ? RSE_WORLD_TASK_FAIL
+                                                                     : RSE_WORLD_TASK_SUCCESS;
+        } catch (const std::exception&) {
+            // The answer can never arrive.
+            return RSE_WORLD_TASK_FAIL;
+        }
     }
 
     /**
-     * @brief Whether the command has finished without blocking.
+     * @brief Whether the task has finished without blocking.
      */
     [[nodiscard]] bool isFinished() const {
         return _data.valid() &&
@@ -111,45 +150,89 @@ class RS_WorldTask {
     }
 
     /**
-     * @brief Whether this task refers to a command.
+     * @brief Whether this task refers to a call.
      */
     [[nodiscard]] bool isValid() const { return _data.valid(); }
 
     /**
-     * @brief Block until the command finishes.
+     * @brief Block until the task finishes.
      */
     void wait() const {
         if (_data.valid()) _data.wait();
     }
 
     /**
-     * @brief Block until the command finishes or the timeout elapses.
-     * @return The completion state, or RSE_WORLD_TASK_PENDING on timeout.
+     * @brief Block until the task finishes or the timeout elapses.
+     * @return The completion state, RSE_WORLD_TASK_PENDING on timeout.
      */
     template <class Rep, class Period>
     RSE_WorldTaskState waitFor(const std::chrono::duration<Rep, Period>& timeout) const {
-        if (!_data.valid() || _data.wait_for(timeout) != std::future_status::ready)
-            return RSE_WORLD_TASK_PENDING;
-        return _data.get().is<RS_WorldTaskDataFailed>() ? RSE_WORLD_TASK_FAIL
-                                                        : RSE_WORLD_TASK_SUCCESS;
+        if (_data.valid()) _data.wait_for(timeout);
+        return state();
     }
 
     /**
-     * @brief Block until the command finishes, throwing what it failed with.
-     * @throws RS_ExecutionException when task failed and contains the reason the command failed.
+     * @brief Block until the task finishes or the time is reached.
+     * @return The completion state, RSE_WORLD_TASK_PENDING when the time is reached first.
      */
-    void waitForSuccess() const {
-        if (!_data.valid()) return;
+    template <class Clock, class Duration>
+    RSE_WorldTaskState waitUntil(const std::chrono::time_point<Clock, Duration>& time) const {
+        if (_data.valid()) _data.wait_until(time);
+        return state();
+    }
+
+    /**
+     * @brief Block until the task finishes and return what the call produced.
+     * @throws RS_NotFoundException when the world refused with RSE_WORLD_TASK_FAIL_NOT_FOUND.
+     * @throws RS_DuplicateException when the world refused with RSE_WORLD_TASK_FAIL_NAME_TAKEN.
+     * @throws RS_InvalidAccessException when the world refused with RSE_WORLD_TASK_FAIL_NOT_HELD
+     *         or RSE_WORLD_TASK_FAIL_NOT_PERMITTED.
+     * @throws RS_InvalidOperationException when the world refused with
+     *         RSE_WORLD_TASK_FAIL_HAS_DEPENDENTS.
+     * @throws RS_InvalidCharacterizationException when the world refused with
+     *         RSE_WORLD_TASK_FAIL_INVALID_CHARACTERIZATION.
+     * @throws RS_ExecutionException when the world refused with RSE_WORLD_TASK_FAIL_ROLLED_BACK
+     *         or RSE_WORLD_TASK_FAIL_EXECUTION.
+     * @throws RS_ClosedException when the answer can never arrive because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the answer can never arrive because the connection
+     *         failed.
+     */
+    T get() const {
         const RS_WorldTaskData data = _data.get();
-        if (data.is<RS_WorldTaskDataFailed>()) {
-            RS_THROW(RS_ExecutionException("{}", data.as<RS_WorldTaskDataFailed>().error));
+        if (data.template is<RS_WorldTaskDataFailed>()) {
+            const RS_WorldTaskDataFailed& failed = data.template as<RS_WorldTaskDataFailed>();
+            switch (failed.reason) {
+                case RSE_WORLD_TASK_FAIL_NOT_FOUND:
+                    RS_THROW(RS_NotFoundException("{}", failed.error));
+                case RSE_WORLD_TASK_FAIL_NAME_TAKEN:
+                    RS_THROW(RS_DuplicateException("{}", failed.error));
+                case RSE_WORLD_TASK_FAIL_NOT_HELD:
+                case RSE_WORLD_TASK_FAIL_NOT_PERMITTED:
+                    RS_THROW(RS_InvalidAccessException("{}", failed.error));
+                case RSE_WORLD_TASK_FAIL_HAS_DEPENDENTS:
+                    RS_THROW(RS_InvalidOperationException("{}", failed.error));
+                case RSE_WORLD_TASK_FAIL_INVALID_CHARACTERIZATION:
+                    RS_THROW(RS_InvalidCharacterizationException("{}", failed.error));
+                case RSE_WORLD_TASK_FAIL_ROLLED_BACK:
+                case RSE_WORLD_TASK_FAIL_EXECUTION:
+                    RS_THROW(RS_ExecutionException("{}", failed.error));
+            }
+        }
+        if constexpr (!std::is_void_v<T>) {
+            return data.template as<RS_WorldTaskDataSuccess>().value.template as<T>();
         }
     }
 
     /**
-     * @brief Block until the command finishes and return its result.
+     * @brief Block until the task finishes and return its untyped result, a refusal included.
+     *        For code that passes a result on as it is. A caller reads the answer with get.
+     * @throws RS_ClosedException when the answer can never arrive because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the answer can never arrive because the connection
+     *         failed.
      */
-    [[nodiscard]] RS_WorldTaskData get() const { return _data.get(); }
+    [[nodiscard]] RS_WorldTaskData getData() const { return _data.get(); }
 
     /**
      * @brief Make a task already finished with the given result.
@@ -166,36 +249,43 @@ class RS_WorldTask {
  * @details Exposes lifecycle control and name-keyed add, update, remove and find over the seven
  * characterization kinds: resource, essence, entity, record, signal, recorder, controller. An
  * atomic sequence of mutations is framed by begin/endModificationTransaction.
- *
- * Every add, update, remove, freeze, unfreeze and setSimulation answers with a task and never
- * throws, so a refusal comes back as a failed task carrying its reason: the world is not running,
- * the characterization is invalid, the name is already taken, the name is one this handle does not
- * hold, the name is one nobody holds. A finder by name throws RS_NotFoundException, while a finder
- * for a gid or for the name behind a gid answers with RS_NULL_GID or an empty string.
- *
- * A call that reads or drives the world waits for it to start running, and one made after it ended
- * answers empty rather than waiting.
- * @note A handle that reaches the world over a connection answers the same, and adds one failure of
- * its own: any of its calls throws RS_CommunicationException when the connection failed.
+ * @note A call throws for one reason, the handle is no longer valid, which isValid tells. It
+ * throws RS_ClosedException when the world ended or the handle was closed, and
+ * RS_CommunicationException when the connection failed. Only a call that returns a task, and
+ * begin/endModificationTransaction, can throw. terminate is the exception: it throws only when
+ * the connection failed. What the world answers, a refusal included, is carried by the task.
  */
 class RS_WorldHandle {
    public:
     virtual ~RS_WorldHandle() = default;
 
     /*****************************************************************
-     * Identity
+     * Handle
+     *****************************************************************/
+    /**
+     * @brief Whether the world this handle controls runs in this process.
+     */
+    virtual bool isLocal() = 0;
+
+    /**
+     * @brief Whether this handle can still send a call to the world.
+     * @details True until the handle hears the world ended, the handle is closed, or its connection
+     * fails. It never turns true again.
+     */
+    virtual bool isValid() = 0;
+
+    /*****************************************************************
+     * World info
      *****************************************************************/
     /**
      * @brief Name of the world this handle controls.
      */
     virtual std::string name() = 0;
 
-    /*****************************************************************
-     * Info
-     *****************************************************************/
     /**
      * @brief Query a named piece of world or system info as a string.
-     * @details One key resolves to one source. An unknown key returns an empty string.
+     * @details The info is what the world last pushed to this handle. One key resolves to one
+     * source. An unknown key, and a key the world has not pushed yet, return an empty string.
      * - device_memory_used / device_memory_capacity: device memory in bytes.
      * - host_memory_used / host_memory_capacity: host memory in bytes.
      * - device_name: the compute device as type:id such as cuda:0.
@@ -211,11 +301,6 @@ class RS_WorldHandle {
      * - world_contact_num: number of rigid body contacts.
      */
     virtual std::string getInfo(const std::string& info_name) = 0;
-
-    /**
-     * @brief Whether the world this handle controls runs in this process.
-     */
-    virtual bool isLocal() = 0;
 
     /*****************************************************************
      * State
@@ -242,36 +327,58 @@ class RS_WorldHandle {
 
     /**
      * @brief Request the world pause.
+     * @return Task finishing when the world took the request, refused with
+     *         RSE_WORLD_TASK_FAIL_NOT_PERMITTED when the account does not administer the world.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual void pause() = 0;
+    virtual RS_WorldTask<void> pause() = 0;
 
     /**
      * @brief Request the world resume.
+     * @return Task finishing when the world took the request, refused with
+     *         RSE_WORLD_TASK_FAIL_NOT_PERMITTED when the account does not administer the world.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual void resume() = 0;
+    virtual RS_WorldTask<void> resume() = 0;
 
     /**
-     * @brief Request the world terminate.
+     * @brief Request the world terminate. Does nothing once the world ended or the handle was
+     *        closed.
+     * @return Task finishing when the world took the request, refused with
+     *         RSE_WORLD_TASK_FAIL_NOT_PERMITTED when the account does not administer the world.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual void terminate() = 0;
+    virtual RS_WorldTask<void> terminate() = 0;
 
     /**
-     * @brief Current world status.
+     * @brief Status of the world as this handle last heard it.
      */
     virtual RSE_WorldStatus getStatus() = 0;
 
     /**
-     * @brief Block until the world is running; false if it ended first.
+     * @brief Block until the world is running.
+     * @return True when the world is running, false when the world ended or the handle stopped
+     *         being valid first.
      */
     virtual bool waitForRunning() = 0;
 
     /**
      * @brief Block until the world ends.
+     * @return True when the world ended, false when the handle stopped being valid without hearing
+     *         the end.
      */
-    virtual void waitForEnd() = 0;
+    virtual bool waitForEnd() = 0;
 
     /**
      * @brief Block until the status differs from last_status, then return the status it reached.
+     *        Returns last_status when the handle stopped being valid first.
      */
     virtual RSE_WorldStatus waitForStatusChange(RSE_WorldStatus last_status) = 0;
 
@@ -300,7 +407,8 @@ class RS_WorldHandle {
     ) = 0;
 
     /**
-     * @brief Block until the next message at severity >= level, then return it.
+     * @brief Block until the next message at severity >= level, then return it. Returns a message
+     *        with index RS_NULL_BIG_INDEX when the handle stopped being valid first.
      */
     virtual RS_WorldMessage waitForMessage(
         RSE_WorldMessageLevel level = RSE_WORLD_MESSAGE_INFO
@@ -323,55 +431,93 @@ class RS_WorldHandle {
      * @brief Open a modification transaction framing subsequent mutations.
      * @details The transaction holds every other thread's mutations until it is closed, so a
      * transaction left open leaves the world unmodifiable.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
     virtual void beginModificationTransaction() = 0;
 
     /**
-     * @brief Close the current modification transaction.
+     * @brief Close the current modification transaction. Does nothing on a thread that holds no
+     *        open transaction.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
     virtual void endModificationTransaction() = 0;
 
     /*****************************************************************
-     * Root
+     * Whole world
      *****************************************************************/
     /**
      * @brief Snapshot the world as an RSC_World characterization, its recorders and controllers
      *        among them.
+     * @return Task carrying the snapshot, refused with RSE_WORLD_TASK_FAIL_NOT_PERMITTED when the
+     *         account does not administer the world.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual rsc::RSC_World getWorld() = 0;
+    virtual RS_WorldTask<rsc::RSC_World> getWorld() = 0;
 
     /**
      * @brief List the names of every characterization in the world.
+     * @return Task carrying the names.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldCharacterizationNames getWorldCharacterizationNames() = 0;
+    virtual RS_WorldTask<RS_WorldCharacterizationNames> getWorldCharacterizationNames() = 0;
 
     /**
      * @brief List the names of the characterizations this handle may modify.
+     * @return Task carrying the names.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldCharacterizationNames getModifiableCharacterizationNames() = 0;
+    virtual RS_WorldTask<RS_WorldCharacterizationNames> getModifiableCharacterizationNames() = 0;
 
     /**
      * @brief List the names of the characterizations the account behind this handle holds.
+     * @return Task carrying the names.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldCharacterizationNames getOwnedCharacterizationNames() = 0;
+    virtual RS_WorldTask<RS_WorldCharacterizationNames> getOwnedCharacterizationNames() = 0;
 
     /**
      * @brief What the named characterization is built on, one level.
-     * @throws RS_NotFoundException when no characterization carries the name.
-     * @throws RS_InvalidAccessException when the account behind this handle neither holds the
-     *         name nor administers the world.
+     * @return Task carrying the names, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no
+     *         characterization carries the name, and with RSE_WORLD_TASK_FAIL_NOT_HELD when the
+     *         account neither holds the name nor administers the world.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual std::vector<RS_WorldCharacterizationName> findDirectDependencies(
+    virtual RS_WorldTask<std::vector<RS_WorldCharacterizationName>> findDirectDependencies(
         const RS_WorldCharacterizationName& name
     ) = 0;
 
     /**
      * @brief What is built on the named characterization, one level.
-     * @throws RS_NotFoundException when no characterization carries the name.
-     * @throws RS_InvalidAccessException when the account behind this handle neither holds the
-     *         name nor administers the world.
+     * @return Task carrying the names, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no
+     *         characterization carries the name, and with RSE_WORLD_TASK_FAIL_NOT_HELD when the
+     *         account neither holds the name nor administers the world.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual std::vector<RS_WorldCharacterizationName> findDirectDependents(
+    virtual RS_WorldTask<std::vector<RS_WorldCharacterizationName>> findDirectDependents(
         const RS_WorldCharacterizationName& name
     ) = 0;
 
@@ -379,257 +525,460 @@ class RS_WorldHandle {
      * @brief Remove the named characterization and everything built on it, dependents first, as
      *        one transaction.
      * @return Task tracking the named characterization's own removal, which the whole transaction
-     *         shares.
-     * @throws RS_NotFoundException when no characterization carries the name.
-     * @throws RS_InvalidAccessException when the account behind this handle neither holds the
+     *         shares. Refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no characterization carries
+     *         the name, and with RSE_WORLD_TASK_FAIL_NOT_HELD when the account neither holds the
      *         name nor administers the world.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask removeWithDependents(const RS_WorldCharacterizationName& name) = 0;
+    virtual RS_WorldTask<void> removeWithDependents(const RS_WorldCharacterizationName& name) = 0;
 
     /**
      * @brief Apply a new simulation sub-characterization.
-     * @return Task tracking the command.
+     * @return Task tracking the command, refused with RSE_WORLD_TASK_FAIL_NOT_PERMITTED when the
+     *         account does not administer the world.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask setSimulation(const rsc::RSC_Simulation& simulation) = 0;
+    virtual RS_WorldTask<void> setSimulation(const rsc::RSC_Simulation& simulation) = 0;
 
     /*****************************************************************
      * Resource
      *****************************************************************/
     /**
      * @brief Add a resource.
-     * @return Task tracking the command.
+     * @return Task carrying the gid the world gave the resource.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask addResource(const rsc::RSC_ResourceVariant& resource) = 0;
+    virtual RS_WorldTask<RGid> addResource(const rsc::RSC_ResourceVariant& resource) = 0;
 
     /**
      * @brief Remove the named resource.
      * @return Task tracking the command.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask removeResource(const std::string& name) = 0;
+    virtual RS_WorldTask<void> removeResource(const std::string& name) = 0;
 
     /**
      * @brief Re-emit the named resource's characterization.
-     * @throws RS_NotFoundException if no resource carries the name.
+     * @return Task carrying the characterization, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when
+     *         no resource carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual rsc::RSC_ResourceVariant findResource(const std::string& name) = 0;
+    virtual RS_WorldTask<rsc::RSC_ResourceVariant> findResource(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a resource name to its global id, or RS_NULL_GID if absent.
+     * @brief Resolve a resource name to its global id.
+     * @return Task carrying the gid, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no resource
+     *         carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RGid findResourceGID(const std::string& name) = 0;
+    virtual RS_WorldTask<RGid> findResourceGID(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a global id to its resource name, or empty if absent.
+     * @brief Resolve a global id to its resource name.
+     * @return Task carrying the name, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no resource
+     *         carries the gid.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual std::string findResourceName(RGid gid) = 0;
+    virtual RS_WorldTask<std::string> findResourceName(RGid gid) = 0;
 
     /*****************************************************************
      * Essence
      *****************************************************************/
     /**
      * @brief Add an essence.
-     * @return Task tracking the command.
+     * @return Task carrying the gid the world gave the essence.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask addEssence(const rsc::RSC_EssenceVariant& essence) = 0;
+    virtual RS_WorldTask<RGid> addEssence(const rsc::RSC_EssenceVariant& essence) = 0;
+
     /**
      * @brief Update the named essence.
-     * @return Task tracking the command.
+     * @return Task carrying the gid of the essence.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask
+    virtual RS_WorldTask<RGid>
     updateEssence(const std::string& name, const rsc::RSC_EssenceVariant& essence) = 0;
 
     /**
      * @brief Remove the named essence.
      * @return Task tracking the command.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask removeEssence(const std::string& name) = 0;
+    virtual RS_WorldTask<void> removeEssence(const std::string& name) = 0;
 
     /**
      * @brief Re-emit the named essence's characterization.
-     * @throws RS_NotFoundException if no essence carries the name.
+     * @return Task carrying the characterization, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when
+     *         no essence carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual rsc::RSC_EssenceVariant findEssence(const std::string& name) = 0;
+    virtual RS_WorldTask<rsc::RSC_EssenceVariant> findEssence(const std::string& name) = 0;
 
     /**
-     * @brief Resolve an essence name to its global id, or RS_NULL_GID if absent.
+     * @brief Resolve an essence name to its global id.
+     * @return Task carrying the gid, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no essence
+     *         carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RGid findEssenceGID(const std::string& name) = 0;
+    virtual RS_WorldTask<RGid> findEssenceGID(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a global id to its essence name, or empty if absent.
+     * @brief Resolve a global id to its essence name.
+     * @return Task carrying the name, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no essence
+     *         carries the gid.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual std::string findEssenceName(RGid gid) = 0;
+    virtual RS_WorldTask<std::string> findEssenceName(RGid gid) = 0;
 
     /*****************************************************************
      * Entity
      *****************************************************************/
     /**
      * @brief Add an entity.
-     * @return Task tracking the command.
+     * @return Task carrying the gid the world gave the entity.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask addEntity(const rsc::RSC_EntityVariant& entity) = 0;
+    virtual RS_WorldTask<RGid> addEntity(const rsc::RSC_EntityVariant& entity) = 0;
+
     /**
      * @brief Remove the named entity.
      * @return Task tracking the command.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask removeEntity(const std::string& name) = 0;
+    virtual RS_WorldTask<void> removeEntity(const std::string& name) = 0;
 
     /**
      * @brief Freeze the named entity so it stops simulating or rendering while staying present.
      * @return Task tracking the command.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask freezeEntity(const std::string& name) = 0;
+    virtual RS_WorldTask<void> freezeEntity(const std::string& name) = 0;
 
     /**
      * @brief Unfreeze the named entity so it resumes simulating or rendering.
      * @return Task tracking the command.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask unfreezeEntity(const std::string& name) = 0;
+    virtual RS_WorldTask<void> unfreezeEntity(const std::string& name) = 0;
 
     /**
      * @brief Whether the named entity is currently frozen.
+     * @return Task carrying the answer, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no entity
+     *         carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual bool isEntityFrozen(const std::string& name) = 0;
+    virtual RS_WorldTask<bool> isEntityFrozen(const std::string& name) = 0;
 
     /**
      * @brief Re-emit the named entity's characterization.
-     * @throws RS_NotFoundException if no entity carries the name.
+     * @return Task carrying the characterization, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when
+     *         no entity carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual rsc::RSC_EntityVariant findEntity(const std::string& name) = 0;
+    virtual RS_WorldTask<rsc::RSC_EntityVariant> findEntity(const std::string& name) = 0;
 
     /**
-     * @brief Resolve an entity name to its global id, or RS_NULL_GID if absent.
+     * @brief Resolve an entity name to its global id.
+     * @return Task carrying the gid, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no entity
+     *         carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RGid findEntityGID(const std::string& name) = 0;
+    virtual RS_WorldTask<RGid> findEntityGID(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a global id to its entity name, or empty if absent.
+     * @brief Resolve a global id to its entity name.
+     * @return Task carrying the name, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no entity
+     *         carries the gid.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual std::string findEntityName(RGid gid) = 0;
+    virtual RS_WorldTask<std::string> findEntityName(RGid gid) = 0;
 
     /*****************************************************************
      * Record
      *****************************************************************/
     /**
      * @brief Add a record.
-     * @return Task tracking the command.
+     * @return Task carrying the gid the world gave the record.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask addRecord(const rsc::RSC_RecordVariant& record) = 0;
+    virtual RS_WorldTask<RGid> addRecord(const rsc::RSC_RecordVariant& record) = 0;
 
     /**
      * @brief Remove the named record.
      * @return Task tracking the command.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask removeRecord(const std::string& name) = 0;
+    virtual RS_WorldTask<void> removeRecord(const std::string& name) = 0;
 
     /**
      * @brief Re-emit the named record's characterization.
-     * @throws RS_NotFoundException if no record carries the name.
+     * @return Task carrying the characterization, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when
+     *         no record carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual rsc::RSC_RecordVariant findRecord(const std::string& name) = 0;
+    virtual RS_WorldTask<rsc::RSC_RecordVariant> findRecord(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a record name to its global id, or RS_NULL_GID if absent.
+     * @brief Resolve a record name to its global id.
+     * @return Task carrying the gid, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no record
+     *         carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RGid findRecordGID(const std::string& name) = 0;
+    virtual RS_WorldTask<RGid> findRecordGID(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a global id to its record name, or empty if absent.
+     * @brief Resolve a global id to its record name.
+     * @return Task carrying the name, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no record
+     *         carries the gid.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual std::string findRecordName(RGid gid) = 0;
+    virtual RS_WorldTask<std::string> findRecordName(RGid gid) = 0;
 
     /*****************************************************************
      * Signal
      *****************************************************************/
     /**
      * @brief Add a signal.
-     * @return Task tracking the command.
+     * @return Task carrying the gid the world gave the signal.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask addSignal(const rsc::RSC_SignalVariant& signal) = 0;
+    virtual RS_WorldTask<RGid> addSignal(const rsc::RSC_SignalVariant& signal) = 0;
 
     /**
      * @brief Remove the named signal.
      * @return Task tracking the command.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask removeSignal(const std::string& name) = 0;
+    virtual RS_WorldTask<void> removeSignal(const std::string& name) = 0;
 
     /**
      * @brief Re-emit the named signal's characterization.
-     * @throws RS_NotFoundException if no signal carries the name.
+     * @return Task carrying the characterization, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when
+     *         no signal carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual rsc::RSC_SignalVariant findSignal(const std::string& name) = 0;
+    virtual RS_WorldTask<rsc::RSC_SignalVariant> findSignal(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a signal name to its global id, or RS_NULL_GID if absent.
+     * @brief Resolve a signal name to its global id.
+     * @return Task carrying the gid, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no signal
+     *         carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RGid findSignalGID(const std::string& name) = 0;
+    virtual RS_WorldTask<RGid> findSignalGID(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a global id to its signal name, or empty if absent.
+     * @brief Resolve a global id to its signal name.
+     * @return Task carrying the name, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no signal
+     *         carries the gid.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual std::string findSignalName(RGid gid) = 0;
+    virtual RS_WorldTask<std::string> findSignalName(RGid gid) = 0;
 
     /*****************************************************************
      * Recorder
      *****************************************************************/
     /**
      * @brief Add a recorder.
-     * @return Task tracking the command.
+     * @return Task carrying the gid the world gave the recorder.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask addRecorder(const rsc::RSC_RecorderVariant& recorder) = 0;
+    virtual RS_WorldTask<RGid> addRecorder(const rsc::RSC_RecorderVariant& recorder) = 0;
 
     /**
      * @brief Remove the named recorder.
      * @return Task tracking the command.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask removeRecorder(const std::string& name) = 0;
+    virtual RS_WorldTask<void> removeRecorder(const std::string& name) = 0;
 
     /**
      * @brief Re-emit the named recorder's characterization.
-     * @throws RS_NotFoundException if no recorder carries the name.
+     * @return Task carrying the characterization, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when
+     *         no recorder carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual rsc::RSC_RecorderVariant findRecorder(const std::string& name) = 0;
+    virtual RS_WorldTask<rsc::RSC_RecorderVariant> findRecorder(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a recorder name to its global id, or RS_NULL_GID if absent.
+     * @brief Resolve a recorder name to its global id.
+     * @return Task carrying the gid, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no recorder
+     *         carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RGid findRecorderGID(const std::string& name) = 0;
+    virtual RS_WorldTask<RGid> findRecorderGID(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a global id to its recorder name, or empty if absent.
+     * @brief Resolve a global id to its recorder name.
+     * @return Task carrying the name, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no recorder
+     *         carries the gid.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual std::string findRecorderName(RGid gid) = 0;
+    virtual RS_WorldTask<std::string> findRecorderName(RGid gid) = 0;
 
     /*****************************************************************
      * Controller
      *****************************************************************/
     /**
      * @brief Add a controller.
-     * @return Task tracking the command.
+     * @return Task carrying the gid the world gave the controller.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask addController(const rsc::RSC_ControllerVariant& controller) = 0;
+    virtual RS_WorldTask<RGid> addController(const rsc::RSC_ControllerVariant& controller) = 0;
 
     /**
      * @brief Remove the named controller.
      * @return Task tracking the command.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RS_WorldTask removeController(const std::string& name) = 0;
+    virtual RS_WorldTask<void> removeController(const std::string& name) = 0;
 
     /**
      * @brief Re-emit the named controller's characterization.
-     * @throws RS_NotFoundException if no controller carries the name.
+     * @return Task carrying the characterization, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when
+     *         no controller carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual rsc::RSC_ControllerVariant findController(const std::string& name) = 0;
+    virtual RS_WorldTask<rsc::RSC_ControllerVariant> findController(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a controller name to its global id, or RS_NULL_GID if absent.
+     * @brief Resolve a controller name to its global id.
+     * @return Task carrying the gid, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no controller
+     *         carries the name.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual RGid findControllerGID(const std::string& name) = 0;
+    virtual RS_WorldTask<RGid> findControllerGID(const std::string& name) = 0;
 
     /**
-     * @brief Resolve a global id to its controller name, or empty if absent.
+     * @brief Resolve a global id to its controller name.
+     * @return Task carrying the name, refused with RSE_WORLD_TASK_FAIL_NOT_FOUND when no controller
+     *         carries the gid.
+     * @throws RS_ClosedException when the handle is no longer valid because the world ended or the
+     *         handle was closed.
+     * @throws RS_CommunicationException when the handle is no longer valid because the connection
+     *         failed.
      */
-    virtual std::string findControllerName(RGid gid) = 0;
+    virtual RS_WorldTask<std::string> findControllerName(RGid gid) = 0;
 };
 
 }  // namespace rise

@@ -16,6 +16,8 @@ void RS_WorldLocalServer::init(std::string world_name) {
     if (logging::get("root")) _logger = logging::get("root")->clone("world local server");
     _world_name = std::move(world_name);
     _callback = std::make_shared<RS_WorldCallback>(_world_name);
+    _message_log = std::make_shared<RS_WorldMessageLog>();
+    _status_receiver = std::make_shared<RS_WorldStatusReceiver>();
 }
 
 void RS_WorldLocalServer::start(RS_WorldModuleWeakReference<RS_WorldSupervisor> supervisor) {
@@ -30,33 +32,31 @@ void RS_WorldLocalServer::start(RS_WorldModuleWeakReference<RS_WorldSupervisor> 
     _user_type = admission.user_type;
     deliverMessages(admission.messages);
     deliverWorldStatus(admission.world_status, admission.status_info);
+    deliverWorldInfo(admission.info);
     RS_MODULE_SYNC(_supervisor, registerLocalServer, self());
-    _handle = std::make_shared<RS_WorldLocalHandle>(this->weak_from_this());
+    _handle = std::make_shared<RS_WorldLocalHandle>(
+        this->weak_from_this(), _status_receiver, _message_log, _world_name
+    );
 }
 
 void RS_WorldLocalServer::stop() {
-    _message_log.close();
+    _message_log->close();
+    _status_receiver->close();
     {
-        std::lock_guard lock(_world_status_mutex);
+        std::lock_guard lock(_open_transaction_mutex);
         _is_stopped = true;
+        _transaction_owner = std::thread::id();
+        _open_transaction.reset();
     }
-    _world_status_cv.notify_all();
+    _open_transaction_cv.notify_all();
+
+    // The supervisor is given up only after every call of the handle has left this server.
+    _status_receiver->waitForCalls();
     _supervisor.reset();
 }
 
 void RS_WorldLocalServer::free() {
-    // A task still pending is finished as failed. A promise destroyed without a value makes its
-    // task throw.
-    std::unordered_map<RBigIndex, std::vector<std::promise<RS_WorldTaskData>>> pending_promises;
-    {
-        std::lock_guard lock(_pending_promise_mutex);
-        pending_promises.swap(_pending_promises);
-    }
-    for (auto &entry : pending_promises) {
-        for (auto &promise : entry.second) {
-            promise.set_value(RS_WorldTaskDataFailed{"world has terminated"});
-        }
-    }
+    _closePendingPromises();
     _handle.reset();
     _callback.reset();
 }
@@ -78,14 +78,6 @@ RSE_WorldUserType RS_WorldLocalServer::getUserType() const { return _user_type; 
 
 bool RS_WorldLocalServer::isAdministrator() const {
     return _user_type == RSE_WORLD_USER_TYPE_ADMINISTRATOR;
-}
-
-std::string RS_WorldLocalServer::getWorldName() {
-    return RS_MODULE_SYNC(_supervisor, getWorldName, RS_WORLD_ROOT_USER);
-}
-
-std::string RS_WorldLocalServer::getWorldInfo(const std::string &info_name) {
-    return RS_MODULE_SYNC(_supervisor, getWorldInfo, RS_WORLD_ROOT_USER, info_name);
 }
 
 void RS_WorldLocalServer::controlWorld(RSE_WorldSupervisorControlType control_type) {
@@ -149,90 +141,70 @@ bool RS_WorldLocalServer::isEntityFrozen(const std::string &name) {
 }
 
 void RS_WorldLocalServer::beginModificationTransaction() {
-    // Released by endModificationTransaction(), so the transaction stays one thread's.
-    _open_transaction_mutex.lock();
-    if (!_open_transaction) {
-        _open_transaction = std::make_unique<RS_WorldTransaction>(_createTransaction());
-    }
+    std::unique_lock lock(_open_transaction_mutex);
+    if (_transaction_owner == std::this_thread::get_id()) return;
+    _open_transaction_cv.wait(lock, [this] {
+        return _is_stopped || _transaction_owner == std::thread::id();
+    });
+    if (_is_stopped) RS_THROW(RS_ClosedException("The world has ended"));
+    _transaction_owner = std::this_thread::get_id();
+    _open_transaction = std::make_unique<RS_WorldTransaction>(_createTransaction());
 }
 
 void RS_WorldLocalServer::endModificationTransaction() {
-    if (_open_transaction) {
-        RS_WorldTransaction transaction = std::move(*_open_transaction);
+    RS_WorldTransaction transaction;
+    {
+        std::lock_guard lock(_open_transaction_mutex);
+        if (_is_stopped) RS_THROW(RS_ClosedException("The world has ended"));
+        if (_transaction_owner != std::this_thread::get_id()) return;
+        transaction = std::move(*_open_transaction);
         _open_transaction.reset();
-        _submitTransaction(std::move(transaction));
+        _transaction_owner = std::thread::id();
     }
-    // Matches the lock taken in beginModificationTransaction().
-    _open_transaction_mutex.unlock();
+    _open_transaction_cv.notify_all();
+    _submitTransaction(std::move(transaction));
 }
 
-RS_WorldTask RS_WorldLocalServer::queueCommand(RSE_WorldCommandType type, RS_Any argument) {
-    std::lock_guard lock(_open_transaction_mutex);
+std::shared_future<RS_WorldTaskData>
+RS_WorldLocalServer::queueCommand(RSE_WorldCommandType type, RS_Any argument) {
     RS_WorldCommand command;
     command.type = type;
     command.argument = std::move(argument);
-    if (_open_transaction) return _addCommand(*_open_transaction, std::move(command));
 
-    RS_WorldTransaction transaction = _createTransaction();
-    RS_WorldTask task = _addCommand(transaction, std::move(command));
+    RS_WorldTransaction transaction;
+    std::shared_future<RS_WorldTaskData> future;
+    {
+        std::unique_lock lock(_open_transaction_mutex);
+        _open_transaction_cv.wait(lock, [this] {
+            return _is_stopped || _transaction_owner == std::thread::id() ||
+                   _transaction_owner == std::this_thread::get_id();
+        });
+        if (_is_stopped) RS_THROW(RS_ClosedException("The world has ended"));
+        if (_open_transaction) return _addCommand(*_open_transaction, std::move(command));
+        transaction = _createTransaction();
+        future = _addCommand(transaction, std::move(command));
+    }
     _submitTransaction(std::move(transaction));
-    return task;
+    return future;
 }
 
-RS_WorldTask RS_WorldLocalServer::removeWithDependents(
+std::shared_future<RS_WorldTaskData> RS_WorldLocalServer::removeWithDependents(
     const RS_WorldCharacterizationName &characterization_name
 ) {
     std::vector<RS_WorldCharacterizationName> order =
         RS_MODULE_SYNC(_supervisor, findRemovalOrder, RS_WORLD_ROOT_USER, characterization_name);
-    std::lock_guard lock(_open_transaction_mutex);
-    const bool is_own_transaction = !_open_transaction;
+    bool is_own_transaction = false;
+    {
+        std::lock_guard lock(_open_transaction_mutex);
+        is_own_transaction = _transaction_owner != std::this_thread::get_id();
+    }
     if (is_own_transaction) beginModificationTransaction();
-    RS_WorldTask task;
+    std::shared_future<RS_WorldTaskData> future;
     for (const RS_WorldCharacterizationName &removed : order) {
-        task = queueCommand(getWorldRemoveCommandType(removed.type), RS_Any(removed.name));
+        future = queueCommand(getWorldRemoveCommandType(removed.type), RS_Any(removed.name));
     }
     if (is_own_transaction) endModificationTransaction();
-    return task;
-}
-
-RBigIndex RS_WorldLocalServer::getNewestMessageIndex() {
-    return _message_log.getNewestMessageIndex();
-}
-
-RBigIndex RS_WorldLocalServer::getOldestMessageIndex() {
-    return _message_log.getOldestMessageIndex();
-}
-
-std::vector<RS_WorldMessage> RS_WorldLocalServer::getMessagesMatching(
-    RSize max_count,
-    RBigIndex oldest_index,
-    RBigIndex newest_index,
-    RSE_WorldMessageLevel level
-) {
-    return _message_log.getMessagesMatching(max_count, oldest_index, newest_index, level);
-}
-
-RS_WorldMessage RS_WorldLocalServer::waitForMessage(RSE_WorldMessageLevel level) {
-    return _message_log.waitForMessage(level);
-}
-
-RSize RS_WorldLocalServer::getMessageBufferSize() { return _message_log.getMessageBufferSize(); }
-
-void RS_WorldLocalServer::setMessageBufferSize(RSize max_messages) {
-    _message_log.setMessageBufferSize(max_messages);
-}
-
-RSE_WorldStatus RS_WorldLocalServer::getWorldStatus() {
-    std::lock_guard lock(_world_status_mutex);
-    return _world_status;
-}
-
-RSE_WorldStatus RS_WorldLocalServer::waitForWorldStatusChange(RSE_WorldStatus last_status) {
-    std::unique_lock lock(_world_status_mutex);
-    _world_status_cv.wait(lock, [this, last_status] {
-        return _world_status != last_status || isWorldEnd(_world_status) || _is_stopped;
-    });
-    return _world_status;
+    return future;
 }
 
 void RS_WorldLocalServer::reportControllers(
@@ -266,26 +238,33 @@ void RS_WorldLocalServer::deliverTransactionResult(
         promises[i].set_value(
             i < RIndex(result.results.size())
                 ? result.results[i]
-                : RS_WorldTaskData(RS_WorldTaskDataFailed{"no result"})
+                : RS_WorldTaskData(
+                      RS_WorldTaskDataFailed{RSE_WORLD_TASK_FAIL_EXECUTION, "no result"}
+                  )
         );
     }
 }
 
 void RS_WorldLocalServer::deliverMessages(const std::vector<RS_WorldMessage> &messages) {
-    for (const RS_WorldMessage &message : messages) _message_log.postMessage(message);
+    for (const RS_WorldMessage &message : messages) _message_log->postMessage(message);
 }
 
 void RS_WorldLocalServer::deliverWorldStatus(
     RSE_WorldStatus status,
     const std::string &status_info
 ) {
-    {
-        std::lock_guard lock(_world_status_mutex);
-        _world_status = status;
-        _world_status_info = status_info;
-    }
-    _world_status_cv.notify_all();
-    if (isWorldEnd(status)) _message_log.close();
+    _status_receiver->deliverStatus(status);
+    if (!isWorldEnd(status)) return;
+    _message_log->close();
+
+    // An ended world answers no task. The end status is the answer to every task still waiting.
+    _closePendingPromises();
+}
+
+void RS_WorldLocalServer::deliverWorldInfo(
+    const std::unordered_map<std::string, std::string> &info
+) {
+    _status_receiver->deliverInfo(info);
 }
 
 RS_WorldTransaction RS_WorldLocalServer::_createTransaction() {
@@ -296,22 +275,45 @@ RS_WorldTransaction RS_WorldLocalServer::_createTransaction() {
     return transaction;
 }
 
-RS_WorldTask
+std::shared_future<RS_WorldTaskData>
 RS_WorldLocalServer::_addCommand(RS_WorldTransaction &transaction, RS_WorldCommand command) {
     transaction.commands.push_back(std::move(command));
     std::lock_guard lock(_pending_promise_mutex);
     std::vector<std::promise<RS_WorldTaskData>> &promises = _pending_promises[transaction.id];
     promises.emplace_back();
-    return RS_WorldTask(promises.back().get_future().share());
+    return promises.back().get_future().share();
 }
 
 void RS_WorldLocalServer::_submitTransaction(RS_WorldTransaction transaction) {
     const RBigIndex transaction_id = transaction.id;
     try {
         RS_MODULE_SYNC(_supervisor, submitTransaction, RS_WORLD_ROOT_USER, std::move(transaction));
-    } catch (const RS_CommunicationException &) {
+    } catch (const RS_ClosedException &) {
         for (auto &promise : _takePendingPromises(transaction_id)) {
-            promise.set_value(RS_WorldTaskDataFailed{"world has terminated"});
+            promise.set_exception(std::current_exception());
+        }
+    } catch (const RS_CommunicationException &) {
+        // The supervisor is gone.
+        for (auto &promise : _takePendingPromises(transaction_id)) {
+            promise.set_exception(
+                std::make_exception_ptr(RS_ClosedException("The world has ended"))
+            );
+        }
+    }
+}
+
+void RS_WorldLocalServer::_closePendingPromises() {
+    // A promise destroyed without a result makes its task throw std::future_error.
+    std::unordered_map<RBigIndex, std::vector<std::promise<RS_WorldTaskData>>> pending_promises;
+    {
+        std::lock_guard lock(_pending_promise_mutex);
+        pending_promises.swap(_pending_promises);
+    }
+    for (auto &entry : pending_promises) {
+        for (auto &promise : entry.second) {
+            promise.set_exception(
+                std::make_exception_ptr(RS_ClosedException("The world has ended"))
+            );
         }
     }
 }

@@ -12,11 +12,11 @@ The tests walk what a connection is, in order:
 6. A connection that cannot be made, which leaves the engine free to try again.
 7. Staying in step, where every client is stepped whether or not it holds a controller.
 8. Transactions, which land all at once, let a read through, and hide what they change.
-9. Ending badly, where a world that goes away answers rather than hangs.
+9. Ending badly, where a world that ends is heard and a connection that is cut is told apart.
 10. Two clients at once, where each is stepped with what it holds and neither reaches the other.
 11. Encoding cameras, where every camera of a step is packed at once.
 12. Securing the connection, where the endpoint signs its own certificate.
-13. Failing by kind, where a refusal keeps the kind the handle raised.
+13. Failing by kind, where a refusal keeps its reason and an ended world raises as closed.
 14. Refusing bad bytes, where a frame the server cannot trust costs it one client.
 15. Handing an account over, where the next client under it waits for the last one to go.
 16. Sharing the process, where clients cost no world and a second world is refused.
@@ -30,6 +30,7 @@ matching the local tests.
 
 import socket
 import struct
+import threading
 import time
 
 import pytest
@@ -108,6 +109,51 @@ def _make_voxel(name, x):
         material_references=["m"],
         bodies=[rsc.entity.StructureVoxelBody.box(1, 1, 1, voxel_size=0.01)],
     )
+
+
+def _is_found(task):
+    """Wait for a find and answer whether the world found what was asked for."""
+    task.wait()
+    return task.state() == rs.RSE_WORLD_TASK_SUCCESS
+
+
+class _Relay:
+    """One connection passed on to a served world, which can be cut from outside."""
+
+    def __init__(self, port, target_port):
+        self._listener = socket.create_server(("127.0.0.1", port))
+        self._sockets = []
+        self._target_port = target_port
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self):
+        near, _ = self._listener.accept()
+        far = socket.create_connection(("127.0.0.1", self._target_port))
+        self._sockets = [near, far]
+        threading.Thread(target=self._pump, args=(near, far), daemon=True).start()
+        threading.Thread(target=self._pump, args=(far, near), daemon=True).start()
+
+    @staticmethod
+    def _pump(source, target):
+        try:
+            while True:
+                data = source.recv(65536)
+                if not data:
+                    break
+                target.sendall(data)
+        except OSError:
+            pass
+
+    def cut(self):
+        """Close both ends at once."""
+        for one in self._sockets:
+            try:
+                one.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            one.close()
+        self._listener.close()
 
 
 def _account(name, password, type=None):
@@ -223,8 +269,13 @@ def test_moving_the_whole_world_is_administrator_only():
         watcher = rs.RiseOrigin("cpu")
         watcher_handle, _ = watcher.connect(URL.format(port), "watcher", "secret")
         try:
+            refused = watcher_handle.pause()
+            refused.wait()
+            assert (
+                refused.get_data().value.reason == rs.RSE_WORLD_TASK_FAIL_NOT_PERMITTED
+            )
             with pytest.raises(rs.RS_InvalidAccessException):
-                watcher_handle.pause()
+                refused.get()
 
             keeper = rs.RiseOrigin("cpu")
             keeper_handle, _ = keeper.connect(URL.format(port), "keeper", "root")
@@ -262,8 +313,14 @@ def test_connection_mirrors_the_world_state():
         handle, _ = client.connect(URL.format(port), "keeper", "root")
         try:
             assert handle.is_end() is False
+            assert handle.is_local() is False
+            assert handle.is_valid() is True
+            # The name comes with the hello, the info with a frame of its own after it.
+            assert handle.name() == "state"
+            assert _waitFor(lambda: handle.get_info("device_name") != "")
+            assert handle.get_info("nothing") == ""
             # The whole world is read by an administrator only.
-            assert handle.get_world().name == "state"
+            assert handle.get_world().get().name == "state"
         finally:
             client.stop()
     finally:
@@ -306,10 +363,9 @@ def test_connection_finds_an_entity_by_name_and_gid():
         client = rs.RiseOrigin("cpu")
         handle, _ = client.connect(URL.format(port), "watcher", "secret")
         try:
-            gid = handle.find_entity_gid("cube")
-            assert gid != rs.RS_NULL_GID
-            assert handle.find_entity_name(gid) == "cube"
-            assert handle.find_entity_gid("absent") == rs.RS_NULL_GID
+            gid = handle.find_entity_gid("cube").get()
+            assert handle.find_entity_name(gid).get() == "cube"
+            assert not _is_found(handle.find_entity_gid("absent"))
         finally:
             client.stop()
     finally:
@@ -329,7 +385,7 @@ def test_account_holds_only_what_it_made():
         client = rs.RiseOrigin("cpu")
         handle, _ = client.connect(URL.format(port), "watcher", "secret")
         try:
-            assert list(handle.get_owned_characterization_names().entities) == []
+            assert list(handle.get_owned_characterization_names().get().entities) == []
             handle.add_entity(
                 rsc.entity.StructureVoxel(
                     "mine",
@@ -340,8 +396,12 @@ def test_account_holds_only_what_it_made():
                     ],
                 )
             ).wait()
-            assert list(handle.get_owned_characterization_names().entities) == ["mine"]
-            assert "cube" in list(handle.get_world_characterization_names().entities)
+            assert list(handle.get_owned_characterization_names().get().entities) == [
+                "mine"
+            ]
+            assert "cube" in list(
+                handle.get_world_characterization_names().get().entities
+            )
         finally:
             client.stop()
     finally:
@@ -378,11 +438,13 @@ def test_administrator_holds_only_what_it_made():
             try:
                 # An administrator may change anything but holds only what it made itself.
                 assert (
-                    list(keeper_handle.get_owned_characterization_names().entities)
+                    list(
+                        keeper_handle.get_owned_characterization_names().get().entities
+                    )
                     == []
                 )
                 assert "watchers" in list(
-                    keeper_handle.get_modifiable_characterization_names().entities
+                    keeper_handle.get_modifiable_characterization_names().get().entities
                 )
             finally:
                 keeper.stop()
@@ -418,7 +480,7 @@ def test_account_holds_every_kind_it_made():
                 )
             ).wait()
 
-            owned = handle.get_owned_characterization_names()
+            owned = handle.get_owned_characterization_names().get()
             assert list(owned.essences) == ["mine_m"]
             assert list(owned.entities) == ["mine"]
             assert list(owned.controllers) == ["mine_c"]
@@ -440,11 +502,13 @@ def test_leaving_removes_what_the_account_held():
         client = rs.RiseOrigin("cpu")
         handle, _ = client.connect(URL.format(port), "watcher", "secret")
         handle.add_entity(_make_voxel("left", 0.1)).wait()
-        assert server_handle.find_entity_gid("left") != rs.RS_NULL_GID
+        assert _is_found(server_handle.find_entity_gid("left"))
 
         client.stop()
-        assert _waitFor(lambda: server_handle.find_entity_gid("left") == rs.RS_NULL_GID)
-        assert "cube" in list(server_handle.get_world_characterization_names().entities)
+        assert _waitFor(lambda: not _is_found(server_handle.find_entity_gid("left")))
+        assert "cube" in list(
+            server_handle.get_world_characterization_names().get().entities
+        )
     finally:
         server.stop()
 
@@ -478,7 +542,7 @@ def test_leaving_removes_every_kind_the_account_held():
         client.stop()
 
         def is_gone():
-            names = server_handle.get_world_characterization_names()
+            names = server_handle.get_world_characterization_names().get()
             return (
                 "mine_m" not in list(names.essences)
                 and "mine" not in list(names.entities)
@@ -503,12 +567,12 @@ def test_a_returning_account_starts_empty():
         handle, _ = first.connect(URL.format(port), "watcher", "secret")
         handle.add_entity(_make_voxel("left", 0.1)).wait()
         first.stop()
-        assert _waitFor(lambda: server_handle.find_entity_gid("left") == rs.RS_NULL_GID)
+        assert _waitFor(lambda: not _is_found(server_handle.find_entity_gid("left")))
 
         second = rs.RiseOrigin("cpu")
         handle, _ = second.connect(URL.format(port), "watcher", "secret")
         try:
-            assert list(handle.get_owned_characterization_names().entities) == []
+            assert list(handle.get_owned_characterization_names().get().entities) == []
             task = handle.add_entity(_make_voxel("left", 0.1))
             task.wait()
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
@@ -533,7 +597,7 @@ def test_another_account_can_take_a_left_name():
         handle, _ = first.connect(URL.format(port), "watcher", "secret")
         handle.add_entity(_make_voxel("left", 0.1)).wait()
         first.stop()
-        assert _waitFor(lambda: server_handle.find_entity_gid("left") == rs.RS_NULL_GID)
+        assert _waitFor(lambda: not _is_found(server_handle.find_entity_gid("left")))
 
         rival = rs.RiseOrigin("cpu")
         handle, _ = rival.connect(URL.format(port), "walker", "secret")
@@ -541,7 +605,9 @@ def test_another_account_can_take_a_left_name():
             task = handle.add_entity(_make_voxel("left", 0.1))
             task.wait()
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-            assert list(handle.get_owned_characterization_names().entities) == ["left"]
+            assert list(handle.get_owned_characterization_names().get().entities) == [
+                "left"
+            ]
         finally:
             rival.stop()
     finally:
@@ -563,8 +629,10 @@ def test_a_leaving_administrator_is_removed_too():
         handle, _ = client.connect(URL.format(port), "keeper", "secret")
         handle.add_entity(_make_voxel("left", 0.1)).wait()
         client.stop()
-        assert _waitFor(lambda: server_handle.find_entity_gid("left") == rs.RS_NULL_GID)
-        assert "cube" in list(server_handle.get_world_characterization_names().entities)
+        assert _waitFor(lambda: not _is_found(server_handle.find_entity_gid("left")))
+        assert "cube" in list(
+            server_handle.get_world_characterization_names().get().entities
+        )
     finally:
         server.stop()
 
@@ -595,7 +663,9 @@ def test_building_on_another_account_is_refused():
                 )
                 refused.wait()
                 assert refused.state() == rs.RSE_WORLD_TASK_FAIL
-                assert "held by user 'watcher'" in refused.get().value.error
+                refusal = refused.get_data().value
+                assert "held by user 'watcher'" in refusal.error
+                assert refusal.reason == rs.RSE_WORLD_TASK_FAIL_NOT_HELD
             finally:
                 builder.stop()
         finally:
@@ -676,9 +746,16 @@ def test_reading_the_whole_world_is_administrator_only():
         handle, _ = client.connect(URL.format(port), "watcher", "secret")
         try:
             # The names are open to every user, the world itself carries every password.
-            assert "cube" in list(handle.get_world_characterization_names().entities)
+            assert "cube" in list(
+                handle.get_world_characterization_names().get().entities
+            )
+            refused = handle.get_world()
+            refused.wait()
+            assert (
+                refused.get_data().value.reason == rs.RSE_WORLD_TASK_FAIL_NOT_PERMITTED
+            )
             with pytest.raises(rs.RS_InvalidAccessException):
-                handle.get_world()
+                refused.get()
         finally:
             client.stop()
     finally:
@@ -709,11 +786,11 @@ def test_removing_what_something_is_built_on_is_refused():
             refused = handle.remove_entity("base")
             refused.wait()
             assert refused.state() == rs.RSE_WORLD_TASK_FAIL
-            assert "cam" in refused.get().value.error
+            assert "cam" in refused.get_data().value.error
 
             handle.remove_entity("cam").wait()
             handle.remove_entity("base").wait()
-            assert list(handle.get_owned_characterization_names().entities) == []
+            assert list(handle.get_owned_characterization_names().get().entities) == []
         finally:
             client.stop()
     finally:
@@ -740,15 +817,15 @@ def test_removing_with_dependents_takes_what_is_built_on_it():
             ).wait()
             base = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "base")
             cam = rs.RS_WorldCharacterizationName(rs.RSE_WORLD_RSC_ENTITY, "cam")
-            assert handle.find_direct_dependents(base) == [cam]
-            assert handle.find_direct_dependencies(cam) == [base]
+            assert handle.find_direct_dependents(base).get() == [cam]
+            assert handle.find_direct_dependencies(cam).get() == [base]
 
             task = handle.remove_with_dependents(base)
             task.wait()
             assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
-            assert list(handle.get_owned_characterization_names().entities) == []
+            assert list(handle.get_owned_characterization_names().get().entities) == []
             with pytest.raises(rs.RS_NotFoundException):
-                handle.find_direct_dependents(base)
+                handle.find_direct_dependents(base).get()
         finally:
             client.stop()
     finally:
@@ -931,7 +1008,7 @@ def test_a_transaction_lands_all_at_once():
                 task.wait()
                 assert task.state() == rs.RSE_WORLD_TASK_SUCCESS
 
-            names = list(handle.get_owned_characterization_names().entities)
+            names = list(handle.get_owned_characterization_names().get().entities)
             assert sorted(names) == ["held_0", "held_1", "held_2"]
         finally:
             client.stop()
@@ -994,7 +1071,7 @@ def test_a_transaction_past_its_size_refuses_the_next_call():
 
             handle.end_modification_transaction()
             handle.add_entity(_make_voxel("after_end", 0.3)).wait()
-            assert handle.find_entity_gid("after_end") != rs.RS_NULL_GID
+            assert _is_found(handle.find_entity_gid("after_end"))
         finally:
             client.stop()
     finally:
@@ -1015,7 +1092,7 @@ def test_a_begin_inside_a_transaction_keeps_what_it_holds():
             handle.end_modification_transaction()
 
             assert added.wait_for(5.0) == rs.RSE_WORLD_TASK_SUCCESS
-            assert handle.find_entity_gid("held") != rs.RS_NULL_GID
+            assert _is_found(handle.find_entity_gid("held"))
         finally:
             client.stop()
     finally:
@@ -1038,13 +1115,13 @@ def test_a_transaction_lets_a_read_through_and_hides_what_it_changes():
 
             # A read of what the transaction is not touching is answered at once, and a read of
             # what it is changing answers as if the name were not there.
-            assert handle.find_entity_gid("kept") != rs.RS_NULL_GID
-            assert handle.find_entity_gid("going") == rs.RS_NULL_GID
+            assert _is_found(handle.find_entity_gid("kept"))
+            assert not _is_found(handle.find_entity_gid("going"))
             handle.end_modification_transaction()
             removed.wait()
 
-            assert handle.find_entity_gid("kept") != rs.RS_NULL_GID
-            assert handle.find_entity_gid("going") == rs.RS_NULL_GID
+            assert _is_found(handle.find_entity_gid("kept"))
+            assert not _is_found(handle.find_entity_gid("going"))
         finally:
             client.stop()
     finally:
@@ -1083,17 +1160,52 @@ def test_a_command_in_flight_when_the_world_ends_fails():
         client.stop()
 
 
-def test_a_client_notices_a_server_that_went_away():
+def test_a_client_hears_the_end_of_a_world_that_was_stopped():
     port = 5956
     server = rs.RiseOrigin("cpu")
     server.hello(_make_world("gone", port, [_account("watcher", "secret")]))
     client = rs.RiseOrigin("cpu")
     handle, _ = client.connect(URL.format(port), "watcher", "secret")
     try:
+        assert handle.is_valid() is True
         server.stop()
-        assert _waitFor(lambda: handle.is_end())
+        assert handle.wait_for_end() is True
+        assert handle.is_end() is True
+        assert handle.is_valid() is False
+        assert handle.name() == "gone"
     finally:
         client.stop()
+
+
+def test_a_client_whose_connection_is_cut_does_not_hear_an_end():
+    port = 6006
+    relay_port = 6007
+    server = rs.RiseOrigin("cpu")
+    server.hello(_make_world("cut", port, [_account("watcher", "secret")]))
+    try:
+        relay = _Relay(relay_port, port)
+        client = rs.RiseOrigin("cpu")
+        handle, _ = client.connect(URL.format(relay_port), "watcher", "secret")
+        try:
+            assert handle.is_valid() is True
+            relay.cut()
+
+            # The world still runs, so the connection is what failed.
+            assert handle.wait_for_end() is False
+            assert handle.is_end() is False
+            assert handle.is_valid() is False
+            assert handle.wait_for_running() is False
+            assert handle.wait_for_message().index == rs.RS_NULL_BIG_INDEX
+            with pytest.raises(rs.RS_CommunicationException):
+                handle.find_entity("cube")
+            with pytest.raises(rs.RS_CommunicationException):
+                handle.begin_modification_transaction()
+            with pytest.raises(rs.RS_CommunicationException):
+                handle.terminate()
+        finally:
+            client.stop()
+    finally:
+        server.stop()
 
 
 def test_a_port_already_taken_fails_hello():
@@ -1302,7 +1414,10 @@ def test_one_client_leaving_leaves_the_other_stepping():
             second_callback.set_callback(lambda time, controllers: stepped.append(time))
             assert _waitFor(lambda: len(stepped) >= 2)
             assert second_handle.is_end() is False
-            assert list(second_handle.get_owned_characterization_names().entities) == []
+            assert (
+                list(second_handle.get_owned_characterization_names().get().entities)
+                == []
+            )
         finally:
             second.stop()
     finally:
@@ -1372,7 +1487,7 @@ def test_a_secured_endpoint_admits_a_secured_client():
         handle, _ = client.connect(TLS_URL.format(port), "watcher", "secret")
         try:
             assert handle.name() == "secured"
-            assert "cube" in handle.get_world_characterization_names().entities
+            assert "cube" in handle.get_world_characterization_names().get().entities
         finally:
             client.stop()
     finally:
@@ -1414,14 +1529,14 @@ def test_a_find_by_name_raises_what_the_handle_raised():
             # A name nobody carries is a fact about the world, not about the connection, so the
             # kind travels back rather than being flattened into a communication failure.
             with pytest.raises(rs.RS_NotFoundException):
-                handle.find_entity("ghost")
+                handle.find_entity("ghost").get()
             with pytest.raises(rs.RS_NotFoundException):
-                handle.find_essence("ghost")
+                handle.find_essence("ghost").get()
             with pytest.raises(rs.RS_NotFoundException):
-                handle.find_recorder("ghost")
+                handle.find_recorder("ghost").get()
 
             # The world is still there, so a name it does carry answers as it does locally.
-            assert handle.find_entity("cube") is not None
+            assert handle.find_entity("cube").get() is not None
         finally:
             client.stop()
     finally:
@@ -1443,9 +1558,9 @@ def test_a_refusal_inside_a_transaction_names_what_was_asked():
             handle.begin_modification_transaction()
             removed = handle.remove_entity("going")
             with pytest.raises(rs.RS_NotFoundException, match="going"):
-                handle.find_direct_dependencies(going)
+                handle.find_direct_dependencies(going).get()
             with pytest.raises(rs.RS_NotFoundException, match="going"):
-                handle.find_direct_dependents(going)
+                handle.find_direct_dependents(going).get()
             handle.end_modification_transaction()
             removed.wait()
         finally:
@@ -1486,7 +1601,7 @@ def test_a_message_buffer_size_is_the_client_own():
         server.stop()
 
 
-def test_a_call_made_after_the_server_went_away_fails_as_the_connection():
+def test_a_call_made_after_the_world_ended_raises_as_closed():
     port = 5972
     server = rs.RiseOrigin("cpu")
     server.hello(_make_world("kinds_gone", port, [_account("watcher", "secret")]))
@@ -1494,11 +1609,18 @@ def test_a_call_made_after_the_server_went_away_fails_as_the_connection():
     handle, _ = client.connect(URL.format(port), "watcher", "secret")
     try:
         server.stop()
-        assert _waitFor(lambda: handle.is_end())
+        assert handle.wait_for_end() is True
 
-        # Nothing answered, so there is no kind to carry and the connection is what failed.
-        with pytest.raises(rs.RS_CommunicationException):
+        # The world ended, so no task is made for it.
+        with pytest.raises(rs.RS_ClosedException):
             handle.find_entity("cube")
+        with pytest.raises(rs.RS_ClosedException):
+            handle.add_entity(_make_voxel("late", 0.1))
+        with pytest.raises(rs.RS_ClosedException):
+            handle.begin_modification_transaction()
+
+        # A world that ended needs no terminate.
+        assert handle.terminate().get() is None
     finally:
         client.stop()
 
@@ -1546,7 +1668,9 @@ def test_a_hello_within_the_cap_is_waited_for_and_one_over_it_is_refused():
         client = rs.RiseOrigin("cpu")
         good_handle, _ = client.connect(URL.format(port), "watcher", "secret")
         try:
-            assert "cube" in good_handle.get_world_characterization_names().entities
+            assert (
+                "cube" in good_handle.get_world_characterization_names().get().entities
+            )
         finally:
             client.stop()
     finally:
@@ -1571,7 +1695,9 @@ def test_a_hello_that_promises_more_than_it_sends_costs_only_its_own_connection(
         client = rs.RiseOrigin("cpu")
         good_handle, _ = client.connect(URL.format(port), "watcher", "secret")
         try:
-            assert "cube" in good_handle.get_world_characterization_names().entities
+            assert (
+                "cube" in good_handle.get_world_characterization_names().get().entities
+            )
         finally:
             client.stop()
     finally:
@@ -1594,7 +1720,9 @@ def test_a_handshake_that_will_not_decode_costs_only_its_own_connection():
         client = rs.RiseOrigin("cpu")
         good_handle, _ = client.connect(URL.format(port), "watcher", "secret")
         try:
-            assert "cube" in good_handle.get_world_characterization_names().entities
+            assert (
+                "cube" in good_handle.get_world_characterization_names().get().entities
+            )
         finally:
             client.stop()
     finally:
